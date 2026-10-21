@@ -1,0 +1,182 @@
+import { TokenGlyph } from "@/components/game/token-glyph.tsx";
+import { formatGc, seatAdvanceDrawn } from "@/components/rave/advance.ts";
+import { HouseRulesSlide } from "@/components/rave/house-rules.tsx";
+import { acceptHouseRules, fillBots, getRoom, leaveRoom, proposeHouseRules, startMatch } from "@/lib/rave/api.ts";
+import { TIERS } from "@/lib/rave/constants.ts";
+import type { RoomView } from "@/lib/rave/types.ts";
+import type { HouseRuleSettings } from "@/lib/game/house-rules.ts";
+import { shortKey } from "@/lib/solana/encoding.ts";
+import { useNavigate } from "@tanstack/react-router";
+import { useEffect, useState } from "react";
+
+export function RoomWait({ code }: { code: string }) {
+  const nav = useNavigate();
+  const [room, setRoom] = useState<RoomView | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [rulesOpen, setRulesOpen] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    const pull = () => {
+      void getRoom({ data: { id: code } }).then((res) => {
+        if (!live) return;
+        if (!res.ok) {
+          setError(res.error);
+          return;
+        }
+        setRoom(res.room);
+        if (res.room.status === "live") {
+          void nav({ to: "/play/$code", params: { code: res.room.id } });
+        }
+      });
+    };
+    pull();
+    const t = window.setInterval(pull, 1200);
+    return () => {
+      live = false;
+      window.clearInterval(t);
+    };
+  }, [code, nav]);
+
+  if (!room) {
+    return (
+      <main className="grid min-h-[60dvh] place-items-center px-4">
+        <p className="text-sm text-muted">{error ?? "Loading room…"}</p>
+      </main>
+    );
+  }
+
+  const remaining = Math.max(0, new Date(room.expiryAt).getTime() - Date.now());
+  const mins = Math.floor(remaining / 60000);
+  const secs = Math.floor((remaining % 60000) / 1000);
+  const showAdvance = room.seats.some((s) => seatAdvanceDrawn(s));
+
+  async function bots() {
+    setBusy(true);
+    setError(null);
+    const res = await fillBots({ data: { id: room!.id } });
+    setBusy(false);
+    if (!res.ok) setError(res.error);
+    else setRoom(res.room);
+  }
+
+  async function accept() {
+    setBusy(true);
+    setError(null);
+    const res = await acceptHouseRules({ data: { id: room!.id } });
+    setBusy(false);
+    if (!res.ok) setError(res.error);
+    else setRoom(res.room);
+  }
+
+  async function propose(rules: HouseRuleSettings) {
+    setBusy(true);
+    setError(null);
+    const res = await proposeHouseRules({ data: { id: room!.id, rules } });
+    setBusy(false);
+    if (!res.ok) setError(res.error);
+    else {
+      setRoom(res.room);
+      setRulesOpen(false);
+    }
+  }
+  async function start() {
+    setBusy(true);
+    setError(null);
+    const res = await startMatch({ data: { id: room!.id } });
+    setBusy(false);
+    if (!res.ok) setError(res.error);
+    else await nav({ to: "/play/$code", params: { code: room!.id } });
+  }
+
+  async function leave() {
+    setBusy(true);
+    await leaveRoom({ data: { id: room!.id } });
+    await nav({ to: "/" });
+  }
+
+  return (
+    <main className="mx-auto max-w-xl px-4 py-10">
+      <p className="text-xs tracking-[0.35em] text-gold uppercase">Waiting room</p>
+      <h1 className="font-display mt-2 text-4xl tracking-[0.18em] uppercase">{room.id}</h1>
+      <p className="mt-2 text-sm text-muted">
+        {TIERS[room.stakeTier].label} · {room.entryGc ? `${formatGc(room.entryGc)} GC door` : "Street drip"} · {room.seats.length}/{room.playerLimit}{" "}
+        seated
+      </p>
+      <p className="mt-1 text-sm text-muted">
+        Vault {formatGc(room.vaultGc)} GC · expires {mins}:{String(secs).padStart(2, "0")}
+      </p>
+      <p className="mt-1 font-mono text-[11px] text-muted">{shortKey(room.pubkey)}</p>
+      <ul className="mt-8 space-y-2">
+        {room.seats.map((s) => (
+          <li key={s.userId} className="flex items-center gap-3 rounded-2xl bg-felt-2 px-4 py-3">
+            <span className={`flex h-10 w-10 items-center justify-center rounded-full ${s.isBot ? "gold-ring-wait" : "gold-ring"}`}>
+              <TokenGlyph token={s.token} className="h-6 w-6" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block font-display tracking-widest uppercase">{s.name}</span>
+              <span className="text-xs text-slate-300">{s.isBot ? "Computer" : s.rulesAccepted ? "Accepted the rules" : "Has not accepted"}</span>
+            </span>
+            {showAdvance && seatAdvanceDrawn(s) ? (
+              <span className="rounded-full bg-gold px-2 py-1 text-[10px] tracking-wide text-felt uppercase">Advance</span>
+            ) : null}
+          </li>
+        ))}
+        {Array.from({ length: Math.max(0, room.playerLimit - room.seats.length) }).map((_, i) => (
+          <li key={`empty-${i}`} className="rounded-2xl border border-dashed border-ink/15 px-4 py-3 text-sm text-muted">
+            Open seat
+          </li>
+        ))}
+      </ul>
+      {error ? <p className="mt-4 text-sm text-danger">{error}</p> : null}
+      <div className="mt-8 flex flex-col gap-2">
+        {room.youSeated && !room.youAccepted ? (
+          <button type="button" className="aqua-btn min-h-11 rounded-lg py-3" disabled={busy} onClick={() => void accept()}>
+            I accept the rules
+          </button>
+        ) : null}
+        <button type="button" className="slate-btn min-h-11 rounded-lg py-3" disabled={busy} onClick={() => setRulesOpen(true)}>
+          House rules
+        </button>
+        {room.youHost && room.status === "open" ? (
+          <>
+            <button type="button" className="slate-btn min-h-11 rounded-lg py-3" disabled={busy} onClick={() => void bots()}>
+              Fill with bots
+            </button>
+            <button
+              type="button"
+              className="aqua-btn min-h-11 rounded-lg py-3"
+              disabled={busy || room.seats.length < 2 || (room.seats.filter((s) => !s.isBot).length >= 2 && !room.rulesReady)}
+              onClick={() => void start()}
+            >
+              {room.seats.filter((s) => !s.isBot).length >= 2 && !room.rulesReady ? "Waiting on accepts" : "Start match"}
+            </button>
+          </>
+        ) : (
+          <p className="text-sm text-slate-200">
+            {room.rulesReady ? "Everyone accepted. Waiting for the host to start." : "Waiting until every player accepts the rules."}
+          </p>
+        )}
+        <button type="button" className="bar-end min-h-11 rounded-lg py-3" disabled={busy} onClick={() => void leave()}>
+          Leave room
+        </button>
+      </div>
+      {rulesOpen ? (
+        <HouseRulesSlide
+          value={room.houseRules}
+          players={room.seats.map((s) => ({ name: s.name, human: !s.isBot, accepted: s.rulesAccepted }))}
+          online={{
+            youAccepted: room.youAccepted,
+            onPropose: (rules) => void propose(rules),
+            onAccept: () => {
+              void accept().then(() => setRulesOpen(false));
+            },
+          }}
+          onCancel={() => setRulesOpen(false)}
+          onAccept={() => setRulesOpen(false)}
+        />
+      ) : null}
+    </main>
+  );
+}

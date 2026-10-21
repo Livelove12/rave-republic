@@ -1,0 +1,266 @@
+export type TokenId = "hat" | "car" | "dog" | "cat" | "rocket" | "diamond" | "skull";
+
+export const TOKENS: TokenId[] = ["hat", "car", "dog", "cat", "rocket", "diamond", "skull"];
+
+export type SpaceKind =
+  | "go"
+  | "property"
+  | "railroad"
+  | "utility"
+  | "tax"
+  | "chance"
+  | "chest"
+  | "jail"
+  | "free_parking"
+  | "go_to_jail";
+
+export type ColorGroup =
+  | "brown"
+  | "lightblue"
+  | "pink"
+  | "orange"
+  | "red"
+  | "yellow"
+  | "green"
+  | "darkblue";
+
+export type Edge = "bottom" | "left" | "top" | "right";
+
+export type GameMode = "normal" | "timed";
+
+export type GamePhase =
+  | "lobby"
+  | "awaiting_roll"
+  | "awaiting_buy"
+  | "auction"
+  | "awaiting_debt"
+  | "card_drawn"
+  | "jail_turn"
+  | "post_move"
+  | "trading"
+  | "mortgage_decision"
+  | "game_over";
+
+export interface Space {
+  id: number;
+  name: string;
+  kind: SpaceKind;
+  price?: number;
+  color?: ColorGroup;
+  /** [base, 1 house, 2, 3, 4, hotel] */
+  rents?: readonly [number, number, number, number, number, number];
+  houseCost?: number;
+  tax?: number;
+}
+
+export interface Lot {
+  ownerId: string | null;
+  houses: number;
+  mortgaged: boolean;
+}
+
+export type BotSkill = "rookie" | "dealer" | "tycoon";
+
+export interface Player {
+  id: string;
+  name: string;
+  token: TokenId;
+  cash: number;
+  position: number;
+  inJail: boolean;
+  jailTurns: number;
+  jailFreeCards: number;
+  jailFreeFrom?: Array<"chance" | "chest">;
+  bankrupt: boolean;
+  isBot: boolean;
+  wallet: string;
+  /** Computer seats only. Missing means the regular brain. */
+  skill?: BotSkill;
+}
+
+export interface AuctionState {
+  spaceId: number;
+  highBid: number;
+  highBidderId: string | null;
+  awaitingId: string;
+  remaining: string[];
+}
+
+export interface TradeState {
+  id: string;
+  fromId: string;
+  toId: string;
+  offerCash: number;
+  offerProps: number[];
+  requestCash: number;
+  requestProps: number[];
+}
+
+export interface PendingDebt {
+  playerId: string;
+  amount: number;
+  creditorId: string | "bank" | "pot" | "split";
+  reason: string;
+}
+
+export interface MortgageChoice {
+  playerId: string;
+  spaceId: number;
+}
+
+export interface PendingCard {
+  deck: "chance" | "chest";
+  cardId: string;
+}
+
+export interface RentFlags {
+  doubleRailroad?: boolean;
+  utilityTen?: boolean;
+}
+
+export interface HouseRules {
+  freeParkingJackpot: boolean;
+  auctions: boolean;
+  /** Salary for landing exactly on GO is doubled. Passing still pays the base. */
+  doubleGo?: boolean;
+  housesPerHotel?: 4 | 5;
+  totalHouses?: number;
+  totalHotels?: number;
+  /** 0 none, 250/500 a bank payout, "tax" collects the tax pot. */
+  freeParking?: 0 | 250 | 500 | "tax";
+  initialCash?: number;
+  salary?: number;
+  incomeTaxRate?: number;
+  incomeTaxAmount?: number;
+  luxuryTax?: number;
+  maxJailTurns?: number;
+  bail?: number;
+  /** Unmortgage interest, percent. */
+  mortgageRate?: number;
+  dealtAtStart?: 0 | 2 | 4 | "all";
+  bidToStart?: boolean;
+  evenBuild?: boolean;
+  auctionBankrupt?: boolean;
+  forcedAuctions?: boolean;
+  /** 0 means play until one player is left. */
+  turnLimit?: number;
+}
+
+export interface LogEntry {
+  id: number;
+  at: number;
+  text: string;
+}
+
+export interface GameState {
+  version: 1;
+  phase: GamePhase;
+  players: Player[];
+  currentPlayerIndex: number;
+  lots: Array<Lot | null>;
+  doublesCount: number;
+  extraRoll: boolean;
+  lastDice: [number, number] | null;
+  lastDiceTotal: number;
+  pendingDebt: PendingDebt | null;
+  pendingCard: PendingCard | null;
+  /** Space the current player just landed on (buy/deed). */
+  landedSpaceId: number | null;
+  auction: AuctionState | null;
+  trade: TradeState | null;
+  chanceDeck: string[];
+  chestDeck: string[];
+  housesBank: number;
+  hotelsBank: number;
+  pot: number;
+  log: LogEntry[];
+  rng: number;
+  seq: number;
+  mode: GameMode;
+  timedEndsAt: number | null;
+  startedAt: number;
+  winnerId: string | null;
+  houseRules: HouseRules;
+  hostId: string;
+  roomCode: string;
+  lastUpdated: number;
+  rentFlags: RentFlags;
+  /** Set after a move so the view can animate. */
+  lastPath: number[] | null;
+  /** After paying a forced jail fine, walk the last roll. */
+  forceMoveAfterDebt: boolean;
+  /** Players who still owe a collect-from-each card, in order. */
+  debtQueue?: PendingDebt[];
+  /** Deeds waiting on a bank-bankruptcy auction, board order. */
+  auctionQueue?: number[];
+  /** Player whose elimination resumes after mortgage choices and bank auctions. */
+  eliminationPlayerId?: string | null;
+  /** Mortgaged deeds the new owner must keep, lift, or surrender. */
+  mortgageQueue?: MortgageChoice[];
+  /** Epoch ms when the current decision times out. */
+  turnDeadline?: number | null;
+  /** Completed turns. Used when a turn limit is set. */
+  turnsPlayed?: number;
+}
+
+export type Action =
+  | {
+      type: "start";
+      players: Array<
+        Pick<Player, "id" | "name" | "token" | "isBot" | "wallet"> & {
+          startingCash?: number;
+          skill?: BotSkill;
+        }
+      >;
+      mode: GameMode;
+      timedMinutes?: number;
+      houseRules?: Partial<HouseRules>;
+      seed?: number;
+      hostId: string;
+      roomCode: string;
+    }
+  | { type: "roll" }
+  | { type: "buy" }
+  | { type: "decline_buy" }
+  | { type: "auction_bid"; amount: number }
+  | { type: "auction_pass" }
+  | { type: "acknowledge_card" }
+  | { type: "jail_pay" }
+  | { type: "jail_use_card" }
+  | { type: "jail_roll" }
+  | { type: "build"; spaceId: number }
+  | { type: "sell_building"; spaceId: number }
+  | { type: "mortgage"; spaceId: number }
+  | { type: "unmortgage"; spaceId: number }
+  | { type: "propose_trade"; toId: string; offerCash: number; offerProps: number[]; requestCash: number; requestProps: number[] }
+  | { type: "respond_trade"; accept: boolean }
+  | { type: "cancel_trade" }
+  | { type: "end_turn" }
+  | { type: "pay_debt" }
+  | { type: "declare_bankruptcy" }
+  | { type: "mortgage_keep" }
+  | { type: "mortgage_lift" }
+  | { type: "mortgage_surrender" }
+  | { type: "shot_clock" }
+  | { type: "replace_slot"; playerId: string; name: string; token: TokenId; wallet: string };
+
+export interface ReduceCtx {
+  actorId: string;
+  now: number;
+  /** Tests only — skip the RNG and use these faces. */
+  diceOverride?: [number, number];
+}
+
+export interface ReduceResult {
+  state: GameState;
+  ok: boolean;
+  error?: string;
+}
+
+export const STARTING_CASH = 1500;
+export const GO_SALARY = 200;
+export const JAIL_FINE = 50;
+export const HOUSES_IN_BANK = 32;
+export const HOTELS_IN_BANK = 12;
+export const SHOT_CLOCK_MS = 45_000;
+export const SAVE_VERSION = 1;
