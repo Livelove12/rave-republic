@@ -9,7 +9,7 @@
  * rolls back and accepts, so pairs converge without wedging.
  */
 
-export type SignalKind = "offer" | "answer" | "ice";
+export type SignalKind = "offer" | "answer" | "ice" | "data";
 
 /**
  * Wire contract between this client and the signaling relay the app provides
@@ -333,7 +333,6 @@ export class P2PRoom {
         if (slot.pingSentAt) {
           slot.info.rttMs = Math.round(performance.now() - slot.pingSentAt);
           slot.pingSentAt = undefined;
-          this.emitPeers();
         }
       } else {
         this.opts.onMessage?.(

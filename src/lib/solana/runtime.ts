@@ -1,3 +1,4 @@
+// Practice-only ledger. No RPC submissions, SPL transfers, or real signatures.
 import { applyQuoteToBalances, quoteAdvance, settleAdvance } from "../economy/advance.ts";
 import { TIERS, type StakeTier } from "../rave/constants.ts";
 import { computePayouts, matchPot, type Payout } from "../rave/settlement.ts";

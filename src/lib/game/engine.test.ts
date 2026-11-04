@@ -574,12 +574,27 @@ describe("tycoon engine", () => {
   it("shot clock declines a buy only after the bar expires", () => {
     let g = start();
     g = act(g, { type: "roll" }, "a", [1, 2]);
+    assert.equal(g.turnDeadline, NOW + 90_000);
     assert.equal(g.phase, "awaiting_buy");
     const early = reduce(g, { type: "shot_clock" }, ctx("a"));
     assert.equal(early.ok, false);
     g = { ...g, turnDeadline: NOW - 1 };
     g = act(g, { type: "shot_clock" }, "a");
     assert.equal(g.phase, "auction");
+  });
+
+  it("lets a player rename their own seat without giving them clock time", () => {
+    let g = start();
+    g = act(g, { type: "roll" }, "a", [1, 2]);
+    const deadline = g.turnDeadline;
+    // "b" is not the turn actor, but may still rename themselves.
+    const r = reduce(g, { type: "rename", name: "  Bea the Bold  " }, ctx("b"));
+    assert.equal(r.ok, true);
+    if (!r.ok) return;
+    g = r.state;
+    assert.equal(g.players.find((p) => p.id === "b")!.name, "Bea the Bold");
+    assert.equal(g.players.find((p) => p.id === "a")!.name, "Ada");
+    assert.equal(g.turnDeadline, deadline);
   });
 });
 

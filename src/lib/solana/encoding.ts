@@ -1,4 +1,4 @@
-/** Solana-compatible base58 + program-derived addresses. */
+/** Legacy practice-ledger identifiers. These are NOT Solana PDAs or signatures. */
 
 export const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 

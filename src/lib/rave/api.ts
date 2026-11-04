@@ -70,6 +70,7 @@ const ALLOWED_IX = new Set<Action["type"]>([
   "mortgage_lift",
   "mortgage_surrender",
   "shot_clock",
+  "rename",
 ]);
 
 interface WalletRow {
@@ -470,11 +471,11 @@ export const linkSolanaWallet = createServerFn({ method: "POST" })
     return { pubkey };
   })
   .handler(async ({ context, data }) => {
-    const sql = await db();
-    await ensurePlayer(sql, context.userId, "Player", "hat");
-    await sql.query("update wallets set linked_wallet = $2 where user_id = $1", [context.userId, data.pubkey]);
-    const row = await readWallet(sql, context.userId);
-    return viewWallet(row!);
+    // An arbitrary public address is not proof of wallet ownership. Until
+    // single-use signed challenges exist, do not persist it as a verified link.
+    void context;
+    void data;
+    throw new Error("Wallet linking requires signed ownership verification. Use the read-only Solana panel instead.");
   });
 
 export const listChainTx = createServerFn({ method: "GET" })
@@ -809,6 +810,9 @@ export const leaveRoom = createServerFn({ method: "POST" })
     if (room.status !== "open") return { ok: false as const, error: "Match already locked" };
     const w = await readWallet(sql, context.userId);
     if (!w) return { ok: false as const, error: "No wallet" };
+    const seats = await loadSeats(sql, room.id);
+    const mine = seats.find((s) => s.user_id === context.userId && !s.is_bot);
+    if (!mine) return { ok: false as const, error: "You are not seated" };
     const slot = await nextSlot(sql);
     const leave = applyLeave(
       {
@@ -824,8 +828,6 @@ export const leaveRoom = createServerFn({ method: "POST" })
     );
     if (!leave.ok) return { ok: false as const, error: leave.error };
     await writeWalletBalances(sql, leave.player);
-    const seats = await loadSeats(sql, room.id);
-    const mine = seats.find((s) => s.user_id === context.userId);
     if (mine) await voidSeatAdvance(sql, room, mine);
     await sql.query("delete from room_seats where room_id = $1 and user_id = $2", [room.id, context.userId]);
     await sql.query("update rooms set vault_gc = greatest(vault_gc + $2, 0) where id = $1", [room.id, leave.vaultDelta]);

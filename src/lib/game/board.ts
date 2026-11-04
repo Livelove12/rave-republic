@@ -50,7 +50,7 @@ export const SPACES: Space[] = [
   { id: 35, name: "Short Line", kind: "railroad", price: 200 },
   { id: 36, name: "Chance", kind: "chance" },
   { id: 37, name: "Park Place", kind: "property", price: 350, color: "darkblue", rents: [35, 175, 500, 1100, 1300, 1500], houseCost: 200 },
-  { id: 38, name: "Luxury Tax", kind: "tax", tax: 200 },
+  { id: 38, name: "Luxury Tax", kind: "tax", tax: 100 },
   { id: 39, name: "Boardwalk", kind: "property", price: 400, color: "darkblue", rents: [50, 200, 600, 1400, 1700, 2000], houseCost: 200 },
 ];
 

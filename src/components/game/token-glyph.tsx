@@ -1,6 +1,7 @@
 import type { TokenId } from "@/lib/game/types.ts";
 
 export const TOKEN_COLOR: Record<TokenId, string> = {
+  shoe: "#cfd7e2",
   hat: "#e6c35c",
   car: "#d4543a",
   dog: "#c4a574",
@@ -16,6 +17,18 @@ export function TokenGlyph({ token, className }: { token: TokenId; className?: s
   const fill = FILL[token];
   return (
     <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+      {token === "shoe" && (
+        <>
+          <ellipse cx="33" cy="50" rx="23" ry="5" fill="#0b1a1c" opacity="0.25" />
+          <path
+            d="M13 46c0-5 3-8 7-11 3-2 5-5 6-9 1-4 3-7 6-7 3 0 4 3 4 7 0 5 1 8 5 11 6 4 12 6 14 11 1 4-2 7-7 7H19c-4 0-6-3-6-9Z"
+            fill={fill}
+          />
+          <path d="M14 42c6 3 28 4 39 1 1 4-1 7-6 8H20c-4 0-6-3-6-9Z" fill="#8f9bab" />
+          <path d="M26 20c1-3 3-5 5-4" stroke="#f7fbff" strokeWidth="2.5" strokeLinecap="round" opacity="0.8" />
+          <path d="M18 48h32" stroke="#f1f5fb" strokeWidth="2" opacity="0.65" />
+        </>
+      )}
       {token === "hat" && (
         <>
           <ellipse cx="32" cy="48" rx="22" ry="6" fill="#1a1408" opacity="0.35" />
@@ -89,9 +102,10 @@ export function TokenGlyph({ token, className }: { token: TokenId; className?: s
 }
 
 export const TOKEN_LABEL: Record<TokenId, string> = {
+  shoe: "Shoe",
   hat: "Top Hat",
-  car: "Racer",
-  dog: "Hound",
+  car: "Race Car",
+  dog: "Dog",
   cat: "Cat",
   rocket: "Rocket",
   diamond: "Diamond",

@@ -18,23 +18,38 @@ export function History({ state }: { state: GameState }) {
   }, []);
   useEffect(() => {
     const el = scroller.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (el) el.scrollTop = 0;
   }, [state.log.length]);
 
+  function nudge(dir: -1 | 1) {
+    const el = scroller.current;
+    if (el) el.scrollBy({ top: dir * 72, behavior: "smooth" });
+  }
+
   return (
-    <section className="flex min-h-36 flex-1 flex-col overflow-hidden px-2 pb-2">
-      <div className="mb-1 flex items-center justify-between">
-        <h2 className="font-display text-xs tracking-[0.28em] text-[#d7f6ff] uppercase">History</h2>
-        <span className="font-mono text-xs text-[#b6f27a] tabular-nums">{clock(state.startedAt, now)}</span>
-      </div>
-      <div ref={scroller} className="history-well min-h-0 flex-1 space-y-1 overflow-y-auto rounded-sm px-2 py-1.5">
-        {[...state.log].reverse().map((row) => (
-          <p key={row.id} className="log-row border-b border-white/10 pb-1 text-[11px] leading-snug">
-            <span className="mr-1.5 font-mono text-[10px] text-[#9fd7ea] tabular-nums">{clock(state.startedAt, row.at)}</span>
-            {row.text}
-          </p>
-        ))}
-        {state.log.length === 0 && <p className="text-xs text-muted">The ledger is empty.</p>}
+    <section className="classic-history">
+      <header className="classic-history-head">
+        <h2>History</h2>
+        <span className="classic-history-clock">{clock(state.startedAt, now)}</span>
+      </header>
+      <div className="classic-history-body">
+        <div ref={scroller} className="classic-history-scroll">
+          {[...state.log].reverse().map((row) => (
+            <p key={row.id} className="classic-history-row">
+              <span className="classic-history-time">{clock(state.startedAt, row.at)}</span>
+              <span>{row.text}</span>
+            </p>
+          ))}
+          {state.log.length === 0 ? <p className="classic-history-empty">Welcome to Rave Republic</p> : null}
+        </div>
+        <div className="classic-history-arrows">
+          <button type="button" aria-label="Scroll history up" onClick={() => nudge(-1)}>
+            <span className="classic-triangle classic-triangle--up" />
+          </button>
+          <button type="button" aria-label="Scroll history down" onClick={() => nudge(1)}>
+            <span className="classic-triangle classic-triangle--down" />
+          </button>
+        </div>
       </div>
     </section>
   );

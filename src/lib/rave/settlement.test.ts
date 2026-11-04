@@ -3,6 +3,12 @@ import { describe, it } from "node:test";
 import { matchPot, splitPot } from "./settlement.ts";
 
 describe("settlement", () => {
+  it("includes all five seats and conserves every practice credit", () => {
+    const shares = splitPot(101, 5);
+    assert.equal(shares.length, 5);
+    assert.equal(shares.reduce((a, b) => a + b, 0), 101);
+    assert.ok(shares.every((share) => share > 0));
+  });
   it("gives the full street drip to a solo human", () => {
     assert.deepEqual(splitPot(40, 1), [40]);
     assert.equal(matchPot("street", 1).pot, 40);

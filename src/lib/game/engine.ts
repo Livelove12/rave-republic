@@ -126,8 +126,8 @@ export function emptyLobby(opts: {
 }
 
 function startGame(g: GameState, action: Extract<Action, { type: "start" }>, now: number) {
-  if (action.players.length < 2 || action.players.length > 4) {
-    throw new Error("Need 2–4 players");
+  if (action.players.length < 2 || action.players.length > 5) {
+    throw new Error("Need 2–5 players");
   }
   const tokens = new Set<string>();
   for (const p of action.players) {
@@ -1120,6 +1120,20 @@ function reduceInner(state: GameState, action: Action, ctx: ReduceCtx): ReduceRe
     return reduce(g, next, { ...ctx, actorId: actor });
   }
 
+  // A player may rename their own seat at any point (even out of turn).
+  if (action.type === "rename") {
+    const me = playerById(g, ctx.actorId);
+    if (!me) return fail(state, "Invalid player");
+    if (typeof action.name !== "string") return fail(state, "Enter a name");
+    const name = action.name.trim().slice(0, 18);
+    if (!name) return fail(state, "Enter a name");
+    if (me.name !== name) {
+      me.name = name;
+      log(g, ctx.now, `${name} is now at the table.`);
+    }
+    return { state: g, ok: true };
+  }
+
   if (!isTurnActor(g, ctx.actorId) && action.type !== "respond_trade" && action.type !== "propose_trade") {
     return fail(state, "Not your action");
   }
@@ -1485,6 +1499,9 @@ function reduceInner(state: GameState, action: Action, ctx: ReduceCtx): ReduceRe
 export function reduce(state: GameState, action: Action, ctx: ReduceCtx): ReduceResult {
   const result = reduceInner(state, action, ctx);
   if (!result.ok) return result;
+  // A rename is a social action, not a turn action: it must not buy extra
+  // time on the shot clock.
+  if (action.type === "rename") return result;
   if (result.state.phase === "game_over" || result.state.phase === "lobby") result.state.turnDeadline = null;
   else result.state.turnDeadline = ctx.now + SHOT_CLOCK_MS;
   return result;

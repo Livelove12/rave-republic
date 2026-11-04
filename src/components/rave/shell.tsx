@@ -24,8 +24,8 @@ export function Shell({ children, gc }: { children: ReactNode; gc?: number }) {
     <div className="demo-sky relative min-h-dvh overflow-x-hidden text-slate-100">
       <Skyline />
       <header className="relative z-10 px-3 pt-3">
-        <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 rounded-full border border-[#96afc7] bg-gradient-to-b from-[#7a95af] via-[#4d667e] to-[#344859] px-4 py-1.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.7),0_4px_10px_rgba(0,0,0,0.5)]">
-          <Link to="/" className="flex min-h-11 items-center gap-2">
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-x-3 rounded-3xl border border-[#96afc7] bg-gradient-to-b from-[#7a95af] via-[#4d667e] to-[#344859] px-4 py-1.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.7),0_4px_10px_rgba(0,0,0,0.5)] sm:flex-nowrap sm:rounded-full">
+          <Link to="/" className="mx-auto flex min-h-11 items-center gap-2 sm:mx-0">
             <span className="flex gap-1" aria-hidden="true">
               <span className="h-2.5 w-2.5 rounded-full bg-gradient-to-b from-[#ff7a75] to-[#cc2b24]" />
               <span className="h-2.5 w-2.5 rounded-full bg-gradient-to-b from-[#ffde6a] to-[#d69f16]" />
@@ -33,9 +33,12 @@ export function Shell({ children, gc }: { children: ReactNode; gc?: number }) {
             </span>
             <span className="font-display text-sm tracking-[0.22em] text-white uppercase sm:text-base">Rave Republic</span>
           </Link>
-          <nav className="flex items-center gap-1 text-[11px] font-black tracking-[0.14em] uppercase">
+          <nav className="flex w-full items-center justify-center gap-1 text-[11px] font-black tracking-[0.14em] uppercase sm:w-auto sm:justify-start">
             <Link to="/" className="inline-flex min-h-11 items-center px-2 text-sky-100">
               Floor
+            </Link>
+            <Link to="/economy" className="inline-flex min-h-11 items-center px-2 text-sky-100">
+              Economy
             </Link>
             {user ? (
               <Link to="/wallet" className="inline-flex min-h-11 items-center px-2 text-sky-100">

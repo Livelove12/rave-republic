@@ -40,7 +40,7 @@ export interface StartOpts {
   houseRules: HouseRules;
   room: string;
   /** When set, these seats replace the default bot fill. First human should be you. */
-  seats?: Array<{ name: string; token: TokenId; human: boolean; skill?: BotSkill }>;
+  seats?: Array<{ id?: string; name: string; token: TokenId; human: boolean; skill?: BotSkill }>;
 }
 
 export type Transport = {
@@ -116,7 +116,7 @@ export const useSession = create<Session>((set, get) => ({
     const extras = TOKENS.filter((t) => !used.has(t));
     const players = opts.seats
       ? opts.seats.map((seat, i) => ({
-          id: seat.human && i === opts.seats!.findIndex((s) => s.human) ? opts.selfId : newId(seat.human ? "p" : "bot"),
+          id: seat.id ?? (seat.human && i === opts.seats!.findIndex((s) => s.human) ? opts.selfId : newId(seat.human ? "p" : "bot")),
           name: seat.name,
           token: seat.token,
           isBot: !seat.human,

@@ -1,6 +1,6 @@
-export type TokenId = "hat" | "car" | "dog" | "cat" | "rocket" | "diamond" | "skull";
+export type TokenId = "shoe" | "hat" | "car" | "dog" | "cat" | "rocket" | "diamond" | "skull";
 
-export const TOKENS: TokenId[] = ["hat", "car", "dog", "cat", "rocket", "diamond", "skull"];
+export const TOKENS: TokenId[] = ["shoe", "car", "dog", "hat", "cat", "rocket", "diamond", "skull"];
 
 export type SpaceKind =
   | "go"
@@ -242,6 +242,7 @@ export type Action =
   | { type: "mortgage_lift" }
   | { type: "mortgage_surrender" }
   | { type: "shot_clock" }
+  | { type: "rename"; name: string }
   | { type: "replace_slot"; playerId: string; name: string; token: TokenId; wallet: string };
 
 export interface ReduceCtx {
@@ -262,5 +263,5 @@ export const GO_SALARY = 200;
 export const JAIL_FINE = 50;
 export const HOUSES_IN_BANK = 32;
 export const HOTELS_IN_BANK = 12;
-export const SHOT_CLOCK_MS = 45_000;
+export const SHOT_CLOCK_MS = 90_000;
 export const SAVE_VERSION = 1;

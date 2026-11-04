@@ -10,9 +10,12 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as EconomyRouteImport } from './routes/economy'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as WalletRouteImport } from './routes/wallet'
+import { Route as ApiRoomsRouteImport } from './routes/api/rooms'
 import { Route as ApiRtcRouteImport } from './routes/api/rtc'
+import { Route as DemoCodeRouteImport } from './routes/demo.$code'
 import { Route as PlayCodeRouteImport } from './routes/play.$code'
 import { Route as RoomCodeRouteImport } from './routes/room.$code'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
@@ -20,6 +23,11 @@ import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const EconomyRoute = EconomyRouteImport.update({
+  id: '/economy',
+  path: '/economy',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LoginRoute = LoginRouteImport.update({
@@ -32,9 +40,19 @@ const WalletRoute = WalletRouteImport.update({
   path: '/wallet',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiRoomsRoute = ApiRoomsRouteImport.update({
+  id: '/api/rooms',
+  path: '/api/rooms',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiRtcRoute = ApiRtcRouteImport.update({
   id: '/api/rtc',
   path: '/api/rtc',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DemoCodeRoute = DemoCodeRouteImport.update({
+  id: '/demo/$code',
+  path: '/demo/$code',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PlayCodeRoute = PlayCodeRouteImport.update({
@@ -55,18 +73,24 @@ const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/economy': typeof EconomyRoute
   '/login': typeof LoginRoute
   '/wallet': typeof WalletRoute
+  '/api/rooms': typeof ApiRoomsRoute
   '/api/rtc': typeof ApiRtcRoute
+  '/demo/$code': typeof DemoCodeRoute
   '/play/$code': typeof PlayCodeRoute
   '/room/$code': typeof RoomCodeRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/economy': typeof EconomyRoute
   '/login': typeof LoginRoute
   '/wallet': typeof WalletRoute
+  '/api/rooms': typeof ApiRoomsRoute
   '/api/rtc': typeof ApiRtcRoute
+  '/demo/$code': typeof DemoCodeRoute
   '/play/$code': typeof PlayCodeRoute
   '/room/$code': typeof RoomCodeRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
@@ -74,9 +98,12 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/economy': typeof EconomyRoute
   '/login': typeof LoginRoute
   '/wallet': typeof WalletRoute
+  '/api/rooms': typeof ApiRoomsRoute
   '/api/rtc': typeof ApiRtcRoute
+  '/demo/$code': typeof DemoCodeRoute
   '/play/$code': typeof PlayCodeRoute
   '/room/$code': typeof RoomCodeRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
@@ -85,27 +112,36 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/economy'
     | '/login'
     | '/wallet'
+    | '/api/rooms'
     | '/api/rtc'
+    | '/demo/$code'
     | '/play/$code'
     | '/room/$code'
     | '/api/auth/$'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/economy'
     | '/login'
     | '/wallet'
+    | '/api/rooms'
     | '/api/rtc'
+    | '/demo/$code'
     | '/play/$code'
     | '/room/$code'
     | '/api/auth/$'
   id:
     | '__root__'
     | '/'
+    | '/economy'
     | '/login'
     | '/wallet'
+    | '/api/rooms'
     | '/api/rtc'
+    | '/demo/$code'
     | '/play/$code'
     | '/room/$code'
     | '/api/auth/$'
@@ -113,9 +149,12 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  EconomyRoute: typeof EconomyRoute
   LoginRoute: typeof LoginRoute
   WalletRoute: typeof WalletRoute
+  ApiRoomsRoute: typeof ApiRoomsRoute
   ApiRtcRoute: typeof ApiRtcRoute
+  DemoCodeRoute: typeof DemoCodeRoute
   PlayCodeRoute: typeof PlayCodeRoute
   RoomCodeRoute: typeof RoomCodeRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
@@ -128,6 +167,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/economy': {
+      id: '/economy'
+      path: '/economy'
+      fullPath: '/economy'
+      preLoaderRoute: typeof EconomyRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/login': {
@@ -144,11 +190,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof WalletRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/rooms': {
+      id: '/api/rooms'
+      path: '/api/rooms'
+      fullPath: '/api/rooms'
+      preLoaderRoute: typeof ApiRoomsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/rtc': {
       id: '/api/rtc'
       path: '/api/rtc'
       fullPath: '/api/rtc'
       preLoaderRoute: typeof ApiRtcRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/demo/$code': {
+      id: '/demo/$code'
+      path: '/demo/$code'
+      fullPath: '/demo/$code'
+      preLoaderRoute: typeof DemoCodeRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/play/$code': {
@@ -177,9 +237,12 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  EconomyRoute: EconomyRoute,
   LoginRoute: LoginRoute,
   WalletRoute: WalletRoute,
+  ApiRoomsRoute: ApiRoomsRoute,
   ApiRtcRoute: ApiRtcRoute,
+  DemoCodeRoute: DemoCodeRoute,
   PlayCodeRoute: PlayCodeRoute,
   RoomCodeRoute: RoomCodeRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,

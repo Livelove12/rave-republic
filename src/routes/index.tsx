@@ -4,6 +4,7 @@ import { Landing } from "@/components/rave/landing.tsx";
 import { Lobby } from "@/components/rave/lobby.tsx";
 import { DemoSetup, type DemoConfig } from "@/components/rave/demo-setup.tsx";
 import { Shell } from "@/components/rave/shell.tsx";
+import { PublicLobby } from "@/components/rave/public-lobby.tsx";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
 import { localSelfId, useSession } from "@/lib/game/session.ts";
 import { toEngineRules } from "@/components/rave/house-rules.tsx";
@@ -19,6 +20,7 @@ function Home() {
   const [wallet, setWallet] = useState<WalletView | null>(null);
   const [demo, setDemo] = useState<DemoConfig | null>(null);
   const [setup, setSetup] = useState(false);
+  const [onlineSetup, setOnlineSetup] = useState(false);
   const startSolo = useSession((s) => s.startSolo);
   const quit = useSession((s) => s.quit);
 
@@ -63,7 +65,7 @@ function Home() {
   }
 
   if (setup) {
-    return <DemoSetup onBack={() => setSetup(false)} onPlay={startDemo} />;
+    return <DemoSetup onlineFirst={onlineSetup} onBack={() => setSetup(false)} onPlay={startDemo} />;
   }
 
   if (isPending) {
@@ -80,7 +82,7 @@ function Home() {
   if (!user) {
     return (
       <Shell>
-        <Landing onDemo={() => setSetup(true)} />
+        <Landing onDemo={() => { setOnlineSetup(false); setSetup(true); }} onCreate={() => { setOnlineSetup(true); setSetup(true); }} />
       </Shell>
     );
   }
@@ -97,6 +99,7 @@ function Home() {
 
   return (
     <Shell gc={wallet.gc}>
+      <div className="rave-landing mx-auto max-w-5xl p-3"><PublicLobby onCreate={() => { setOnlineSetup(true); setSetup(true); }} /></div>
       <Lobby wallet={wallet} onWallet={setWallet} />
     </Shell>
   );

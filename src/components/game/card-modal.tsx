@@ -1,20 +1,32 @@
 import { CARD_BY_ID } from "@/lib/game/cards.ts";
 import type { PendingCard } from "@/lib/game/types.ts";
+import { RaveBaronBadge, RaveBaronJail } from "./classic/mascot.tsx";
 
 export function CardModal({ card, onOk }: { card: PendingCard; onOk: () => void }) {
   const def = CARD_BY_ID[card.cardId];
   if (!def) return null;
   const chance = card.deck === "chance";
   const keep = def.effect.kind === "jail_free";
+  const jail = def.effect.kind === "jail";
+
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#18262b]/55 p-4">
-      <article className="event-frame w-full max-w-md">
-        <div className="event-frame-inner rounded-sm p-6">
-          <p className="font-display text-xs tracking-[0.3em] uppercase">{chance ? "Chance" : "Community chest"}</p>
-          <h2 className="font-display mt-3 text-2xl tracking-wide uppercase">{def.title}</h2>
-          <p className="mt-3 text-sm leading-relaxed">{def.body}</p>
-          {keep && <p className="mt-4 text-xs font-semibold tracking-wide text-[#b6f27a] uppercase">Keep this card</p>}
-          <button type="button" className="aqua-btn mt-6 min-h-11 w-full rounded-lg py-3" onClick={onOk}>
+    <div className="classic-card-overlay">
+      <article className="classic-card" role="dialog" aria-modal="true" aria-label={`${chance ? "Chance" : "Community Chest"} card`}>
+        <header className={`classic-card-head ${chance ? "classic-card-head--chance" : "classic-card-head--chest"}`}>
+          {chance ? "Chance" : "Community Chest"}
+        </header>
+        <div className="classic-card-art">
+          {jail ? (
+            <RaveBaronJail className="classic-card-art-badge" />
+          ) : (
+            <RaveBaronBadge className="classic-card-art-badge" />
+          )}
+        </div>
+        <h2 className="classic-card-title">{def.title}</h2>
+        <p className="classic-card-copy">{def.body}</p>
+        {keep && <span className="classic-card-keep">Keep this card</span>}
+        <div className="classic-card-actions">
+          <button type="button" className="classic-btn" onClick={onOk}>
             OK
           </button>
         </div>

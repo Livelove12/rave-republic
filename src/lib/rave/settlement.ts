@@ -14,7 +14,7 @@ export interface Payout {
 export function splitPot(pot: number, humanCount: number): number[] {
   if (pot <= 0 || humanCount <= 0) return [];
   if (humanCount === 1) return [pot];
-  const weights = [50, 28, 15, 7].slice(0, humanCount);
+  const weights = [50, 28, 15, 7, 4].slice(0, humanCount);
   const sum = weights.reduce((a, b) => a + b, 0);
   const raw = weights.map((w) => Math.floor((pot * w) / sum));
   let leftover = pot - raw.reduce((a, b) => a + b, 0);

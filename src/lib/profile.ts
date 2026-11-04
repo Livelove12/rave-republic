@@ -12,7 +12,7 @@ export interface Profile {
 const DEFAULTS: Profile = {
   version: 3,
   username: "Player",
-  token: "hat",
+  token: "shoe",
   wallet: "",
 };
 
@@ -21,7 +21,7 @@ export function loadProfile(): Profile {
     const raw = localStorage.getItem(PROFILE_KEY);
     if (!raw) return { ...DEFAULTS };
     const parsed = JSON.parse(raw) as Partial<Profile>;
-    const token = TOKENS.includes(parsed.token as TokenId) ? (parsed.token as TokenId) : "hat";
+    const token = TOKENS.includes(parsed.token as TokenId) ? (parsed.token as TokenId) : "shoe";
     return {
       version: 3,
       username: (parsed.username ?? "Player").slice(0, 18),

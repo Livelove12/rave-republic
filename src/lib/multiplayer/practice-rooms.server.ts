@@ -1,0 +1,49 @@
+import { createHash, randomBytes } from "node:crypto";
+import { z } from "zod";
+
+const keySchema = z.string().regex(/^[a-f0-9]{64}$/);
+const bodySchema = z.discriminatedUnion("op", [
+  z.object({ op: z.literal("create"), key: keySchema, hostName: z.string().trim().min(1).max(18), limit: z.number().int().min(2).max(5) }),
+  z.object({ op: z.literal("update"), key: keySchema, code: z.string().regex(/^[A-F0-9]{8}$/), occupied: z.number().int().min(0).max(5), status: z.enum(["open", "playing", "closed"]) }),
+]);
+
+function json(value: unknown, status = 200) {
+  return Response.json(value, { status, headers: { "Cache-Control": "no-store" } });
+}
+
+export async function handlePracticeRooms(request: Request): Promise<Response> {
+  try {
+    const { getSql } = await import("@/lib/db");
+    const sql = await getSql();
+    if (request.method === "GET") {
+      const rows = await sql.query<{ code: string; host_name: string; player_limit: number; occupied: number; status: "open" | "playing" }>(
+        "SELECT code, host_name, player_limit, occupied, status FROM public_practice_rooms WHERE status != 'closed' AND last_seen > now() - interval '45 seconds' ORDER BY created_at DESC LIMIT 80",
+      );
+      return json({ rooms: rows.map((r) => ({ code: r.code, hostName: r.host_name, limit: Number(r.player_limit), occupied: Number(r.occupied), status: r.status })) });
+    }
+    if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
+    const origin = request.headers.get("origin");
+    if (origin && origin !== new URL(request.url).origin) return json({ error: "Cross-origin room updates are not allowed" }, 403);
+    const text = await request.text();
+    if (text.length > 2048) return json({ error: "Room request too large" }, 413);
+    let input: unknown;
+    try { input = JSON.parse(text); } catch { return json({ error: "Invalid room request" }, 400); }
+    const parsed = bodySchema.safeParse(input);
+    if (!parsed.success) return json({ error: "Invalid room settings" }, 400);
+    const data = parsed.data;
+    const hash = createHash("sha256").update(data.key).digest("hex");
+    if (data.op === "create") {
+      const code = randomBytes(4).toString("hex").toUpperCase();
+      await sql.query("INSERT INTO public_practice_rooms (code, host_key_hash, host_name, player_limit, occupied, status) VALUES ($1,$2,$3,$4,1,'open')", [code, hash, data.hostName, data.limit]);
+      return json({ code }, 201);
+    }
+    const updated = await sql.query<{ code: string }>(
+      "UPDATE public_practice_rooms SET occupied = LEAST($3, player_limit), status = $4, last_seen = now() WHERE code = $1 AND host_key_hash = $2 RETURNING code",
+      [data.code, hash, data.occupied, data.status],
+    );
+    return updated.length ? json({ ok: true }) : json({ error: "Room ownership could not be verified" }, 403);
+  } catch (err) {
+    console.error("[rooms] Directory error", err);
+    return json({ error: "Room directory is temporarily unavailable. Try again." }, 503);
+  }
+}

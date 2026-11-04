@@ -1,135 +1,183 @@
 import { COLOR_HEX, SPACES } from "@/lib/game/board.ts";
-import type { GameState } from "@/lib/game/types.ts";
+import type { GameState, Player } from "@/lib/game/types.ts";
 import { money } from "@/lib/utils.ts";
 import { DicePair } from "./dice.tsx";
-import { TokenGlyph } from "./token-glyph.tsx";
+import { PlayerName } from "./player-name.tsx";
+import { TokenGlyph, TOKEN_LABEL } from "./token-glyph.tsx";
 
-const MOSAIC: number[][] = [
-  [1, 3],
-  [6, 8, 9],
-  [11, 13, 14],
-  [16, 18, 19],
-  [21, 23, 24],
-  [26, 27, 29],
-  [31, 32, 34],
-  [37, 39],
-  [5, 15, 25, 35],
-  [12, 28],
+const PROPERTY_GROUPS: Array<{ color: keyof typeof COLOR_HEX; label: string }> = [
+  { color: "brown", label: "Brown" },
+  { color: "lightblue", label: "Light blue" },
+  { color: "pink", label: "Pink" },
+  { color: "orange", label: "Orange" },
+  { color: "red", label: "Red" },
+  { color: "yellow", label: "Yellow" },
+  { color: "green", label: "Green" },
+  { color: "darkblue", label: "Dark blue" },
 ];
 
-function Mosaic({ state, ownerId }: { state: GameState; ownerId: string }) {
-  const left = MOSAIC.filter((_, i) => i % 2 === 0);
-  const right = MOSAIC.filter((_, i) => i % 2 === 1);
+function groupIds(color: string): number[] {
+  return SPACES.filter((s) => s.color === color).map((s) => s.id);
+}
+
+function MosaicCell({
+  state,
+  ownerId,
+  id,
+  border,
+  ownedFill,
+}: {
+  state: GameState;
+  ownerId: string;
+  id: number;
+  border: string;
+  ownedFill: string;
+}) {
+  const lot = state.lots[id];
+  const owned = lot?.ownerId === ownerId;
   return (
-    <div className="mt-1.5 grid grid-cols-2 gap-x-3 gap-y-1">
-      {[left, right].map((col, ci) => (
-        <div key={ci} className="flex flex-col gap-1">
-          {col.map((ids) => (
-            <div key={ids.join("-")} className="flex gap-0.5">
-              {ids.map((id) => {
-                const space = SPACES[id]!;
-                const lot = state.lots[id];
-                const owned = lot?.ownerId === ownerId;
-                const fill = space.color ? COLOR_HEX[space.color] : "#1a1a14";
-                return (
-                  <span
-                    key={id}
-                    title={space.name}
-                    className={`h-2.5 w-3 rounded-[1px] border border-ink/30 ${owned && lot?.mortgaged ? "mortgaged" : ""}`}
-                    style={{ background: owned ? fill : "transparent" }}
-                  />
-                );
-              })}
-            </div>
+    <span
+      title={SPACES[id]!.name}
+      className={[
+        "classic-mosaic-cell",
+        owned ? "is-owned" : "",
+        owned && lot?.mortgaged ? "is-mortgaged" : "",
+      ]
+        .filter(Boolean)
+        .join(" ")}
+      style={{ borderColor: border, background: owned ? ownedFill : "transparent" }}
+    />
+  );
+}
+
+function MosaicGroup({
+  state,
+  ownerId,
+  ids,
+  color,
+}: {
+  state: GameState;
+  ownerId: string;
+  ids: number[];
+  color: string;
+}) {
+  return (
+    <div className="classic-mosaic-group" aria-label="Property group">
+      {ids.map((id) => (
+        <MosaicCell key={id} state={state} ownerId={ownerId} id={id} border={color} ownedFill={color} />
+      ))}
+    </div>
+  );
+}
+
+function Mosaic({ state, ownerId }: { state: GameState; ownerId: string }) {
+  return (
+    <div className="classic-mosaic" aria-label="Properties owned">
+      {[0, 1].map((row) => (
+        <div key={row} className="classic-mosaic-row">
+          {PROPERTY_GROUPS.slice(row * 4, row * 4 + 4).map(({ color }) => (
+            <MosaicGroup key={color} state={state} ownerId={ownerId} ids={groupIds(color)} color={COLOR_HEX[color]} />
           ))}
         </div>
       ))}
+      <div className="classic-mosaic-row classic-mosaic-row--special">
+        <MosaicGroup state={state} ownerId={ownerId} ids={[12, 28]} color="#f5faf1" />
+        <MosaicGroup state={state} ownerId={ownerId} ids={[5, 15, 25, 35]} color="#f5faf1" />
+        <span />
+        <span />
+      </div>
     </div>
+  );
+}
+
+function counts(state: GameState, ownerId: string): { houses: number; hotels: number } {
+  let houses = 0;
+  let hotels = 0;
+  for (const lot of state.lots) {
+    if (!lot || lot.ownerId !== ownerId) continue;
+    if (lot.houses >= 5) hotels += 1;
+    else houses += lot.houses;
+  }
+  return { houses, hotels };
+}
+
+function TokenPlate({ player }: { player: Player }) {
+  return (
+    <span className="classic-token-plate" title={TOKEN_LABEL[player.token]}>
+      <TokenGlyph token={player.token} className="classic-token-plate-glyph" />
+    </span>
   );
 }
 
 export function PlayersRow({
   state,
   selfId,
-  controlId,
   shaking,
-  canRoll,
-  canEnd,
-  jailPay,
-  jailCard,
-  onRoll,
-  onEnd,
-  onJailPay,
-  onJailCard,
+  onRename,
 }: {
   state: GameState;
   selfId: string;
-  controlId: string;
   shaking: boolean;
-  canRoll: boolean;
-  canEnd: boolean;
-  jailPay: boolean;
-  jailCard: boolean;
-  onRoll: () => void;
-  onEnd: () => void;
-  onJailPay: () => void;
-  onJailCard: () => void;
+  onRename: (playerId: string, name: string) => void;
 }) {
+  const activeId = state.players[state.currentPlayerIndex]?.id;
+
   return (
-    <div className="flex min-h-0 flex-col gap-1.5 overflow-y-auto px-2 pt-2">
+    <div className="classic-players">
       {state.players.map((p) => {
-        const active = state.players[state.currentPlayerIndex]?.id === p.id && !p.bankrupt;
+        const active = p.id === activeId && !p.bankrupt;
         const mine = p.id === selfId;
+        const { houses, hotels } = counts(state, p.id);
+        if (active) {
+          return (
+            <article key={p.id} className={`classic-player-active ${p.bankrupt ? "is-bankrupt" : ""}`}>
+              <div className="classic-player-top">
+                <TokenPlate player={p} />
+                <div className="classic-player-id">
+                  <p className="classic-player-name">
+                    <PlayerName name={p.name} editable={mine} onRename={(next) => onRename(p.id, next)} />
+                    {mine ? <span className="classic-you">(You)</span> : null}
+                    {p.inJail ? <span className="classic-jail-chip">In Jail</span> : null}
+                  </p>
+                  <p className="classic-player-cash">{p.bankrupt ? "Out" : money(p.cash)}</p>
+                </div>
+                {state.lastDice && state.phase !== "awaiting_roll" ? (
+                  <div className="classic-player-dice">
+                    <DicePair values={state.lastDice} total={state.lastDiceTotal} shaking={shaking} compact />
+                  </div>
+                ) : null}
+              </div>
+
+              <Mosaic state={state} ownerId={p.id} />
+
+              <div className="classic-buildings">
+                <span className="classic-buildings-item">
+                  <span className="classic-house-icon" aria-hidden="true" />
+                  <span>{houses}</span>
+                </span>
+                <span className="classic-buildings-item">
+                  <span className="classic-hotel-icon" aria-hidden="true" />
+                  <span>{hotels}</span>
+                </span>
+                <span className="classic-player-worth">
+                  {p.isBot ? "Computer" : mine ? "Your seat" : "Player"}
+                  {p.bankrupt ? " · Out" : p.inJail ? " · Jail" : ""}
+                </span>
+              </div>
+            </article>
+          );
+        }
+
         return (
-          <article
-            key={p.id}
-            className={`rounded-md px-2 py-1.5 ${p.bankrupt ? "opacity-50" : ""} ${active ? "player-pod player-pod-active" : "player-pod"}`}
-          >
-            <div className="flex items-center gap-2">
-              <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${active ? "gold-ring" : "gold-ring-wait"}`}>
-                <TokenGlyph token={p.token} className="h-6 w-6" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className="font-display truncate text-sm tracking-wide uppercase">
-                  {p.name}
-                  {mine && <span className="ml-1 text-[10px] text-gold">You</span>}
-                  {p.bankrupt && <span className="ml-1 text-[10px] text-danger">Bankrupt</span>}
-                  {p.inJail && !p.bankrupt && <span className="ml-1 text-[10px] text-jail">Jail</span>}
-                </p>
-                <p className="cash-read font-mono text-xl leading-none">{money(p.cash)}</p>
-              </div>
-              {active && state.lastDice && state.phase !== "awaiting_roll" && (
-                <DicePair values={state.lastDice} total={state.lastDiceTotal} shaking={shaking} compact />
-              )}
-              {active && state.phase === "awaiting_roll" && (
-                <span className="font-mono text-[10px] tracking-wide text-muted uppercase">To roll</span>
-              )}
-            </div>
-            {!p.bankrupt && <Mosaic state={state} ownerId={p.id} />}
-            {active && p.id === controlId && (canRoll || canEnd || jailPay || jailCard) && (
-              <div className="mt-2 flex gap-1.5">
-                {canRoll && (
-                  <button type="button" className="machine-btn min-h-11 flex-1 rounded-md text-xs" onClick={onRoll}>
-                    Roll
-                  </button>
-                )}
-                {jailPay && (
-                  <button type="button" className="buy-btn min-h-11 flex-1 rounded-md text-xs" onClick={onJailPay}>
-                    Pay $50
-                  </button>
-                )}
-                {jailCard && (
-                  <button type="button" className="machine-btn min-h-11 flex-1 rounded-md text-xs" onClick={onJailCard}>
-                    Use card
-                  </button>
-                )}
-                {canEnd && (
-                  <button type="button" className="bar-end min-h-11 flex-1 rounded-md text-xs" onClick={onEnd}>
-                    Done
-                  </button>
-                )}
-              </div>
-            )}
+          <article key={p.id} className={`classic-player-compact ${p.bankrupt ? "is-bankrupt" : ""}`}>
+            <TokenPlate player={p} />
+            <p className="classic-compact-name">
+              <PlayerName name={p.name} editable={mine} onRename={(next) => onRename(p.id, next)} />
+              {mine ? <span className="classic-you">(You)</span> : null}
+              {p.inJail ? <span className="classic-jail-chip">In Jail</span> : null}
+            </p>
+            <p className="classic-compact-cash">{p.bankrupt ? "Out" : money(p.cash)}</p>
+            <span className="classic-compact-arrow" aria-hidden="true" />
           </article>
         );
       })}

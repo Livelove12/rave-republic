@@ -20,29 +20,27 @@ export function Overlay({
 }) {
   if (embedded) {
     return (
-      <div className="event-frame flex h-full max-h-full min-h-0 flex-col overflow-hidden rounded-sm">
-        <div className="event-frame-inner flex min-h-0 flex-1 flex-col overflow-hidden">
-          <div className="flex items-center justify-between gap-2 px-3 py-2">
-            <h2 className="font-display text-sm tracking-[0.2em] uppercase">{title}</h2>
-            <button type="button" className="machine-btn min-h-11 rounded-md px-3 text-xs" onClick={onClose}>
-              Done
-            </button>
-          </div>
-          <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">{children}</div>
+      <div className="classic-sheet">
+        <div className="classic-sheet-head">
+          <h2>{title}</h2>
+          <button type="button" className="classic-btn classic-btn--tiny" onClick={onClose}>
+            Done
+          </button>
         </div>
+        <div className="classic-sheet-body">{children}</div>
       </div>
     );
   }
   return (
-    <div className="fixed inset-0 z-40 flex items-end justify-center bg-felt/80 p-3 backdrop-blur-sm sm:items-center">
-      <div className="max-h-[86dvh] w-full max-w-lg overflow-y-auto rounded-2xl bg-felt-2 p-5 shadow-2xl">
-        <div className="mb-4 flex items-center justify-between gap-3">
-          <h2 className="font-display text-lg tracking-[0.16em] uppercase">{title}</h2>
-          <button type="button" className="bar-btn min-h-11 min-w-11 rounded-lg px-3 text-xs" onClick={onClose}>
+    <div className="classic-overlay">
+      <div className="classic-overlay-card">
+        <div className="classic-overlay-head">
+          <h2>{title}</h2>
+          <button type="button" className="classic-btn classic-btn--tiny" onClick={onClose}>
             Close
           </button>
         </div>
-        {children}
+        <div className="classic-overlay-body">{children}</div>
       </div>
     </div>
   );

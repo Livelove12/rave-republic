@@ -1,3 +1,4 @@
+import { SPACES } from "@/lib/game/board.ts";
 import { clockActor, legalActions } from "@/lib/game/engine.ts";
 import { assetValue, currentPlayer } from "@/lib/game/rules.ts";
 import { botAction, useSession } from "@/lib/game/session.ts";
@@ -9,100 +10,154 @@ import { Board } from "./board.tsx";
 import { CardModal } from "./card-modal.tsx";
 import { Deed } from "./deed.tsx";
 import { History } from "./history.tsx";
+import { HoldingsSheet } from "./holdings.tsx";
 import { AuctionPanel, BuildSheet, DebtBanner, MortgageChoicePanel, MortgageSheet, Overlay, TradeSheet } from "./modals.tsx";
 import { ActionBar } from "./action-bar.tsx";
 import { PlayersRow } from "./players-row.tsx";
 import { PlayConsole } from "./play-console.tsx";
+import { ClassicLogo } from "./classic/classic-chrome.tsx";
+import { RaveBaron } from "./classic/mascot.tsx";
+import { TokenGlyph } from "./token-glyph.tsx";
 
-const COACH_KEY = "rave_coach_v1";
+function TokenPlate({ token }: { token: Parameters<typeof TokenGlyph>[0]["token"] }) {
+  return (
+    <span className="classic-stage-token">
+      <TokenGlyph token={token} className="classic-stage-token-glyph" />
+    </span>
+  );
+}
 
-function readCoach(): { buy: boolean; auction: boolean; end: boolean } {
-  if (typeof window === "undefined") return { buy: false, auction: false, end: false };
-  try {
-    const raw = localStorage.getItem(COACH_KEY);
-    if (!raw) return { buy: false, auction: false, end: false };
-    const parsed = JSON.parse(raw) as { buy?: boolean; auction?: boolean; end?: boolean };
-    return { buy: !!parsed.buy, auction: !!parsed.auction, end: !!parsed.end };
-  } catch {
-    return { buy: false, auction: false, end: false };
-  }
+function TurnStage({
+  state,
+  mode,
+  canRoll,
+  canEnd,
+  jailPay,
+  jailCard,
+  onRoll,
+  onEnd,
+  onJailPay,
+  onJailCard,
+  onClose,
+}: {
+  state: GameState;
+  mode: "intro" | "roll" | "end";
+  canRoll: boolean;
+  canEnd: boolean;
+  jailPay: boolean;
+  jailCard: boolean;
+  onRoll: () => void;
+  onEnd: () => void;
+  onJailPay: () => void;
+  onJailCard: () => void;
+  onClose?: () => void;
+}) {
+  const p = currentPlayer(state);
+  const inJail = p.inJail;
+  return (
+    <div className="classic-stage-window">
+      <h2 className="classic-stage-title">{mode === "intro" ? `${p.name} starts first.` : p.name}</h2>
+      <div className="classic-stage-turn">
+        <TokenPlate token={p.token} />
+        {mode === "intro" ? (
+          <button type="button" className="classic-btn" onClick={onClose}>
+            Close
+          </button>
+        ) : mode === "roll" ? (
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, justifyContent: "center" }}>
+            <button type="button" className="classic-btn classic-btn--green" onClick={onRoll} disabled={!canRoll}>
+              {inJail ? "Roll For Doubles" : "Roll Dice"}
+            </button>
+            {jailPay ? (
+              <button type="button" className="classic-btn" onClick={onJailPay}>
+                Pay $50
+              </button>
+            ) : null}
+            {jailCard ? (
+              <button type="button" className="classic-btn" onClick={onJailCard}>
+                Use Card
+              </button>
+            ) : null}
+          </div>
+        ) : (
+          <button type="button" className="classic-btn classic-btn--green" onClick={onEnd} disabled={!canEnd}>
+            End Turn
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function SaleStage({
+  state,
+  spaceId,
+  canBuy,
+  canAuction,
+  onBuy,
+  onAuction,
+}: {
+  state: GameState;
+  spaceId: number | null;
+  canBuy: boolean;
+  canAuction: boolean;
+  onBuy: () => void;
+  onAuction: () => void;
+}) {
+  const space = spaceId != null ? SPACES[spaceId] : undefined;
+  return (
+    <div className="classic-stage-window classic-stage-window--sale">
+      <h2 className="classic-stage-title">For Sale</h2>
+      <div className="classic-sale-price">{money(space?.price ?? 0)}</div>
+      <div className="classic-sale-deed">
+        <Deed state={state} spaceId={spaceId} />
+      </div>
+      <div className="classic-sale-actions">
+        <button type="button" className="classic-btn classic-btn--green" onClick={onBuy} disabled={!canBuy}>
+          Buy
+        </button>
+        <button type="button" className="classic-btn" onClick={onAuction} disabled={!canAuction}>
+          Auction
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function GameOverStage({ state, winner, onQuit }: { state: GameState; winner: GameState["players"][number] | null; onQuit: () => void }) {
+  const worth = winner ? assetValue(state, winner) : 0;
+  return (
+    <div className="classic-stage-window">
+      <h2 className="classic-stage-title">Game Over</h2>
+      <div style={{ padding: "0 22px 18px", textAlign: "center" }}>
+        <p style={{ fontSize: 14, lineHeight: 1.35 }}>
+          <strong>{winner?.name ?? "Nobody"}</strong> wins with {money(winner?.cash ?? 0)} in cash and properties valued at{" "}
+          {money(worth)}.
+        </p>
+        <ol style={{ margin: "12px auto 0", maxWidth: 270, textAlign: "left", fontSize: 12, lineHeight: 1.5 }}>
+          {[...state.players]
+            .sort((a, b) => Number(a.bankrupt) - Number(b.bankrupt))
+            .map((p, i) => (
+              <li key={p.id} style={{ display: "flex", justifyContent: "space-between", gap: 10 }}>
+                <span>
+                  {i + 1}. {p.name}
+                </span>
+                <span style={{ color: "#8ff06d", fontWeight: 700 }}>{money(p.cash)}</span>
+              </li>
+            ))}
+        </ol>
+        <button type="button" className="classic-btn" style={{ marginTop: 14, minWidth: 130 }} onClick={onQuit}>
+          OK
+        </button>
+      </div>
+    </div>
+  );
 }
 
 function localHuman(state: GameState, selfId: string): string {
   const id = clockActor(state);
   const player = id ? state.players.find((p) => p.id === id) : undefined;
   return player && !player.isBot ? player.id : selfId;
-}
-
-function ShotClock({ state, selfId }: { state: GameState; selfId: string }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const id = window.setInterval(() => setNow(Date.now()), 200);
-    return () => window.clearInterval(id);
-  }, []);
-  if (!state.turnDeadline || state.phase === "game_over" || state.phase === "lobby") return null;
-  const left = Math.max(0, state.turnDeadline - now);
-  const pct = Math.min(100, (left / SHOT_CLOCK_MS) * 100);
-  const actorId = clockActor(state);
-  const actor = state.players.find((p) => p.id === actorId);
-  const mine = actorId === selfId;
-  const urgent = left < 10_000;
-  return (
-    <div className="px-2 pt-2 sm:px-3">
-      <div className="mb-1 flex items-center justify-between text-[10px] tracking-[0.18em] uppercase">
-        <span className={urgent ? "text-danger" : "text-muted"}>{mine ? "Your shot" : `${actor?.name ?? "Player"}'s shot`}</span>
-        <span className={`font-mono ${urgent ? "text-danger" : "text-gold"}`}>{Math.ceil(left / 1000)}s</span>
-      </div>
-      <div className="h-1 overflow-hidden rounded-full bg-felt-3">
-        <div className={`h-full ${urgent ? "bg-danger" : "bg-gold"}`} style={{ width: `${pct}%` }} />
-      </div>
-    </div>
-  );
-}
-
-function FirstRollCoach({ state, selfId }: { state: GameState; selfId: string }) {
-  const [seen, setSeen] = useState(readCoach);
-  const mine =
-    (state.phase === "awaiting_buy" && currentPlayer(state).id === selfId) ||
-    (state.phase === "auction" && state.auction?.awaitingId === selfId) ||
-    (state.phase === "post_move" && currentPlayer(state).id === selfId);
-  const step = !mine
-    ? null
-    : !seen.buy && state.phase === "awaiting_buy"
-      ? "buy"
-      : !seen.auction && state.phase === "auction"
-        ? "auction"
-        : !seen.end && state.phase === "post_move"
-          ? "end"
-          : null;
-  if (!step) return null;
-  const copy = {
-    buy: "This deed is unowned. Buy it at list price, or send it to auction.",
-    auction: "Bid in steps of $10, or pass. The high bidder takes it.",
-    end: "Houses, mortgages, and trades happen now. Then end the turn. The bar is a 45s shot clock.",
-  }[step];
-  const label = step === "buy" ? "1 / 3" : step === "auction" ? "2 / 3" : "3 / 3";
-  return (
-    <div className="mx-2 mt-2 rounded-lg border border-gold/40 bg-felt-2 px-3 py-2 sm:mx-3">
-      <p className="text-[10px] tracking-[0.22em] text-gold uppercase">First roll · {label}</p>
-      <p className="mt-1 text-sm leading-snug">{copy}</p>
-      <button
-        type="button"
-        className="bar-btn mt-2 min-h-11 rounded-md px-3 text-xs"
-        onClick={() => {
-          const next = { ...seen, [step]: true };
-          setSeen(next);
-          try {
-            localStorage.setItem(COACH_KEY, JSON.stringify(next));
-          } catch {
-            /* private mode */
-          }
-        }}
-      >
-        Got it
-      </button>
-    </div>
-  );
 }
 
 export function Table({
@@ -135,10 +190,17 @@ export function Table({
   const transport = useSession((s) => s.transport);
   const tickRemote = useSession((s) => s.tickRemote);
   const [menu, setMenu] = useState(false);
-  const [sheet, setSheet] = useState<null | "build" | "sell" | "mortgage" | "unmortgage" | "trade">(null);
+  const [sheet, setSheet] = useState<null | "build" | "sell" | "mortgage" | "unmortgage" | "trade" | "holdings">(null);
   const [shaking, setShaking] = useState(false);
   const [phoneLog, setPhoneLog] = useState(false);
+  const [introOpen, setIntroOpen] = useState(true);
   const botTimer = useRef<number | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 250);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     if (!state?.lastPath || state.lastPath.length < 2) return;
@@ -182,12 +244,22 @@ export function Table({
     if (!state?.turnDeadline || state.phase === "game_over" || animating) return;
     const wait = state.turnDeadline - Date.now() + 1200;
     const t = window.setTimeout(() => {
-      send({ type: "shot_clock" });
+      dispatch({ type: "shot_clock" });
     }, Math.max(0, wait));
     return () => window.clearTimeout(t);
   }, [state?.turnDeadline, state?.seq, state?.phase, animating, dispatch]);
 
-  if (!state) return null;
+  if (!state) {
+    return (
+      <div className="classic-setup" style={{ display: "grid", placeItems: "center" }}>
+        <div style={{ textAlign: "center" }}>
+          <ClassicLogo variant="hero" />
+          <p style={{ marginTop: 18, fontSize: 12, letterSpacing: "0.2em", textTransform: "uppercase" }}>Loading the table…</p>
+        </div>
+      </div>
+    );
+  }
+
   const acting = hotseat ? localHuman(state, selfId) : selfId;
   const legal = legalActions(state, acting);
   function send(action: Parameters<typeof dispatch>[0]) {
@@ -197,14 +269,30 @@ export function Table({
   const canAuction = legal.some((a) => a.type === "decline_buy");
   const jailPay = legal.some((a) => a.type === "jail_pay");
   const jailCard = legal.some((a) => a.type === "jail_use_card");
-  const winner = state.winnerId ? state.players.find((p) => p.id === state.winnerId) : null;
+  const winner = (state.winnerId ? state.players.find((p) => p.id === state.winnerId) : null) ?? null;
   const jackpot = state.houseRules.freeParkingJackpot;
 
   function roll() {
+    setIntroOpen(false);
+    setSheet(null);
+    setSelected(null);
     setShaking(true);
     window.setTimeout(() => setShaking(false), 420);
     if (legal.some((a) => a.type === "jail_roll")) send({ type: "jail_roll" });
     else send({ type: "roll" });
+  }
+
+  function endTurn() {
+    setIntroOpen(false);
+    setSheet(null);
+    setSelected(null);
+    send({ type: "end_turn" });
+  }
+
+  function renamePlayer(id: string, name: string) {
+    if (id !== selfId && id !== acting) return;
+    const next = name.trim().slice(0, 18);
+    if (next) dispatch({ type: "rename", name: next }, id);
   }
 
   const turnIsMine = state.players[state.currentPlayerIndex]?.id === acting;
@@ -214,155 +302,235 @@ export function Table({
   const canMortgage = legal.some((a) => a.type === "mortgage");
   const canTrade = (state.phase === "post_move" || state.phase === "awaiting_roll" || state.phase === "jail_turn") && turnIsMine;
   const landed = state.landedSpaceId ?? selected;
-  const showBuy = state.phase === "awaiting_buy";
+  const showBuy = state.phase === "awaiting_buy" && turnIsMine;
+
+
   let stage: ReactNode = null;
   if (state.phase === "game_over") {
-    const worth = winner ? assetValue(state, winner) : 0;
+    stage = <GameOverStage state={state} winner={winner} onQuit={onQuit} />;
+  } else if (sheet === "holdings" && !(turnIsMine && (canRoll || canEnd))) {
     stage = (
-      <div className="flex h-full items-center justify-center">
-        <div className="w-full max-w-sm rounded-md bg-felt-2 px-4 py-5 text-center shadow-xl">
-          <p className="font-display text-lg leading-snug">
-            {winner?.name ?? "Nobody"} wins with {money(winner?.cash ?? 0)} in cash and properties valued at {money(worth)}.
-          </p>
-          <ol className="mt-3 space-y-1 text-left font-mono text-xs">
-            {(payouts && payouts.length
-              ? [...payouts].sort((a, b) => a.rank - b.rank)
-              : [...state.players]
-                  .sort((a, b) => Number(a.bankrupt) - Number(b.bankrupt))
-                  .map((p, i) => ({ userId: p.id, rank: i + 1, gc: 0, isBot: p.isBot }))
-            ).map((p) => (
-              <li key={p.userId} className="flex justify-between gap-3">
-                <span>
-                  {p.rank}. {state.players.find((x) => x.id === p.userId)?.name ?? p.userId}
-                </span>
-                <span className="text-gold">{p.gc ? `+${p.gc} GC` : "—"}</span>
-              </li>
-            ))}
-          </ol>
-          {typeof pot === "number" && (
-            <p className="mt-2 text-xs text-muted">
-              Pot {pot.toLocaleString()} GC{typeof houseCut === "number" ? ` · house ${houseCut.toLocaleString()} GC` : ""}
-            </p>
-          )}
-          {demoStake != null && (
-            <p className="mt-2 text-xs text-muted">Demo stake of {demoStake} play chips stays here. No GC moves.</p>
-          )}
-          <button type="button" className="buy-btn mt-4 min-h-11 rounded-md px-8" onClick={onQuit}>
-            OK
-          </button>
-        </div>
+      <div className="classic-stage-window classic-stage-window--sheet classic-stage-window--holdings">
+        <HoldingsSheet
+          state={state}
+          playerId={acting}
+          onPick={(id) => {
+            setSelected(id);
+            setSheet(null);
+          }}
+          onClose={() => setSheet(null)}
+        />
       </div>
     );
   } else if (state.phase === "auction") {
     stage = (
-      <AuctionPanel
-        state={state}
-        selfId={acting}
-        onBid={(amount) => send({ type: "auction_bid", amount })}
-        onPass={() => send({ type: "auction_pass" })}
-      />
+      <div className="classic-stage-window classic-stage-window--sheet">
+        <AuctionPanel
+          state={state}
+          selfId={acting}
+          onBid={(amount) => send({ type: "auction_bid", amount })}
+          onPass={() => send({ type: "auction_pass" })}
+        />
+      </div>
     );
   } else if (state.phase === "mortgage_decision") {
     stage = (
-      <MortgageChoicePanel
-        state={state}
-        selfId={acting}
-        onKeep={() => send({ type: "mortgage_keep" })}
-        onLift={() => send({ type: "mortgage_lift" })}
-        onSurrender={() => send({ type: "mortgage_surrender" })}
-      />
+      <div className="classic-stage-window">
+        <h2 className="classic-stage-title">Mortgage</h2>
+        <div style={{ padding: "0 16px 16px" }}>
+          <MortgageChoicePanel
+            state={state}
+            selfId={acting}
+            onKeep={() => send({ type: "mortgage_keep" })}
+            onLift={() => send({ type: "mortgage_lift" })}
+            onSurrender={() => send({ type: "mortgage_surrender" })}
+          />
+        </div>
+      </div>
     );
   } else if (state.phase === "awaiting_debt") {
     stage = (
-      <DebtBanner
-        state={state}
-        selfId={acting}
-        onPay={() => send({ type: "pay_debt" })}
-        onBankrupt={() => send({ type: "declare_bankruptcy" })}
-      />
+      <div className="classic-stage-window">
+        <h2 className="classic-stage-title">Payment Due</h2>
+        <div style={{ padding: "0 16px 16px" }}>
+          <DebtBanner
+            state={state}
+            selfId={acting}
+            onPay={() => send({ type: "pay_debt" })}
+            onBankrupt={() => send({ type: "declare_bankruptcy" })}
+          />
+        </div>
+      </div>
     );
   } else if (state.trade && state.trade.toId === acting) {
     stage = (
-      <div className="flex h-full flex-col justify-center rounded-sm bg-felt-2 p-4">
-        <p className="font-display text-sm tracking-[0.2em] text-gold uppercase">Trade</p>
-        <p className="mt-2 text-sm">{state.players.find((p) => p.id === state.trade!.fromId)?.name} offered a deal.</p>
-        <div className="mt-4 flex gap-2">
-          <button type="button" className="buy-btn min-h-11 flex-1 rounded-md" onClick={() => send({ type: "respond_trade", accept: true })}>
-            Accept
-          </button>
-          <button type="button" className="bar-btn min-h-11 flex-1 rounded-md" onClick={() => send({ type: "respond_trade", accept: false })}>
-            Decline
-          </button>
+      <div className="classic-stage-window">
+        <h2 className="classic-stage-title">Trade Offer</h2>
+        <div style={{ padding: "0 18px 18px", textAlign: "center" }}>
+          <p style={{ fontSize: 13 }}>
+            {state.players.find((p) => p.id === state.trade!.fromId)?.name} offered a deal.
+          </p>
+          <div style={{ marginTop: 14, display: "flex", gap: 8, justifyContent: "center" }}>
+            <button type="button" className="classic-btn classic-btn--green" onClick={() => send({ type: "respond_trade", accept: true })}>
+              Accept
+            </button>
+            <button type="button" className="classic-btn" onClick={() => send({ type: "respond_trade", accept: false })}>
+              Decline
+            </button>
+          </div>
         </div>
       </div>
     );
   } else if (sheet === "build" || sheet === "sell") {
     stage = (
-      <div className="grid h-full min-h-0 grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-        <BuildSheet
-          state={state}
-          selfId={acting}
-          embedded
-          focus={sheet}
-          onBuild={(spaceId) => send({ type: "build", spaceId })}
-          onSell={(spaceId) => send({ type: "sell_building", spaceId })}
-          onClose={() => setSheet(null)}
-        />
-        <Deed state={state} spaceId={selected} dense />
+      <div className="classic-stage-window classic-stage-window--sheet">
+        <div className="grid h-full min-h-0 grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+          <BuildSheet
+            state={state}
+            selfId={acting}
+            embedded
+            focus={sheet}
+            onBuild={(spaceId) => send({ type: "build", spaceId })}
+            onSell={(spaceId) => send({ type: "sell_building", spaceId })}
+            onClose={() => setSheet(null)}
+          />
+          <Deed state={state} spaceId={selected} dense />
+        </div>
       </div>
     );
   } else if (sheet === "mortgage" || sheet === "unmortgage") {
     stage = (
-      <MortgageSheet
-        state={state}
-        selfId={acting}
-        embedded
-        focus={sheet}
-        onMortgage={(spaceId) => send({ type: "mortgage", spaceId })}
-        onUnmortgage={(spaceId) => send({ type: "unmortgage", spaceId })}
-        onClose={() => setSheet(null)}
-      />
-    );
-  } else if (sheet === "trade") {
-    stage = (
-      <TradeSheet
-        state={state}
-        selfId={acting}
-        embedded
-        onPropose={(payload) => {
-          send({ type: "propose_trade", ...payload });
-          setSheet(null);
-        }}
-        onClose={() => setSheet(null)}
-      />
-    );
-  } else if (showBuy || selected != null) {
-    stage = (
-      <div className="mx-auto h-full max-w-xs">
-        <Deed
+      <div className="classic-stage-window classic-stage-window--sheet">
+        <MortgageSheet
           state={state}
-          spaceId={showBuy ? landed : selected}
-          dense
-          canBuy={canBuy}
-          canAuction={canAuction}
-          onBuy={() => send({ type: "buy" })}
-          onAuction={() => send({ type: "decline_buy" })}
+          selfId={acting}
+          embedded
+          focus={sheet}
+          onMortgage={(spaceId) => {
+            send({ type: "mortgage", spaceId });
+          }}
+          onUnmortgage={(spaceId) => {
+            send({ type: "unmortgage", spaceId });
+          }}
+          onClose={() => setSheet(null)}
         />
       </div>
     );
+  } else if (sheet === "trade") {
+    stage = (
+      <div className="classic-stage-window classic-stage-window--sheet">
+        <TradeSheet
+          state={state}
+          selfId={acting}
+          embedded
+          onPropose={(payload) => {
+            send({ type: "propose_trade", ...payload });
+            setSheet(null);
+          }}
+          onClose={() => setSheet(null)}
+        />
+      </div>
+    );
+  } else if (showBuy) {
+    stage = (
+      <SaleStage
+        state={state}
+        spaceId={landed}
+        canBuy={canBuy}
+        canAuction={canAuction}
+        onBuy={() => {
+          send({ type: "buy" });
+          setSelected(null);
+        }}
+        onAuction={() => {
+          send({ type: "decline_buy" });
+          setSelected(null);
+        }}
+      />
+    );
+  } else if (introOpen && state.phase === "awaiting_roll") {
+    stage = (
+      <TurnStage
+        state={state}
+        mode="intro"
+        canRoll={canRoll}
+        canEnd={canEnd}
+        jailPay={jailPay}
+        jailCard={jailCard}
+        onRoll={roll}
+        onEnd={endTurn}
+        onJailPay={() => send({ type: "jail_pay" })}
+        onJailCard={() => send({ type: "jail_use_card" })}
+        onClose={() => setIntroOpen(false)}
+      />
+    );
+  } else if (selected != null) {
+    stage = (
+      <div className="classic-stage-window classic-stage-window--sale">
+        <h2 className="classic-stage-title">Title Deed</h2>
+        <div className="classic-sale-deed">
+          <Deed state={state} spaceId={selected} onClose={() => setSelected(null)} />
+        </div>
+        {(canRoll || canEnd) && turnIsMine ? (
+          <div className="classic-sale-actions">
+            {canRoll ? (
+              <button type="button" className="classic-btn classic-btn--green" onClick={roll}>
+                Roll Dice
+              </button>
+            ) : null}
+            {canEnd ? (
+              <button type="button" className="classic-btn classic-btn--green" onClick={endTurn}>
+                End Turn
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    );
+  } else if (state.phase === "awaiting_roll" || state.phase === "jail_turn") {
+    stage = (
+      <TurnStage
+        state={state}
+        mode="roll"
+        canRoll={canRoll}
+        canEnd={canEnd}
+        jailPay={jailPay}
+        jailCard={jailCard}
+        onRoll={roll}
+        onEnd={endTurn}
+        onJailPay={() => send({ type: "jail_pay" })}
+        onJailCard={() => send({ type: "jail_use_card" })}
+      />
+    );
+  } else if (state.phase === "post_move") {
+    stage = (
+      <TurnStage
+        state={state}
+        mode="end"
+        canRoll={canRoll}
+        canEnd={canEnd}
+        jailPay={jailPay}
+        jailCard={jailCard}
+        onRoll={roll}
+        onEnd={endTurn}
+        onJailPay={() => send({ type: "jail_pay" })}
+        onJailCard={() => send({ type: "jail_use_card" })}
+      />
+    );
   }
 
+  const shotLeft = state.turnDeadline ? Math.max(0, state.turnDeadline - now) : 0;
+  const shotPct = state.turnDeadline ? Math.min(100, (shotLeft / SHOT_CLOCK_MS) * 100) : 0;
+
   return (
-    <div className="game-desk flex min-h-dvh flex-col overflow-x-hidden lg:grid lg:h-dvh lg:grid-cols-[minmax(0,1fr)_300px] lg:grid-rows-[minmax(0,1fr)_auto] lg:overflow-hidden">
-      <div className="flex min-h-0 flex-col p-2 lg:h-full lg:p-3 lg:pr-0">
+    <div className="classic-desk">
+      <div className="classic-board-area">
         <PlayConsole
           slot="head"
           state={state}
           selfId={selfId}
           acting={acting}
           shaking={shaking}
-          canBuy={canBuy}
-          canAuction={canAuction}
           canBuild={canBuild}
           canMortgage={canMortgage}
           canTrade={canTrade}
@@ -372,41 +540,34 @@ export function Table({
           onToggleLog={() => setPhoneLog((v) => !v)}
           onMenu={() => setMenu(true)}
           onRoll={roll}
-          onEnd={() => send({ type: "end_turn" })}
-          onBuy={() => send({ type: "buy" })}
-          onAuction={() => send({ type: "decline_buy" })}
+          onEnd={endTurn}
           onBuild={() => setSheet("build")}
           onMortgage={() => setSheet("mortgage")}
           onTrade={() => setSheet("trade")}
-          spaceId={showBuy ? landed : selected}
+          onHoldings={() => setSheet("holdings")}
+          onRename={renamePlayer}
         />
-        <div className="board-slot relative">
-          <div className="board-fit">
+
+        <div className="classic-board-frame">
+          <div className="classic-board-shell">
             <Board state={state} displayed={displayed} selected={selected} onSelect={setSelected} />
-            {stage && (
-              <div className="board-center-card hidden lg:block">
-                <div className="event-frame h-full overflow-hidden rounded-sm">
-                  <div className="event-frame-inner h-full overflow-hidden">{stage}</div>
-                </div>
-              </div>
-            )}
           </div>
-          {stage && (
-            <div className={`z-20 mt-2 h-80 w-full lg:hidden ${showBuy ? "hidden" : ""}`}>
-              <div className="event-frame h-full overflow-hidden rounded-sm">
-                <div className="event-frame-inner h-full overflow-hidden">{stage}</div>
-              </div>
+
+          {state.turnDeadline ? (
+            <div className="classic-shotline" role="progressbar" aria-label="Decision time remaining" aria-valuemin={0} aria-valuemax={90} aria-valuenow={Math.ceil(shotLeft / 1000)}>
+              <span style={{ width: `${shotPct}%` }} />
             </div>
-          )}
+          ) : null}
+
+          {stage ? <div className="classic-stage-layer">{stage}</div> : null}
         </div>
+
         <PlayConsole
           slot="tail"
           state={state}
           selfId={selfId}
           acting={acting}
           shaking={shaking}
-          canBuy={canBuy}
-          canAuction={canAuction}
           canBuild={canBuild}
           canMortgage={canMortgage}
           canTrade={canTrade}
@@ -416,98 +577,95 @@ export function Table({
           onToggleLog={() => setPhoneLog((v) => !v)}
           onMenu={() => setMenu(true)}
           onRoll={roll}
-          onEnd={() => send({ type: "end_turn" })}
-          onBuy={() => send({ type: "buy" })}
-          onAuction={() => send({ type: "decline_buy" })}
+          onEnd={endTurn}
           onBuild={() => setSheet("build")}
           onMortgage={() => setSheet("mortgage")}
           onTrade={() => setSheet("trade")}
-          spaceId={showBuy ? landed : selected}
+          onHoldings={() => setSheet("holdings")}
+          onRename={renamePlayer}
         />
-        {lastError && <p className="mt-1 text-center text-xs text-danger">{lastError}</p>}
       </div>
 
-      <aside className="hidden min-h-72 flex-col lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:flex lg:h-full lg:min-h-0">
-        <PlayersRow
-          state={state}
-          selfId={selfId}
-          controlId={acting}
-          shaking={shaking}
-          canRoll={canRoll}
-          canEnd={canEnd}
-          jailPay={jailPay}
-          jailCard={jailCard}
-          onRoll={roll}
-          onEnd={() => send({ type: "end_turn" })}
-          onJailPay={() => send({ type: "jail_pay" })}
-          onJailCard={() => send({ type: "jail_use_card" })}
-        />
-        <div className="bank-plate mx-2 my-1 flex min-h-11 items-center justify-between rounded-md px-3">
-          <span className="text-lg">Bank</span>
-          <span className="text-right font-mono text-[10px] leading-tight tracking-normal text-cream/90">
-            {state.housesBank} houses
-            <br />
-            {state.hotelsBank} hotels{state.pot > 0 ? ` · ${money(state.pot)}` : ""}
+      <aside className="classic-rail">
+        <PlayersRow state={state} selfId={selfId} shaking={shaking} onRename={renamePlayer} />
+        <section className="classic-bank" aria-label="Bank">
+          <span className="classic-bank-word">Bank</span>
+          <span className="classic-bank-meta">
+            {state.housesBank} houses · {state.hotelsBank} hotels
+            {state.pot > 0 ? ` · ${money(state.pot)}` : ""}
           </span>
-        </div>
+          <span className="classic-bank-arrow" aria-hidden="true" />
+        </section>
         <History state={state} />
-        {demoStake != null && (
-          <p className="mx-2 mb-2 text-[10px] leading-relaxed tracking-[0.14em] text-gold uppercase">
-            Demo · stake {demoStake} play chips · fixed · not real
-          </p>
-        )}
+        <div className="classic-rail-watermark" aria-hidden="true">
+          <RaveBaron />
+        </div>
       </aside>
 
-      <div className="lg:col-start-1 lg:row-start-2">
-        <FirstRollCoach state={state} selfId={acting} />
-        <ShotClock state={state} selfId={acting} />
-        <div className="hidden lg:block">
-          <ActionBar
-            state={state}
-            selfId={acting}
-            onMenu={() => setMenu(true)}
-            onBuild={() => setSheet("build")}
-            onSell={() => setSheet("sell")}
-            onMortgage={() => setSheet("mortgage")}
-            onUnmortgage={() => setSheet("unmortgage")}
-            onTrade={() => setSheet("trade")}
-          />
-        </div>
-      </div>
+      <ActionBar
+        state={state}
+        selfId={acting}
+        onMenu={() => setMenu(true)}
+        onBuild={() => setSheet("build")}
+        onSell={() => setSheet("sell")}
+        onMortgage={() => setSheet("mortgage")}
+        onUnmortgage={() => setSheet("unmortgage")}
+        onTrade={() => setSheet("trade")}
+        onHoldings={() => setSheet("holdings")}
+        onRoll={roll}
+        onEnd={endTurn}
+      />
 
       {state.pendingCard && currentPlayer(state).id === acting && (
         <CardModal card={state.pendingCard} onOk={() => send({ type: "acknowledge_card" })} />
       )}
+
+      {lastError && <div className="classic-toast">{lastError}</div>}
+
       {menu && (
-        <Overlay title="House rules" onClose={() => setMenu(false)}>
-          <p className="text-xs tracking-[0.28em] text-gold uppercase">Hasbro floor</p>
-          <ul className="mt-2 space-y-2 text-sm leading-relaxed text-ink/90">
-            <li>Roll two dice. Doubles extra turn. Three doubles: jail.</li>
+        <Overlay title="House Rules" onClose={() => setMenu(false)}>
+          <p className="text-xs tracking-[0.28em] text-gold uppercase">Rave floor</p>
+          <ul className="mt-2 space-y-2 text-sm leading-relaxed">
+            <li>Roll two dice. Doubles earn another roll. Three doubles go to jail.</li>
             <li>Unowned lots can be bought or sent to auction.</li>
-            <li>Full color set doubles rent, then houses must be built evenly.</li>
-            <li>Jail: doubles, $50, or a Get Out card. Third turn you must pay.</li>
-            <li>Mortgage for half price; unmortgage costs that plus 10%.</li>
+            <li>A full color set doubles rent, then houses must be built evenly.</li>
+            <li>Jail: doubles, $50, or a Get Out card. On the third turn you must pay.</li>
+            <li>Mortgage for half price. Unmortgage costs that plus interest.</li>
             <li>Last player standing wins. Timed mode scores net worth.</li>
-            <li>45 seconds on the shot clock. Miss it and the table plays the safe move.</li>
+            <li>90 seconds on the shot clock. The table plays the safe move when it runs out.</li>
             <li>Broke to the bank: every deed is auctioned, unmortgaged.</li>
           </ul>
-          <p className="mt-5 text-xs tracking-[0.28em] text-gold uppercase">House jackpot</p>
-          <ul className="mt-2 space-y-2 text-sm leading-relaxed text-ink/90">
+          <p className="mt-5 text-xs tracking-[0.28em] text-gold uppercase">Free Parking</p>
+          <ul className="mt-2 space-y-2 text-sm leading-relaxed">
             {jackpot ? (
               <>
-                <li>Taxes and some card fines feed Free Parking.</li>
-                <li>Landing on Free Parking collects the pot — currently ${state.pot.toLocaleString()}.</li>
+                <li>Taxes and some card fines feed the Free Parking pot.</li>
+                <li>Landing on Free Parking collects the pot — currently {money(state.pot)}.</li>
               </>
             ) : (
-              <li>Jackpot is off this table. Free Parking is just a rest.</li>
+              <li>The jackpot is off this table. Free Parking is just a rest.</li>
             )}
             <li>MM is match cash and dies at the door. GC is what you take home.</li>
           </ul>
-          <button type="button" className="bar-end mt-5 min-h-11 w-full rounded-lg py-3" onClick={onQuit}>
+          {typeof pot === "number" ? (
+            <p className="mt-3 text-xs text-muted">
+              Table pot {pot.toLocaleString()} GC{typeof houseCut === "number" ? ` · house ${houseCut.toLocaleString()} GC` : ""}
+            </p>
+          ) : null}
+          {demoStake != null ? <p className="mt-1 text-xs text-muted">Demo stake {demoStake} play chips. Not real.</p> : null}
+          <button type="button" className="classic-btn classic-btn--red mt-5 w-full" onClick={onQuit}>
             {demoStake != null ? "Leave demo" : "Quit to lobby"}
           </button>
         </Overlay>
       )}
+
+      {payouts && payouts.length > 0 && state.phase === "game_over" ? (
+        <div style={{ display: "none" }} aria-hidden="true">
+          {payouts.map((p) => (
+            <span key={p.userId}>{p.rank}</span>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }

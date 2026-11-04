@@ -4,9 +4,9 @@ import { Shell } from "@/components/rave/shell.tsx";
 import { RedirectToSignIn } from "@/lib/auth/gates";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
 import { UNLOCKS, bankerTier, canHostCustom } from "@/lib/economy/unlocks.ts";
-import { getMyWallet, linkSolanaWallet, listChainTx } from "@/lib/rave/api.ts";
+import { getMyWallet, listChainTx } from "@/lib/rave/api.ts";
 import type { ChainTxView, WalletView } from "@/lib/rave/types.ts";
-import { getPhantom } from "@/lib/solana/phantom.ts";
+import { SolanaWallet } from "@/components/rave/solana-wallet.tsx";
 import { shortKey } from "@/lib/solana/encoding.ts";
 import { Lock } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -21,8 +21,8 @@ function WalletPage() {
 
   useEffect(() => {
     if (!user) return;
-    void getMyWallet().then(setWallet);
-    void listChainTx().then(setTxs);
+    void getMyWallet().then(setWallet).catch((e: unknown) => setErr(e instanceof Error ? e.message : "Could not load practice wallet"));
+    void listChainTx().then(setTxs).catch((e: unknown) => setErr(e instanceof Error ? e.message : "Could not load practice history"));
   }, [user]);
 
   if (isPending)
@@ -35,28 +35,16 @@ function WalletPage() {
   if (!wallet)
     return (
       <Shell>
-        <div className="p-8 text-sm text-muted">Opening wallet…</div>
+        <div className="p-8 text-sm text-muted" role={err ? "alert" : "status"}>{err || "Opening wallet…"}</div>
       </Shell>
     );
 
-  const phantom = typeof window !== "undefined" ? getPhantom() : null;
   const gc = wallet.gc;
   const unlockAt = advanceUnlockAt(wallet);
   const unlocked = canDrawAdvance(wallet);
   const quote = advanceQuote(wallet);
   const spendable = spendableGc(wallet);
 
-  async function linkPhantom() {
-    setErr(null);
-    const p = getPhantom();
-    if (!p) {
-      setErr("Phantom is not installed in this browser.");
-      return;
-    }
-    const conn = await p.connect();
-    const next = await linkSolanaWallet({ data: { pubkey: conn.publicKey.toString() } });
-    setWallet(next);
-  }
 
   return (
     <Shell gc={wallet.gc}>
@@ -64,11 +52,11 @@ function WalletPage() {
         <p className="text-xs tracking-[0.35em] text-gold uppercase">Account</p>
         <h1 className="font-display mt-2 text-4xl tracking-[0.16em] uppercase">Wallet</h1>
         <p className="mt-3 max-w-lg text-sm leading-relaxed text-muted">
-          MM is table cash and dies with the night. GC is Global Credit — it stays on this account.
+          MM is match cash. GC is a practice credit stored in this app, not a Solana token. Neither can be withdrawn. Real Solana balances are shown separately below.
         </p>
 
         <section className="mt-8 rounded-3xl bg-felt-2 p-6">
-          <p className="text-xs tracking-widest text-muted uppercase">Global Credit</p>
+          <p className="text-xs tracking-widest text-muted uppercase">Practice Global Credit</p>
           <p className="font-display mt-1 text-5xl tracking-wider tabular-nums">{formatGc(wallet.gc)} GC</p>
           <dl className="mt-6 grid grid-cols-3 gap-3 text-sm">
             <div>
@@ -103,19 +91,16 @@ function WalletPage() {
             </div>
           </dl>
           <p className="mt-5 font-mono text-[11px] leading-relaxed text-muted">
-            PDA {shortKey(wallet.pubkey)}
+            Practice account {shortKey(wallet.pubkey)}
             <br />
-            {wallet.linkedWallet ? `Linked ${shortKey(wallet.linkedWallet)}` : "No Phantom linked"}
+            {wallet.linkedWallet ? `Legacy address (ownership unverified): ${shortKey(wallet.linkedWallet)}` : "No verified wallet link"}
             <br />
-            Cluster {wallet.cluster} · Program {shortKey(wallet.programId)}
-            <br />
-            Mint {shortKey(wallet.mint)}
+            Local simulation · not an on-chain account
           </p>
-          <button type="button" className="slate-btn mt-4 min-h-11 rounded-lg px-4 py-2 text-sm" onClick={() => void linkPhantom()}>
-            {phantom ? "Link Phantom" : "Phantom not found"}
-          </button>
           {err ? <p className="mt-2 text-sm text-danger">{err}</p> : null}
         </section>
+
+        <div className="mt-6"><SolanaWallet /></div>
 
         <section className="mt-6 rounded-3xl bg-felt-2 p-6">
           <p className="text-xs tracking-[0.28em] text-gold uppercase">Credit line</p>
@@ -177,7 +162,7 @@ function WalletPage() {
         </section>
 
         <section className="mt-6 rounded-3xl bg-felt-2 p-6">
-          <p className="text-xs tracking-[0.28em] text-gold uppercase">Program log</p>
+          <p className="text-xs tracking-[0.28em] text-gold uppercase">Practice ledger history · not on-chain</p>
           <ul className="mt-4 space-y-3">
             {txs.length === 0 ? <li className="text-sm text-muted">No instructions yet.</li> : null}
             {txs.map((tx) => (
@@ -185,7 +170,7 @@ function WalletPage() {
                 <p className="text-gold">{tx.ix}</p>
                 <p className="mt-1 text-muted">{tx.memo}</p>
                 <p className="mt-1 text-muted/80">
-                  {shortKey(tx.signature)} · slot {tx.slot}
+                  Simulation ID {shortKey(tx.signature)} · local sequence {tx.slot}
                   {tx.gcDelta ? ` · ${tx.gcDelta > 0 ? "+" : ""}${tx.gcDelta} GC` : ""}
                 </p>
               </li>
@@ -193,8 +178,7 @@ function WalletPage() {
           </ul>
         </section>
         <p className="mt-6 text-xs leading-relaxed text-muted">
-          Match play is off-chain and server-authoritative. GC movement is an instruction on the Rave cluster — Solana-shaped accounts, PDAs, and
-          signatures. Mainnet program deploy is the next protocol step.
+          Practice GC movement is recorded in the app database, not on Solana. The identifiers above are simulated and must never receive funds. Token wagers need a deployed, reviewed escrow program and verified settlement before launch.
         </p>
         <Link to="/" className="mt-4 inline-flex min-h-11 items-center text-xs tracking-[0.2em] text-muted uppercase">
           Back to the floor
