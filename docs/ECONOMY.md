@@ -20,6 +20,8 @@
 
 The ledger is an application-domain reference, **not custody, a deployed Solana program, or a verified settlement oracle**. Its authorized-input trust boundary must be respected: a caller cannot turn arbitrary receipts or a browser game result into real funded income. A local test or a populated model is not evidence of on-chain holdings.
 
+The additional durable service in `automation.server.ts` connects verified escrow settlements to balances, epoch rewards, withdrawals and versioned feature-purchase reservations. It does not activate the missing token/contract. See `AUTOMATION.md` for the adapter trust boundary, scheduler and remaining release gates.
+
 ## Bank expense policy
 
 Only approved, auditable expenses belong in the Bank ledger. Record a unique expense reference, time, amount and evidence before the epoch closes. Do not silently edit expenses after rewards vest. Recognizing an expense liability does not itself prove payment to a vendor.

@@ -18,6 +18,8 @@
     "test:game": "node --experimental-strip-types --test src/lib/game/engine.test.ts src/lib/rave/settlement.test.ts src/lib/solana/runtime.test.ts src/lib/solana/network.test.ts",
     "check:game-ui": "node scripts/game-smoke.mjs",
     "test:economy": "node --experimental-strip-types --test src/lib/economy/ledger.test.ts src/lib/economy/cards.test.ts src/lib/economy/protocol.test.ts",
+    "test:security": "node --experimental-strip-types --test src/lib/game/action-validation.test.ts src/lib/solana/wallet-proof.test.ts src/lib/economy/automation.test.ts src/lib/economy/job-auth.test.ts src/lib/economy/jobs.test.ts",
+    "check:integrity": "node scripts/integrity-smoke.mjs",
     "check:economy-ui": "node scripts/economy-smoke.mjs",
     "check:auth": "node scripts/check-auth-invariant.mjs",
     "test": "node --test 'scripts/**/*.test.mjs' && node --experimental-strip-types --test src/lib/app-data/app-data.test.ts src/lib/app-data/readiness-schedule.test.ts src/lib/auth/gate-identity.test.ts src/lib/auth/sign-in-gate.test.ts src/lib/game/engine.test.ts src/lib/rave/settlement.test.ts src/lib/solana/runtime.test.ts src/lib/economy/unlocks.test.ts src/lib/economy/advance.test.ts",

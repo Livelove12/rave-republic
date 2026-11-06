@@ -46,6 +46,7 @@ export interface Sql {
  */
 const globalRef = globalThis as typeof globalThis & {
   __pgSqlPromise__?: Promise<Sql>;
+  __pgPool__?: import("pg").Pool;
   __pgliteInstance__?: Promise<import("@electric-sql/pglite").PGlite>;
   __pgliteMigrateChain__?: Promise<void>;
 };
@@ -93,7 +94,7 @@ function createNeonSql(): Promise<Sql> {
     types.setTypeParser(OID_INT8, Number);
     types.setTypeParser(OID_DATE, identity);
     types.setTypeParser(OID_INTERVAL, identity);
-    const pool = new Pool({ connectionString: databaseUrl });
+    const pool = globalRef.__pgPool__ ??= new Pool({ connectionString: databaseUrl });
     return toSql(async <T>(text: string, params: unknown[]) => {
       const res = await pool.query(text, params);
       return res.rows as T[];
@@ -207,6 +208,39 @@ export async function getPglite(): Promise<import("@electric-sql/pglite").PGlite
   const pg = await globalRef.__pgliteInstance__;
   if (!pg) throw new Error("PGLite instance failed to initialize");
   return pg;
+}
+
+/** All statements in work share one connection and commit or roll back together.
+ * Never send BEGIN through pooled sql.query: the next query could use another
+ * connection. Callers must not perform external token transfers in this scope;
+ * persist an idempotent outbox operation and reconcile it separately instead.
+ */
+export async function withSqlTransaction<T>(work: (sql: Sql) => Promise<T>): Promise<T> {
+  await getSql();
+  if (dbSource === "pglite") {
+    const pg = await getPglite();
+    return pg.transaction(async (tx) => work(toSql(async <R>(text: string, params: unknown[]) => {
+      const result = await tx.query<R>(text, params);
+      return result.rows;
+    })));
+  }
+  const pool = globalRef.__pgPool__;
+  if (!pool) throw new Error("Database pool is unavailable");
+  const connection = await pool.connect();
+  try {
+    await connection.query("BEGIN");
+    const result = await work(toSql(async <R>(text: string, params: unknown[]) => {
+      const response = await connection.query(text, params);
+      return response.rows as R[];
+    }));
+    await connection.query("COMMIT");
+    return result;
+  } catch (error) {
+    try { await connection.query("ROLLBACK"); } catch { /* Preserve the cause. */ }
+    throw error;
+  } finally {
+    connection.release();
+  }
 }
 
 /**

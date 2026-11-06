@@ -85,6 +85,8 @@ export interface TxLogView {
 
 export interface MatchView {
   id: string;
+  actionRevision: number;
+  currencyMode: "practice_gc";
   room: RoomView;
   state: GameState;
   status: string;

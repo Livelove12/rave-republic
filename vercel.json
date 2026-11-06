@@ -1,0 +1,5 @@
+{
+  "crons": [
+    { "path": "/api/economy/jobs", "schedule": "*/5 * * * *" }
+  ]
+}

@@ -1,5 +1,7 @@
 import { Table } from "@/components/game/table.tsx";
 import { useSession } from "@/lib/game/session.ts";
+import { matchRequestSchema, playActionSchema } from "@/lib/game/action-validation.ts";
+import type { Action } from "@/lib/game/types.ts";
 import { getMatch, playAction, tickBots } from "@/lib/rave/api.ts";
 import type { Payout } from "@/lib/rave/settlement.ts";
 import { useEffect, useRef, useState } from "react";
@@ -22,26 +24,56 @@ export function RemoteTable({
   const [pot, setPot] = useState<number | undefined>();
   const [error, setError] = useState<string | null>(null);
   const ready = useRef(false);
+  const revision = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
+    ready.current = false;
+    revision.current = 0;
+    // Persist the ID AND original revision before sending. A lost response must
+    // retry the identical request, not roll again under a fresh action ID.
+    const send = async (kind: "play" | "tick", action?: Action) => {
+      if (!ready.current) throw new Error("Loading match…");
+      const key = `rave-action:${selfId}:${roomId}:${kind}`;
+      const stored = sessionStorage.getItem(key);
+      const candidate = { roomId, actionId: crypto.randomUUID(), expectedRevision: revision.current, ...(kind === "play" ? { action } : {}) };
+      const request = kind === "play"
+        ? playActionSchema.parse(stored ? JSON.parse(stored) : candidate)
+        : matchRequestSchema.parse(stored ? JSON.parse(stored) : candidate);
+      if (kind === "play" && stored && JSON.stringify("action" in request ? request.action : null) !== JSON.stringify(action)) {
+        throw new Error("Retry your previous move first; its response was interrupted");
+      }
+      sessionStorage.setItem(key, JSON.stringify(request));
+      const invoke = () => kind === "play"
+        ? playAction({ data: playActionSchema.parse(request) })
+        : tickBots({ data: matchRequestSchema.parse(request) });
+      // Transport errors are safe to retry with this same persisted identity.
+      const res = await invoke().catch(() => invoke());
+      sessionStorage.removeItem(key);
+      if (!res.ok) {
+        const fresh = await getMatch({ data: { roomId } });
+        if (!cancelled && fresh.ok) {
+          revision.current = fresh.match.actionRevision;
+          hydrate(fresh.match.state, selfId);
+        }
+        throw new Error(res.error);
+      }
+      if (res.payouts) setPayouts(res.payouts);
+      setHouseCut(res.house);
+      setPot(res.pot);
+      // A recovered receipt can be older than a state already seen by polling.
+      if (res.actionRevision < revision.current) {
+        const fresh = await getMatch({ data: { roomId } });
+        if (!fresh.ok) throw new Error(fresh.error);
+        revision.current = fresh.match.actionRevision;
+        return fresh.match.state;
+      }
+      revision.current = res.actionRevision;
+      return res.state;
+    };
     setTransport({
-      push: async (action) => {
-        const res = await playAction({ data: { roomId, action } });
-        if (!res.ok) throw new Error(res.error);
-        if (res.payouts) setPayouts(res.payouts);
-        if (typeof res.house === "number") setHouseCut(res.house);
-        if (typeof res.pot === "number") setPot(res.pot);
-        return res.state;
-      },
-      tick: async () => {
-        const res = await tickBots({ data: { roomId } });
-        if (!res.ok) throw new Error(res.error);
-        if (res.payouts) setPayouts(res.payouts);
-        if (typeof res.house === "number") setHouseCut(res.house);
-        if (typeof res.pot === "number") setPot(res.pot);
-        return res.state;
-      },
+      push: (action) => send("play", action),
+      tick: () => send("tick"),
     });
     void getMatch({ data: { roomId } }).then((res) => {
       if (cancelled) return;
@@ -49,22 +81,30 @@ export function RemoteTable({
         setError(res.error);
         return;
       }
+      revision.current = res.match.actionRevision;
       hydrate(res.match.state, selfId);
       if (res.match.payouts) setPayouts(res.match.payouts);
       if (typeof res.match.house === "number") setHouseCut(res.match.house);
       if (typeof res.match.pot === "number") setPot(res.match.pot);
       ready.current = true;
+      setError(null);
+    }).catch((err: unknown) => {
+      if (!cancelled) setError(err instanceof Error ? err.message : "Could not load match");
     });
     const t = window.setInterval(() => {
       void getMatch({ data: { roomId } }).then((res) => {
         if (cancelled || !res.ok) return;
         const cur = useSession.getState();
         if (cur.pending || cur.animating) return;
-        if (res.match.state.seq !== cur.state?.seq) hydrate(res.match.state, selfId);
+        if (res.match.actionRevision < revision.current) return;
+        if (res.match.actionRevision !== revision.current || res.match.state.seq !== cur.state?.seq) hydrate(res.match.state, selfId);
+        revision.current = res.match.actionRevision;
+        ready.current = true;
+        setError(null);
         if (res.match.payouts) setPayouts(res.match.payouts);
         if (typeof res.match.house === "number") setHouseCut(res.match.house);
         if (typeof res.match.pot === "number") setPot(res.match.pot);
-      });
+      }).catch(() => { /* Keep the last verified state; retry on the next poll. */ });
     }, 1200);
     return () => {
       cancelled = true;

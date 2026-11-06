@@ -1,10 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import { getPhantom } from "@/lib/solana/phantom.ts";
+import { getPhantom, requestWalletChallenge, verifyWalletChallenge } from "@/lib/solana/phantom.ts";
+import { useCurrentUserState } from "@/lib/auth/use-current-user";
 import { explorerAddress, isSolanaAddress, networkConfig, readChainBalances, type ChainBalances } from "@/lib/solana/network.ts";
 
 // Hallmark · component: wallet panel · existing game palette and type preserved.
 // Pre-emit critique: P4 H4 E4 S5 R5 V3
 export function SolanaWallet() {
+  const { user, isPending: authPending } = useCurrentUserState();
+  const signedIn = !!user && !user.isDevFallback;
+  const [proofPending, setProofPending] = useState(false);
+  const [proofStatus, setProofStatus] = useState<string | null>(null);
   const [address, setAddress] = useState<string | null>(null);
   const [balances, setBalances] = useState<ChainBalances | null>(null);
   const [busy, setBusy] = useState(false);
@@ -29,6 +34,7 @@ export function SolanaWallet() {
       setBalances(null);
       setBusy(false);
       setError(null);
+      setProofStatus(null);
     };
     const disconnected = () => changed(null);
     provider?.on?.("accountChanged", changed);
@@ -74,8 +80,32 @@ export function SolanaWallet() {
     setAddress(null);
     setBalances(null);
     setBusy(false);
+    setProofStatus(null);
     try { await getPhantom()?.disconnect?.(); }
     catch { setError("Wallet session cleared here. Disconnect this site inside Phantom if needed."); }
+  }
+
+  async function verifyOwnership() {
+    if (!address || !signedIn || proofPending) return;
+    const attempt = request.current;
+    setProofPending(true);
+    setProofStatus(null);
+    try {
+      const provider = getPhantom();
+      if (!provider?.signMessage) throw new Error("This wallet does not support message signing. No transaction will be requested.");
+      const challenge = await requestWalletChallenge({ data: { pubkey: address } });
+      if (attempt !== request.current || provider.publicKey?.toString() !== address) throw new Error("Wallet changed. Please try again.");
+      const signed = await provider.signMessage(new TextEncoder().encode(challenge.message), "utf8");
+      if (attempt !== request.current || signed.publicKey.toString() !== address) throw new Error("Wallet changed. Please try again.");
+      if (signed.signature.length !== 64) throw new Error("Wallet returned an invalid signature");
+      const signature = btoa(Array.from(signed.signature, (byte) => String.fromCharCode(byte)).join(""));
+      const verified = await verifyWalletChallenge({ data: { challengeId: challenge.challengeId, signature } });
+      if (attempt === request.current) setProofStatus(`Wallet ownership verified: ${verified.pubkey}`);
+    } catch (err) {
+      if (attempt === request.current) setProofStatus(err instanceof Error ? err.message : "Message signing was denied or verification failed. You can try again.");
+    } finally {
+      setProofPending(false);
+    }
   }
 
   return (
@@ -101,8 +131,15 @@ export function SolanaWallet() {
         <button type="button" className="classic-btn mt-4" disabled={busy || !!configError} onClick={() => void connect()}>{busy ? "Connecting…" : "Connect Phantom"}</button>
       )}
       {!mint ? <p className="mt-3 text-xs text-slate-200">Project token mint not configured. No token purchase or deposit is available.</p> : null}
+      <div className="mt-4 border-t border-slate-500/40 pt-3">
+        <button type="button" className="classic-btn classic-btn--tiny" disabled={!signedIn || authPending || !address || proofPending || !!configError} onClick={() => void verifyOwnership()}>
+          {proofPending ? "Waiting for wallet proof…" : "Verify wallet ownership"}
+        </button>
+        <p className="mt-2 text-xs text-slate-200">{authPending ? "Checking sign-in…" : !signedIn ? "Sign in to verify wallet ownership. Balance viewing does not require sign-in." : !address ? "Connect a wallet first. Verification is optional." : "Optional: sign a one-time message to link this wallet to your signed-in account. No transfer or transaction."}</p>
+        {proofStatus ? <p className="mt-2 break-all text-sm text-slate-100" role="status">{proofStatus}</p> : null}
+      </div>
       {error || configError ? <p className="mt-3 text-sm text-slate-100" role="alert">{configError || error}</p> : null}
-      <p className="mt-3 text-xs leading-relaxed text-slate-200">Connecting only shares your public address. This panel never requests a transfer, signature, or seed phrase. Practice GC is not an SPL token.</p>
+      <p className="mt-3 text-xs leading-relaxed text-slate-200">Connecting only shares your public address. Only “Verify wallet ownership” requests a message signature. Never share your seed phrase. This panel never requests a transfer. Practice GC is not an SPL token; wallet proof does not give it monetary value or prove one human per account.</p>
     </section>
   );
 }

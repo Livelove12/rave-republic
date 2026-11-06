@@ -19,6 +19,7 @@ import { Route as DemoCodeRouteImport } from './routes/demo.$code'
 import { Route as PlayCodeRouteImport } from './routes/play.$code'
 import { Route as RoomCodeRouteImport } from './routes/room.$code'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
+import { Route as ApiEconomyJobsRouteImport } from './routes/api/economy/jobs'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -70,6 +71,11 @@ const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   path: '/api/auth/$',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiEconomyJobsRoute = ApiEconomyJobsRouteImport.update({
+  id: '/api/economy/jobs',
+  path: '/api/economy/jobs',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -82,6 +88,7 @@ export interface FileRoutesByFullPath {
   '/play/$code': typeof PlayCodeRoute
   '/room/$code': typeof RoomCodeRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/economy/jobs': typeof ApiEconomyJobsRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -94,6 +101,7 @@ export interface FileRoutesByTo {
   '/play/$code': typeof PlayCodeRoute
   '/room/$code': typeof RoomCodeRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/economy/jobs': typeof ApiEconomyJobsRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -107,6 +115,7 @@ export interface FileRoutesById {
   '/play/$code': typeof PlayCodeRoute
   '/room/$code': typeof RoomCodeRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/economy/jobs': typeof ApiEconomyJobsRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -121,6 +130,7 @@ export interface FileRouteTypes {
     | '/play/$code'
     | '/room/$code'
     | '/api/auth/$'
+    | '/api/economy/jobs'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -133,6 +143,7 @@ export interface FileRouteTypes {
     | '/play/$code'
     | '/room/$code'
     | '/api/auth/$'
+    | '/api/economy/jobs'
   id:
     | '__root__'
     | '/'
@@ -145,6 +156,7 @@ export interface FileRouteTypes {
     | '/play/$code'
     | '/room/$code'
     | '/api/auth/$'
+    | '/api/economy/jobs'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -158,6 +170,7 @@ export interface RootRouteChildren {
   PlayCodeRoute: typeof PlayCodeRoute
   RoomCodeRoute: typeof RoomCodeRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
+  ApiEconomyJobsRoute: typeof ApiEconomyJobsRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -232,6 +245,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiAuthSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/economy/jobs': {
+      id: '/api/economy/jobs'
+      path: '/api/economy/jobs'
+      fullPath: '/api/economy/jobs'
+      preLoaderRoute: typeof ApiEconomyJobsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -246,6 +266,7 @@ const rootRouteChildren: RootRouteChildren = {
   PlayCodeRoute: PlayCodeRoute,
   RoomCodeRoute: RoomCodeRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
+  ApiEconomyJobsRoute: ApiEconomyJobsRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

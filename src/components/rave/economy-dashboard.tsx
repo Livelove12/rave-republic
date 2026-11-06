@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { allocateBankRewards, allocateRevenue, reserveForSupply, nextCheckpoint } from "@/lib/economy/ledger.ts";
 import { ECONOMY_POLICY } from "@/lib/economy/policy.ts";
+import { EconomyAccount } from "./economy-account.tsx";
 import "./economy-dashboard.css";
 
 const policy = ECONOMY_POLICY;
@@ -154,6 +155,8 @@ export function EconomyDashboard() {
         <p className="economy-preview-banner">Economy preview — token not configured; real transactions disabled</p>
         <p>Token mint, supply, card prices and contracts are not configured. This public preview explains the rules; it does not connect a wallet, accept funds or offer live financial services.</p>
       </header>
+
+      <EconomyAccount />
 
       <section className="economy-panel" aria-labelledby="economy-balances">
         <h2 id="economy-balances">Three different kinds of balance</h2>

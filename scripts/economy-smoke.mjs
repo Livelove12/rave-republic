@@ -15,6 +15,10 @@ try {
     await page.goto(base, { waitUntil: "domcontentloaded" });
     await page.getByRole("link", { name: "Economy", exact: true }).click();
     await page.getByTestId("economy-dashboard").waitFor();
+    await page.getByRole("heading", { name: "Verified winnings & rewards", exact: true }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Verify wallet ownership", exact: true }).isDisabled(), true);
+    const jobResponse = await page.request.post(`${base}/api/economy/jobs`, { data: { winnerId: "forged-browser-result", amount: "99999" } });
+    assert.ok([401, 503].includes(jobResponse.status()), "An unauthenticated job must never credit a browser winner or dispatch funds");
     assert.match(await page.locator("h1").innerText(), /economy/i);
     assert.ok((await page.locator("body").innerText()).includes("real transactions disabled"));
     assert.equal(await page.getByTestId("economy-reserve").innerText(), "—");

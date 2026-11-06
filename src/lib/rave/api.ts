@@ -5,6 +5,7 @@ import { PROTOCOL_ADVANCE, quoteAdvance, voidAdvance } from "@/lib/economy/advan
 import { bankerTier, reputationDelta, UNLOCKS } from "@/lib/economy/unlocks.ts";
 import { botAction } from "@/lib/game/bots.ts";
 import { emptyLobby, reduce } from "@/lib/game/engine.ts";
+import { matchRequestSchema, playActionSchema, publicMatchState, replayDecision } from "@/lib/game/action-validation.ts";
 import { STARTING_CASH, TOKENS, type Action, type GameMode, type GameState, type TokenId } from "@/lib/game/types.ts";
 import { DEMO_RULES, parseHouseRules, rulesStamp, toEngineRules, type HouseRuleSettings } from "@/lib/game/house-rules.ts";
 import { CLUSTER, GC_MINT, PROGRAM_ID, TREASURY_PDA, isBase58Pubkey, playerPda, roomPda } from "@/lib/solana/encoding.ts";
@@ -42,36 +43,9 @@ async function db(): Promise<Sql> {
   return getSql();
 }
 
-const tokenZ = z.enum(["hat", "car", "dog", "cat", "rocket", "diamond", "skull"]);
+const tokenZ = z.enum(["shoe", "hat", "car", "dog", "cat", "rocket", "diamond", "skull"]);
 const tierZ = z.enum(["street", "club", "warehouse", "mainstage"]);
 const rulesetZ = z.enum(["classic", "jackpot"]);
-
-const ALLOWED_IX = new Set<Action["type"]>([
-  "roll",
-  "buy",
-  "decline_buy",
-  "auction_bid",
-  "auction_pass",
-  "acknowledge_card",
-  "jail_pay",
-  "jail_use_card",
-  "jail_roll",
-  "build",
-  "sell_building",
-  "mortgage",
-  "unmortgage",
-  "propose_trade",
-  "respond_trade",
-  "cancel_trade",
-  "end_turn",
-  "pay_debt",
-  "declare_bankruptcy",
-  "mortgage_keep",
-  "mortgage_lift",
-  "mortgage_surrender",
-  "shot_clock",
-  "rename",
-]);
 
 interface WalletRow {
   user_id: string;
@@ -713,7 +687,7 @@ async function doFillBots(sql: Sql, userId: string, id: string) {
 }
 
 async function doStartMatch(sql: Sql, userId: string, id: string) {
-  const room = await getRoomRow(sql, id);
+  const room = (await sql.query<RoomRow>("select * from rooms where id = $1 for update", [id]))[0];
   if (!room) return { ok: false as const, error: "Room not found" };
   if (room.creator_id !== userId) return { ok: false as const, error: "Only the host can start" };
   if (room.status !== "open") return { ok: false as const, error: "Already started" };
@@ -727,7 +701,8 @@ async function doStartMatch(sql: Sql, userId: string, id: string) {
   }
   const rules = toEngineRules(houseRules);
   const now = Date.now();
-  const lobby = emptyLobby({ hostId: room.creator_id, roomCode: room.id, now, rng: (now ^ 0x9e3779b9) >>> 0 });
+  const { randomInt } = await import("node:crypto");
+  const lobby = emptyLobby({ hostId: room.creator_id, roomCode: room.id, now, rng: randomInt(1, 0x100000000) });
   const started = reduce(
     lobby,
     {
@@ -744,7 +719,7 @@ async function doStartMatch(sql: Sql, userId: string, id: string) {
       houseRules: rules,
       hostId: room.creator_id,
       roomCode: room.id,
-      seed: (now ^ seats.length * 2654435761) >>> 0,
+      seed: randomInt(1, 0x100000000),
     },
     { actorId: room.creator_id, now },
   );
@@ -756,11 +731,11 @@ async function doStartMatch(sql: Sql, userId: string, id: string) {
   await sql.query(
     `insert into matches (id, room_id, state, status, seq, pot, house_cut)
      values ($1,$2,$3::jsonb,'live',$4,0,0)
-     on conflict (room_id) do update set state = excluded.state, status = 'live', seq = excluded.seq`,
+      on conflict (room_id) do nothing`,
     [matchId, room.id, JSON.stringify(started.state), started.state.seq],
   );
   await sql.query("update rooms set status = 'live' where id = $1", [room.id]);
-  return { ok: true as const, matchId, state: started.state };
+  return { ok: true as const, matchId, state: publicMatchState(started.state), actionRevision: 0, currencyMode: "practice_gc" as const };
 }
 
 export const createRoom = createServerFn({ method: "POST" })
@@ -859,8 +834,8 @@ export const startMatch = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
   .validator((d: { id: string }) => ({ id: String(d.id).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8) }))
   .handler(async ({ context, data }) => {
-    const sql = await db();
-    return doStartMatch(sql, context.userId, data.id);
+    const { withSqlTransaction } = await import("@/lib/db");
+    return withSqlTransaction((sql) => doStartMatch(sql, context.userId, data.id));
   });
 
 export const proposeHouseRules = createServerFn({ method: "POST" })
@@ -909,26 +884,28 @@ export const dropInStreet = createServerFn({ method: "POST" })
     advance: d?.advance ?? ADVANCE_DEFAULT,
   }))
   .handler(async ({ context, data }) => {
-    const sql = await db();
-    const created = await doCreateRoom(sql, context.userId, {
-      tier: "street",
-      playerLimit: 4,
-      ruleset: "classic",
-      name: data.name,
-      token: data.token,
-      advance: data.advance,
+    const { withSqlTransaction } = await import("@/lib/db");
+    return withSqlTransaction(async (sql) => {
+      const created = await doCreateRoom(sql, context.userId, {
+        tier: "street",
+        playerLimit: 4,
+        ruleset: "classic",
+        name: data.name,
+        token: data.token,
+        advance: data.advance,
+      });
+      if (!created.ok) return created;
+      const filled = await doFillBots(sql, context.userId, created.room.id);
+      if (!filled.ok) return filled;
+      const started = await doStartMatch(sql, context.userId, created.room.id);
+      if (!started.ok) return started;
+      return { ok: true as const, roomId: created.room.id, state: started.state, actionRevision: started.actionRevision, currencyMode: "practice_gc" as const };
     });
-    if (!created.ok) return created;
-    const filled = await doFillBots(sql, context.userId, created.room.id);
-    if (!filled.ok) return filled;
-    const started = await doStartMatch(sql, context.userId, created.room.id);
-    if (!started.ok) return started;
-    return { ok: true as const, roomId: created.room.id, state: started.state };
   });
 
-async function loadLiveMatch(sql: Sql, roomId: string) {
-  const rows = await sql.query<{ id: string; room_id: string; state: unknown; status: string; seq: number; payouts: unknown; pot: number; house_cut: number; cluster_sig: string | null }>(
-    "select * from matches where room_id = $1",
+async function loadLiveMatch(sql: Sql, roomId: string, lock = false) {
+  const rows = await sql.query<{ id: string; room_id: string; state: unknown; status: string; seq: number; action_revision: number; payouts: unknown; pot: number; house_cut: number; cluster_sig: string | null }>(
+    `select * from matches where room_id = $1${lock ? " for update" : ""}`,
     [roomId],
   );
   return rows[0] ?? null;
@@ -936,7 +913,7 @@ async function loadLiveMatch(sql: Sql, roomId: string) {
 
 async function settleIfNeeded(sql: Sql, room: RoomRow, matchId: string, state: GameState) {
   if (state.phase !== "game_over") return { state, payouts: null as MatchView["payouts"], pot: 0, house: 0, sig: null as string | null };
-  const current = await loadLiveMatch(sql, room.id);
+  const current = await loadLiveMatch(sql, room.id, true);
   if (current?.status === "settled") {
     return {
       state: asState(current.state),
@@ -949,6 +926,9 @@ async function settleIfNeeded(sql: Sql, room: RoomRow, matchId: string, state: G
   const slot = await nextSlot(sql);
   const settled = applySettleMatch(state, room.stake_tier as StakeTier, slot, room.id);
   if (!settled.ok) return { state, payouts: null, pot: 0, house: 0, sig: null };
+  // Stable lock order also prevents concurrent matches from losing wallet credits.
+  const walletIds = [...new Set([PROTOCOL_USER, ...state.players.filter((p) => !p.isBot).map((p) => p.id)])].sort();
+  for (const id of walletIds) await sql.query("select user_id from wallets where user_id = $1 for update", [id]);
   for (const p of settled.payouts.filter((x) => !x.isBot)) {
     const w = await readWallet(sql, p.userId);
     if (!w) continue;
@@ -991,72 +971,111 @@ async function settleIfNeeded(sql: Sql, room: RoomRow, matchId: string, state: G
   return { state, payouts: settled.payouts, pot: settled.pot, house: settled.house, sig: settled.chain.signature };
 }
 
-async function saveMatch(sql: Sql, matchId: string, state: GameState, oldSeq: number): Promise<boolean> {
-  const newSeq = state.seq;
-  const rows = await sql.query<{ id: string }>(
-    "update matches set state = $2::jsonb, seq = $3 where id = $1 and seq = $4 returning id",
-    [matchId, JSON.stringify(state), newSeq, oldSeq],
+type MatchActionResult = {
+  ok: true;
+  state: GameState;
+  actionRevision: number;
+  currencyMode: "practice_gc";
+  payouts: MatchView["payouts"];
+  pot: number;
+  house: number;
+  sig: string | null;
+};
+
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (value && typeof value === "object") {
+    return `{${Object.entries(value).filter(([, v]) => v !== undefined).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+async function mutateMatch(
+  sql: Sql,
+  userId: string,
+  data: { roomId: string; actionId: string; expectedRevision: number; action?: Action },
+): Promise<MatchActionResult | { ok: false; error: string }> {
+  // Lock before inspecting state, receipts or settlement. All writes below commit together.
+  const match = await loadLiveMatch(sql, data.roomId, true);
+  if (!match) return { ok: false, error: "No live match" };
+  const seats = await loadSeats(sql, data.roomId);
+  if (!seats.some((s) => s.user_id === userId && !s.is_bot)) return { ok: false, error: "Not seated" };
+  const { createHash, randomInt } = await import("node:crypto");
+  const hash = (value: unknown) => createHash("sha256").update(canonicalJson(value)).digest("hex");
+  const requestHash = hash({ ...data, operation: data.action ? "play" : "tick", actorId: userId });
+  const [receipt] = await sql.query<{ request_hash: string; actor_id: string; response: unknown }>(
+    "select * from match_action_receipts where match_id = $1 and action_id = $2", [match.id, data.actionId],
   );
-  return rows.length > 0;
+  const revision = Number(match.action_revision);
+  const decision = replayDecision(revision, data.expectedRevision, requestHash, receipt, userId);
+  if (decision === "retry") return asJson<MatchActionResult>(receipt.response)!;
+  if (decision === "conflict") return { ok: false, error: "Action ID already used for a different request" };
+  if (decision === "stale") return { ok: false, error: "Stale match revision; refresh before acting" };
+  if (match.status === "settled") return { ok: false, error: "No live match" };
+  const [recent] = await sql.query<{ count: number }>(
+    "select count(*)::integer as count from match_events where match_id = $1 and requested_by = $2 and occurred_at > now() - interval '10 seconds'",
+    [match.id, userId],
+  );
+  if ((recent?.count ?? 0) >= 30) return { ok: false, error: "Too many actions; wait briefly before retrying" };
+  const room = await getRoomRow(sql, data.roomId);
+  if (!room) return { ok: false, error: "Room not found" };
+  const priorState = asState(match.state);
+  // Browser state is never an input. A fresh hidden seed also protects shuffle RNG.
+  const serverState = { ...priorState, rng: randomInt(1, 0x100000000) };
+  const job = data.action ? { action: data.action, actorId: userId } : botAction(serverState);
+  if (!job && priorState.phase !== "game_over") return { ok: false, error: "No automated action is due" };
+  const now = Date.now();
+  let nextState = priorState;
+  if (job) {
+    const r = reduce(serverState, job.action, {
+      actorId: job.actorId,
+      now,
+      // The reducer's override hook is populated exclusively by server CSPRNG.
+      diceOverride: [randomInt(1, 7), randomInt(1, 7)],
+    });
+    if (!r.ok) return { ok: false, error: r.error ?? "Rejected" };
+    nextState = r.state;
+  }
+  const nextRevision = revision + 1;
+  await sql.query("update matches set state = $2::jsonb, seq = $3, action_revision = $4 where id = $1", [match.id, JSON.stringify(nextState), nextState.seq, nextRevision]);
+  const settled = await settleIfNeeded(sql, room, match.id, nextState);
+  const response: MatchActionResult = {
+    ok: true, state: publicMatchState(settled.state), actionRevision: nextRevision, currencyMode: "practice_gc",
+    payouts: settled.payouts, pot: settled.pot, house: settled.house, sig: settled.sig,
+  };
+  const [previous] = await sql.query<{ event_hash: string }>("select event_hash from match_events where match_id = $1 order by action_revision desc limit 1", [match.id]);
+  const event = {
+    matchId: match.id, actionRevision: nextRevision, actionId: data.actionId,
+    actorId: job?.actorId ?? userId, requestedBy: userId, occurredAt: new Date(now).toISOString(),
+    action: job?.action ?? { type: "tick_idle" }, priorStateHash: hash(priorState),
+    postStateHash: hash(settled.state), previousEventHash: previous?.event_hash ?? "0".repeat(64),
+  };
+  await sql.query(
+    `insert into match_events (match_id, action_revision, action_id, actor_id, requested_by, occurred_at, action, prior_state_hash, post_state_hash, previous_event_hash, event_hash)
+     values ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11)`,
+    [match.id, nextRevision, data.actionId, event.actorId, userId, event.occurredAt, JSON.stringify(event.action), event.priorStateHash, event.postStateHash, event.previousEventHash, hash(event)],
+  );
+  await sql.query(
+    `insert into match_action_receipts (match_id, action_id, actor_id, request_hash, action_revision, response) values ($1,$2,$3,$4,$5,$6::jsonb)`,
+    [match.id, data.actionId, userId, requestHash, nextRevision, JSON.stringify(response)],
+  );
+  return response;
 }
 
 export const playAction = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
-  .validator((d: { roomId: string; action: Action }) => {
-    const roomId = String(d.roomId).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);
-    const action = d.action;
-    if (!action || !ALLOWED_IX.has(action.type)) throw new Error("Illegal instruction");
-    return { roomId, action };
-  })
+  .validator((d: z.input<typeof playActionSchema>) => playActionSchema.parse(d))
   .handler(async ({ context, data }) => {
-    const sql = await db();
-    const room = await getRoomRow(sql, data.roomId);
-    if (!room) return { ok: false as const, error: "Room not found" };
-    const seats = await loadSeats(sql, room.id);
-    if (!seats.some((s) => s.user_id === context.userId && !s.is_bot)) {
-      return { ok: false as const, error: "Not seated" };
-    }
-    const match = await loadLiveMatch(sql, room.id);
-    if (!match || match.status === "settled") return { ok: false as const, error: "No live match" };
-    const state = asState(match.state);
-    const oldSeq = Number(match.seq);
-    const r = reduce(state, data.action, { actorId: context.userId, now: Date.now() });
-    if (!r.ok) return { ok: false as const, error: r.error ?? "Rejected" };
-    const saved = await saveMatch(sql, match.id, r.state, oldSeq);
-    if (!saved) return { ok: false as const, error: "Stale match" };
-    const settled = await settleIfNeeded(sql, room, match.id, r.state);
-    return { ok: true as const, state: settled.state, payouts: settled.payouts, pot: settled.pot, house: settled.house, sig: settled.sig };
+    const { withSqlTransaction } = await import("@/lib/db");
+    return withSqlTransaction((sql) => mutateMatch(sql, context.userId, data));
   });
 
 export const tickBots = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
-  .validator((d: { roomId: string }) => ({
-    roomId: String(d.roomId).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8),
-  }))
+  .validator((d: z.input<typeof matchRequestSchema>) => matchRequestSchema.parse(d))
   .handler(async ({ context, data }) => {
-    const sql = await db();
-    const room = await getRoomRow(sql, data.roomId);
-    if (!room) return { ok: false as const, error: "Room not found" };
-    const seats = await loadSeats(sql, room.id);
-    if (!seats.some((s) => s.user_id === context.userId && !s.is_bot)) {
-      return { ok: false as const, error: "Not seated" };
-    }
-    const match = await loadLiveMatch(sql, room.id);
-    if (!match || match.status === "settled") return { ok: false as const, error: "No live match" };
-    let state = asState(match.state);
-    const oldSeq = Number(match.seq);
-    const job = botAction(state);
-    if (!job) {
-      const settled = await settleIfNeeded(sql, room, match.id, state);
-      return { ok: true as const, state: settled.state, payouts: settled.payouts, pot: settled.pot, house: settled.house, sig: settled.sig };
-    }
-    const r = reduce(state, job.action, { actorId: job.actorId, now: Date.now() });
-    if (!r.ok) return { ok: false as const, error: r.error ?? "Bot rejected" };
-    state = r.state;
-    const saved = await saveMatch(sql, match.id, state, oldSeq);
-    if (!saved) return { ok: false as const, error: "Stale match" };
-    const settled = await settleIfNeeded(sql, room, match.id, state);
-    return { ok: true as const, state: settled.state, payouts: settled.payouts, pot: settled.pot, house: settled.house, sig: settled.sig };
+    const { withSqlTransaction } = await import("@/lib/db");
+    return withSqlTransaction((sql) => mutateMatch(sql, context.userId, data));
   });
 
 export const getMatch = createServerFn({ method: "GET" })
@@ -1071,10 +1090,13 @@ export const getMatch = createServerFn({ method: "GET" })
     const match = await loadLiveMatch(sql, room.id);
     if (!match) return { ok: false as const, error: "Match has not started" };
     const roomView = await toRoomView(sql, room, context.userId);
+    if (!roomView.youSeated) return { ok: false as const, error: "Not seated" };
     const view: MatchView = {
       id: match.id,
+      actionRevision: Number(match.action_revision),
+      currencyMode: "practice_gc",
       room: roomView,
-      state: asState(match.state),
+      state: publicMatchState(asState(match.state)),
       status: match.status,
       payouts: asJson(match.payouts),
       pot: Number(match.pot),
