@@ -106,7 +106,8 @@ export function P2PTable({
       pending = true;
       const current = lobbyRef.current;
       try {
-        await publishPracticeRoom(code, current.seats.length + current.bots, current.started ? "playing" : "open", controller.signal);
+        // The host already occupies a seat while the shared relay initializes.
+        await publishPracticeRoom(code, Math.max(1, current.seats.length + current.bots), current.started ? "playing" : "open", controller.signal);
       } catch (err) {
         if (!controller.signal.aborted) console.warn("Room listing could not refresh", err);
       } finally { pending = false; }
