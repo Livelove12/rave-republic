@@ -3,7 +3,7 @@ import { legalActions, minAuctionBid } from "@/lib/game/engine.ts";
 import { ownedSpaceIds, playerById } from "@/lib/game/rules.ts";
 import type { GameState } from "@/lib/game/types.ts";
 import { money } from "@/lib/utils.ts";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Deed } from "./deed.tsx";
 import { TokenGlyph } from "./token-glyph.tsx";
 
@@ -261,12 +261,13 @@ export function AuctionPanel({
 }) {
   const a = state.auction;
   const min = minAuctionBid(state);
-  const [amt, setAmt] = useState(min);
+  const [amt, setAmt] = useState(a?.highBid ?? 0);
   const mine = a?.awaitingId === selfId;
   const space = a ? SPACES[a.spaceId] : null;
   const high = a?.highBidderId ? playerById(state, a.highBidderId) : null;
   const waiting = a ? playerById(state, a.awaitingId) : null;
-  const legalMin = useMemo(() => min, [a?.highBid, a?.spaceId]);
+  const cash = playerById(state, selfId)?.cash ?? 0;
+  useEffect(() => { setAmt(a?.highBid ?? 0); }, [a?.highBid, a?.spaceId, a?.awaitingId]);
 
   if (!a || !space) return null;
   const price = space.price ?? 0;
@@ -284,7 +285,7 @@ export function AuctionPanel({
         </div>
         <Deed state={state} spaceId={a.spaceId} dense />
       </div>
-      <div className="flex items-center gap-2 rounded-sm bg-felt-3 px-2 py-2">
+      <div className="flex flex-wrap items-center gap-2 rounded-sm bg-felt-3 px-2 py-2">
         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-felt">
           <TokenGlyph token={waiting?.token ?? "hat"} className="h-6 w-6" />
         </span>
@@ -293,23 +294,28 @@ export function AuctionPanel({
           <p className="text-[10px] tracking-[0.14em] text-gold uppercase">Turn to bid</p>
         </div>
         {mine ? (
-          <>
+          <div className="flex w-full items-center justify-between gap-1" aria-label="Bid controls">
+            <button type="button" aria-label="Decrease bid by 5" className="bar-btn min-h-11 min-w-11 rounded-md px-2" disabled={amt <= a.highBid} onClick={() => setAmt(Math.max(a.highBid, amt - 5))}>−</button>
             <input
               type="number"
-              className="min-h-11 w-16 rounded-md bg-felt-2 px-2 py-2 font-mono text-sm"
+              aria-label="Bid amount"
+              className="min-h-11 w-16 min-w-0 rounded-md bg-felt-2 px-1 py-2 font-mono text-sm"
               value={amt}
-              min={legalMin}
-              onChange={(e) => setAmt(Number(e.target.value) || legalMin)}
+              min={a.highBid}
+              max={cash}
+              step={5}
+              onChange={(e) => setAmt(Math.max(a.highBid, Math.min(cash, Math.floor(Number(e.target.value) || 0))))}
             />
-            <button type="button" className="buy-btn min-h-11 rounded-md px-3 text-xs" onClick={() => onBid(Math.max(amt, legalMin))}>
+            <button type="button" aria-label="Increase bid by 5" className="bar-btn min-h-11 min-w-11 rounded-md px-2" disabled={amt + 5 > cash} onClick={() => setAmt(amt + 5)}>+</button>
+            <button type="button" className="buy-btn min-h-11 rounded-md px-2 text-xs" disabled={amt < min || amt > cash} onClick={() => onBid(amt)}>
               Bid
             </button>
-            <button type="button" className="bar-btn min-h-11 rounded-md px-3 text-xs" onClick={onPass}>
+            <button type="button" className="bar-btn min-h-11 rounded-md px-2 text-xs" onClick={onPass}>
               Fold
             </button>
-          </>
+          </div>
         ) : (
-          <p className="font-mono text-sm text-gold">{money(Math.max(a.highBid, legalMin))}</p>
+          <p className="font-mono text-sm text-gold">{money(a.highBid)}</p>
         )}
       </div>
     </div>

@@ -16,6 +16,8 @@
     "preview:stop": "node scripts/preview.mjs stop",
     "typecheck": "tsc --noEmit",
     "test:game": "node --experimental-strip-types --test src/lib/game/engine.test.ts src/lib/rave/settlement.test.ts src/lib/solana/runtime.test.ts src/lib/solana/network.test.ts",
+    "test:lifecycle": "node --experimental-strip-types --test src/lib/game/inactivity.test.ts src/lib/multiplayer/room-lifecycle.test.ts",
+    "check:lifecycle-ui": "node scripts/lifecycle-smoke.mjs",
     "check:game-ui": "node scripts/game-smoke.mjs",
     "test:economy": "node --experimental-strip-types --test src/lib/economy/ledger.test.ts src/lib/economy/cards.test.ts src/lib/economy/protocol.test.ts",
     "test:security": "node --experimental-strip-types --test src/lib/game/action-validation.test.ts src/lib/solana/wallet-proof.test.ts src/lib/economy/automation.test.ts src/lib/economy/job-auth.test.ts src/lib/economy/jobs.test.ts",

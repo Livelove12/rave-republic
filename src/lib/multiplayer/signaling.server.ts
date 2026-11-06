@@ -11,6 +11,7 @@
  * skip and no join/cursor handshake is needed.
  */
 import { z } from "zod";
+import { practiceRoomClosed } from "./room-lifecycle.server.ts";
 import type { Sql } from "@/lib/db";
 import type { PeerRow, RtcPollResponse, SignalRow } from "./p2p";
 
@@ -129,6 +130,7 @@ async function handleGet(url: URL): Promise<Response> {
   const { room, peer, name, since } = parsed.data;
 
   const sql = await sqlClient();
+  if (await practiceRoomClosed(sql, room)) return json({ error: "This room was cancelled or closed." }, 410);
   await ensureSchema(sql);
   if (since === 0 || Math.random() < 0.02) await prune(sql);
   await touchPeer(sql, room, peer, name);
@@ -166,6 +168,7 @@ async function handlePost(request: Request): Promise<Response> {
   if (!parsed.success) return json({ error: "invalid request" }, 400);
   const msg = parsed.data;
   const sql = await sqlClient();
+  if (msg.op === "signal" && await practiceRoomClosed(sql, msg.room)) return json({ error: "This room was cancelled or closed." }, 410);
   await ensureSchema(sql);
 
   if (msg.op === "signal") {

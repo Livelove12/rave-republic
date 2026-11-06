@@ -57,7 +57,8 @@ export const TIERS: Record<StakeTier, TierDef> = {
 export const STARTER_GC = 100;
 /** Pretend door stake for the no-account demo. Never moves GC or SOL. */
 export const DEMO_STAKE = 100;
-export const ROOM_TTL_MS = 10 * 60_000;
+/** Waiting-room creator inactivity window, refreshed only by real room activity. */
+export const ROOM_TTL_MS = 5 * 60_000;
 export const PROTOCOL_USER = "protocol";
 export const BOT_NAMES = ["Vega", "Orion", "Nyx", "Helix"];
 export const TOKENS_CYCLE: TokenId[] = ["hat", "car", "dog", "cat", "rocket", "diamond", "skull"];

@@ -7,7 +7,7 @@
  * through /api/rtc signaling until data channels open; game play is direct.
  */
 import { usePracticeRelay } from "@/lib/multiplayer/use-practice-relay.ts";
-import { publishPracticeRoom } from "@/lib/multiplayer/practice-rooms.ts";
+import { publishPracticeRoom, touchPracticeRoom } from "@/lib/multiplayer/practice-rooms.ts";
 import { reduce } from "@/lib/game/engine.ts";
 import { DEMO_RULES, toEngineRules } from "@/lib/game/house-rules.ts";
 import { localSelfId, roomCode, useSession } from "@/lib/game/session.ts";
@@ -77,7 +77,7 @@ export function P2PTable({
     seats: [],
   }));
   const roomKey = useMemo(() => `demo-${code || roomCode()}`, [code]);
-  const { joined, peers, send, onMessage } = usePracticeRelay({ room: roomKey, name: profile.username, selfId });
+  const { joined, peers, roomClosed, send, onMessage } = usePracticeRelay({ room: roomKey, name: profile.username, selfId });
   const hydrate = useSession((s) => s.hydrate);
   const setTransport = useSession((s) => s.setTransport);
   const state = useSession((s) => s.state);
@@ -98,7 +98,7 @@ export function P2PTable({
 
   // Publish host-confirmed occupancy, never a browser-local room list.
   useEffect(() => {
-    if (!host) return;
+    if (!host || hostGone || roomClosed) return;
     const controller = new AbortController();
     let pending = false;
     const publish = async () => {
@@ -106,7 +106,8 @@ export function P2PTable({
       pending = true;
       const current = lobbyRef.current;
       try {
-        await publishPracticeRoom(code, current.seats.length + current.bots, current.started ? "playing" : "open", controller.signal);
+        const status = await publishPracticeRoom(code, Math.max(1, current.seats.length + current.bots), current.started ? "playing" : "open", controller.signal);
+        if (status === "closed") setHostGone(true);
       } catch (err) {
         if (!controller.signal.aborted) console.warn("Room listing could not refresh", err);
       } finally { pending = false; }
@@ -114,7 +115,24 @@ export function P2PTable({
     void publish();
     const timer = window.setInterval(() => void publish(), 10_000);
     return () => { controller.abort(); window.clearInterval(timer); };
-  }, [host, code, lobby.seats.length, lobby.bots, lobby.started]);
+  }, [host, code, lobby.seats.length, lobby.bots, lobby.started, hostGone, roomClosed]);
+
+  // Real room interactions count; relay polling and directory heartbeats do not.
+  // No additional countdown: the existing polls enforce the server deadline.
+  useEffect(() => {
+    if (!host || lobby.started || hostGone || roomClosed) return;
+    const activity = (event: Event) => {
+      if (!event.isTrusted || !(event.target instanceof Element) || !event.target.closest(".classic-waits")) return;
+      if (lobbyRef.current.started) return;
+      void touchPracticeRoom(code).catch(() => {});
+    };
+    window.addEventListener("pointerdown", activity);
+    window.addEventListener("keydown", activity);
+    return () => {
+      window.removeEventListener("pointerdown", activity);
+      window.removeEventListener("keydown", activity);
+    };
+  }, [host, code, lobby.started, hostGone, roomClosed]);
 
   // Guest role: every action is forwarded to the host; the host's next state
   // broadcast resolves the transport promise.
@@ -323,7 +341,7 @@ export function P2PTable({
   }
 
   function begin() {
-    if (startedRef.current) return;
+    if (startedRef.current || hostGone || roomClosed) return;
     const l = lobbyRef.current;
     const cur = seatsRef.current;
     const total = cur.length + l.bots;
@@ -398,14 +416,14 @@ export function P2PTable({
     }
   }
 
-  if (hostGone || joinError) {
+  if (hostGone || roomClosed || joinError) {
     return (
       <main className="classic-waits">
         <div className="classic-waits-card">
           <ClassicLogo variant="bar" />
-          <p className="classic-waits-title">{joinError ? "Room unavailable" : "The host closed the table"}</p>
+            <p className="classic-waits-title">{joinError ? "Room unavailable" : roomClosed ? "Room cancelled" : "The host closed the table"}</p>
           <p className="classic-waits-copy">
-            {joinError || (lobby.started ? "The match ended when the host left the room." : "The invite is no longer open.")}
+            {joinError || (lobby.started ? "The match ended when the host left the room." : "The invite is no longer open. Waiting rooms close after five minutes without creator activity.")}
           </p>
           <button type="button" className="classic-btn" onClick={leave}>
             Back home
