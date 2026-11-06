@@ -1,7 +1,7 @@
 import { TokenGlyph } from "@/components/game/token-glyph.tsx";
 import { formatGc, seatAdvanceDrawn } from "@/components/rave/advance.ts";
 import { HouseRulesSlide } from "@/components/rave/house-rules.tsx";
-import { acceptHouseRules, fillBots, getRoom, leaveRoom, proposeHouseRules, startMatch } from "@/lib/rave/api.ts";
+import { acceptHouseRules, fillBots, getRoom, leaveRoom, proposeHouseRules, startMatch, touchRoom } from "@/lib/rave/api.ts";
 import { TIERS } from "@/lib/rave/constants.ts";
 import type { RoomView } from "@/lib/rave/types.ts";
 import type { HouseRuleSettings } from "@/lib/game/house-rules.ts";
@@ -39,6 +39,20 @@ export function RoomWait({ code }: { code: string }) {
     };
   }, [code, nav]);
 
+  useEffect(() => {
+    if (!room?.youHost || room.status !== "open") return;
+    const activity = (event: Event) => {
+      if (!event.isTrusted || !(event.target instanceof Element) || !event.target.closest("main")) return;
+      void touchRoom({ data: { id: code } }).catch(() => {});
+    };
+    window.addEventListener("pointerdown", activity);
+    window.addEventListener("keydown", activity);
+    return () => {
+      window.removeEventListener("pointerdown", activity);
+      window.removeEventListener("keydown", activity);
+    };
+  }, [code, room?.youHost, room?.status]);
+
   if (!room) {
     return (
       <main className="grid min-h-[60dvh] place-items-center px-4">
@@ -51,6 +65,14 @@ export function RoomWait({ code }: { code: string }) {
   const mins = Math.floor(remaining / 60000);
   const secs = Math.floor((remaining % 60000) / 1000);
   const showAdvance = room.seats.some((s) => seatAdvanceDrawn(s));
+
+  if (room.status === "expired" || room.status === "cancelled") return (
+    <main className="mx-auto max-w-xl px-4 py-10">
+      <h1 className="font-display text-3xl">Room cancelled</h1>
+      <p>The room closed before starting. Waiting rooms cancel after five minutes without creator activity; practice entry funds are refunded.</p>
+      <button type="button" className="classic-btn" onClick={() => void nav({ to: "/" })}>Back to lobby</button>
+    </main>
+  );
 
   async function bots() {
     setBusy(true);
@@ -105,7 +127,7 @@ export function RoomWait({ code }: { code: string }) {
         seated
       </p>
       <p className="mt-1 text-sm text-muted">
-        Vault {formatGc(room.vaultGc)} GC · expires {mins}:{String(secs).padStart(2, "0")}
+        Vault {formatGc(room.vaultGc)} GC · {room.seats.length >= room.playerLimit ? "Table full — ready for the existing start process" : `Creator inactivity limit ${mins}:${String(secs).padStart(2, "0")}`}
       </p>
       <p className="mt-1 font-mono text-[11px] text-muted">{shortKey(room.pubkey)}</p>
       <ul className="mt-8 space-y-2">

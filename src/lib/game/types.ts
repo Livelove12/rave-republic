@@ -61,6 +61,22 @@ export interface Lot {
 
 export type BotSkill = "rookie" | "dealer" | "tycoon";
 
+export interface HoldingsSnapshot {
+  capturedAt: number;
+  cash: number;
+  total: number;
+  jailFreeCards: number;
+  deeds: Array<{ spaceId: number; houses: number; mortgaged: boolean }>;
+}
+
+export interface PlayerInactivity {
+  consecutiveAutoTurns: number;
+  holdings: HoldingsSnapshot;
+  forfeitedAt?: number;
+  /** Original sequence valuation, never recalculated from auto-played assets. */
+  forfeitedHoldings?: number;
+}
+
 export interface Player {
   id: string;
   name: string;
@@ -76,6 +92,8 @@ export interface Player {
   wallet: string;
   /** Computer seats only. Missing means the regular brain. */
   skill?: BotSkill;
+  inactivity?: PlayerInactivity;
+  forfeited?: boolean;
 }
 
 export interface AuctionState {
@@ -201,6 +219,8 @@ export interface GameState {
   turnDeadline?: number | null;
   /** Completed turns. Used when a turn limit is set. */
   turnsPlayed?: number;
+  /** Control of this turn only, granted by the existing expired shot clock. */
+  automaticTurn?: { playerId: string; turn: number } | null;
 }
 
 export type Action =

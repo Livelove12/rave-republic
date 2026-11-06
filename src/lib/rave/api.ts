@@ -329,11 +329,33 @@ async function toRoomView(sql: Sql, room: RoomRow, userId: string): Promise<Room
 }
 
 async function expireStale(sql: Sql) {
-  const stale = await sql.query<RoomRow>("select * from rooms where status = 'open' and expiry_at < now()");
-  for (const room of stale) await expireOne(sql, room);
+  const stale = await sql.query<RoomRow>("select * from rooms where status = 'open' and expiry_at <= now() and (select count(*) from room_seats where room_id=rooms.id) < player_limit");
+  for (const room of stale) await roomTransaction(async (tx) => {
+    const latest = await getRoomRow(tx, room.id, true);
+    if (latest && await roomInactive(tx, latest)) await expireOne(tx, latest);
+  });
+}
+
+async function roomTransaction<T>(work: (sql: Sql) => Promise<T>): Promise<T> {
+  const { withSqlTransaction } = await import("@/lib/db");
+  return withSqlTransaction(work);
+}
+
+async function roomInactive(sql: Sql, room: RoomRow): Promise<boolean> {
+  const { authenticatedRoomInactive } = await import("@/lib/multiplayer/room-lifecycle.server.ts");
+  return authenticatedRoomInactive(sql, room);
+}
+
+async function creatorActivity(sql: Sql, room: RoomRow, userId: string) {
+  if (room.creator_id === userId && room.status === "open") {
+    await sql.query("update rooms set expiry_at=$2 where id=$1 and status='open'", [room.id, new Date(Date.now() + ROOM_TTL_MS).toISOString()]);
+  }
 }
 
 async function expireOne(sql: Sql, room: RoomRow) {
+  const latest = await getRoomRow(sql, room.id, true);
+  if (!latest || latest.status !== "open") return;
+  room = latest;
   const seats = await loadSeats(sql, room.id);
   const humans = seats.filter((s) => !s.is_bot);
   const entry = Number(room.entry_gc);
@@ -356,8 +378,8 @@ async function expireOne(sql: Sql, room: RoomRow) {
   await sql.query("update rooms set status = 'expired', vault_gc = 0 where id = $1", [room.id]);
 }
 
-async function getRoomRow(sql: Sql, id: string): Promise<RoomRow | null> {
-  const rows = await sql.query<RoomRow>("select * from rooms where id = $1", [id]);
+async function getRoomRow(sql: Sql, id: string, lock = false): Promise<RoomRow | null> {
+  const rows = await sql.query<RoomRow>(`select * from rooms where id = $1${lock ? " for update" : ""}`, [id]);
   return rows[0] ?? null;
 }
 
@@ -530,20 +552,26 @@ export const listRooms = createServerFn({ method: "GET" })
 export const getRoom = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
   .validator((d: { id: string }) => ({ id: String(d.id).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8) }))
-  .handler(async ({ context, data }) => {
-    const sql = await db();
-    let room = await getRoomRow(sql, data.id);
+  .handler(async ({ context, data }) => roomTransaction(async (sql) => {
+    let room = await getRoomRow(sql, data.id, true);
     if (!room) return { ok: false as const, error: "Room not found" };
-    if (room.status === "open" && isExpired(room)) {
+    if (await roomInactive(sql, room)) {
       await expireOne(sql, room);
       room = (await getRoomRow(sql, data.id))!;
     }
     return { ok: true as const, room: await toRoomView(sql, room, context.userId) };
-  });
+  }));
 
-function isExpired(room: RoomRow): boolean {
-  return new Date(iso(room.expiry_at)).getTime() < Date.now();
-}
+export const touchRoom = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((d: { id: string }) => z.strictObject({ id: z.string().regex(/^[A-Z0-9]{1,8}$/) }).parse(d))
+  .handler(async ({ context, data }) => roomTransaction(async (sql) => {
+    const room = await getRoomRow(sql, data.id, true);
+    if (!room || room.creator_id !== context.userId) return { ok: false as const, error: "Only the creator can refresh room activity" };
+    if (await roomInactive(sql, room)) await expireOne(sql, room);
+    else await creatorActivity(sql, room, context.userId);
+    return { ok: true as const };
+  }));
 
 async function seatPlayer(
   sql: Sql,
@@ -661,9 +689,13 @@ async function doCreateRoom(
 }
 
 async function doFillBots(sql: Sql, userId: string, id: string) {
-  const room = await getRoomRow(sql, id);
+  const room = await getRoomRow(sql, id, true);
   if (!room) return { ok: false as const, error: "Room not found" };
   if (room.creator_id !== userId) return { ok: false as const, error: "Only the host can drop bots" };
+  if (await roomInactive(sql, room)) {
+    await expireOne(sql, room);
+    return { ok: false as const, error: "Room expired after creator inactivity" };
+  }
   if (room.status !== "open") return { ok: false as const, error: "Room is locked" };
   const seats = await loadSeats(sql, room.id);
   const used = new Set(seats.map((s) => s.token));
@@ -683,6 +715,7 @@ async function doFillBots(sql: Sql, userId: string, id: string) {
     seatNo += 1;
     botI += 1;
   }
+  await creatorActivity(sql, room, userId);
   return { ok: true as const, room: await toRoomView(sql, (await getRoomRow(sql, id))!, userId) };
 }
 
@@ -690,6 +723,10 @@ async function doStartMatch(sql: Sql, userId: string, id: string) {
   const room = (await sql.query<RoomRow>("select * from rooms where id = $1 for update", [id]))[0];
   if (!room) return { ok: false as const, error: "Room not found" };
   if (room.creator_id !== userId) return { ok: false as const, error: "Only the host can start" };
+  if (await roomInactive(sql, room)) {
+    await expireOne(sql, room);
+    return { ok: false as const, error: "Room expired after creator inactivity" };
+  }
   if (room.status !== "open") return { ok: false as const, error: "Already started" };
   const seats = await loadSeats(sql, room.id);
   if (seats.length < Number(room.min_players)) return { ok: false as const, error: "Need at least 2 seats" };
@@ -749,8 +786,7 @@ export const createRoom = createServerFn({ method: "POST" })
     advance: d.advance ?? ADVANCE_DEFAULT,
   }))
   .handler(async ({ context, data }) => {
-    const sql = await db();
-    return doCreateRoom(sql, context.userId, data);
+    return roomTransaction((sql) => doCreateRoom(sql, context.userId, data));
   });
 
 export const joinRoom = createServerFn({ method: "POST" })
@@ -761,26 +797,24 @@ export const joinRoom = createServerFn({ method: "POST" })
     token: tokenZ.parse(d.token ?? "hat"),
     advance: d.advance ?? ADVANCE_DEFAULT,
   }))
-  .handler(async ({ context, data }) => {
-    const sql = await db();
+  .handler(async ({ context, data }) => roomTransaction(async (sql) => {
     await ensurePlayer(sql, context.userId, data.name, data.token);
-    const room = await getRoomRow(sql, data.id);
+    const room = await getRoomRow(sql, data.id, true);
     if (!room) return { ok: false as const, error: "Room not found" };
-    if (room.status === "open" && isExpired(room)) {
+    if (await roomInactive(sql, room)) {
       await expireOne(sql, room);
       return { ok: false as const, error: "Room expired" };
     }
     const seated = await seatPlayer(sql, room, context.userId, data.name, data.token, { advance: data.advance });
     if (!seated.ok) return seated;
     return { ok: true as const, room: await toRoomView(sql, (await getRoomRow(sql, data.id))!, context.userId) };
-  });
+  }));
 
 export const leaveRoom = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
   .validator((d: { id: string }) => ({ id: String(d.id).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8) }))
-  .handler(async ({ context, data }) => {
-    const sql = await db();
-    const room = await getRoomRow(sql, data.id);
+  .handler(async ({ context, data }) => roomTransaction(async (sql) => {
+    const room = await getRoomRow(sql, data.id, true);
     if (!room) return { ok: false as const, error: "Room not found" };
     if (room.status !== "open") return { ok: false as const, error: "Match already locked" };
     const w = await readWallet(sql, context.userId);
@@ -817,7 +851,7 @@ export const leaveRoom = createServerFn({ method: "POST" })
       await expireOne(sql, (await getRoomRow(sql, room.id))!);
     }
     return { ok: true as const };
-  });
+  }));
 
 export const fillBots = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
@@ -826,8 +860,7 @@ export const fillBots = createServerFn({ method: "POST" })
     advance: d.advance ?? ADVANCE_DEFAULT,
   }))
   .handler(async ({ context, data }) => {
-    const sql = await db();
-    return doFillBots(sql, context.userId, data.id);
+    return roomTransaction((sql) => doFillBots(sql, context.userId, data.id));
   });
 
 export const startMatch = createServerFn({ method: "POST" })
@@ -844,10 +877,10 @@ export const proposeHouseRules = createServerFn({ method: "POST" })
     id: String(d.id).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8),
     rules: parseHouseRules(d.rules),
   }))
-  .handler(async ({ context, data }) => {
-    const sql = await db();
-    const room = await getRoomRow(sql, data.id);
+  .handler(async ({ context, data }) => roomTransaction(async (sql) => {
+    const room = await getRoomRow(sql, data.id, true);
     if (!room) return { ok: false as const, error: "Room not found" };
+    if (await roomInactive(sql, room)) { await expireOne(sql, room); return { ok: false as const, error: "Room expired" }; }
     if (room.status !== "open") return { ok: false as const, error: "Match already locked" };
     const seats = await loadSeats(sql, room.id);
     if (!seats.some((s) => s.user_id === context.userId && !s.is_bot)) {
@@ -856,16 +889,17 @@ export const proposeHouseRules = createServerFn({ method: "POST" })
     const stamp = rulesStamp(data.rules);
     await sql.query("update rooms set house_rules = $2::jsonb, rules_stamp = $3 where id = $1", [room.id, JSON.stringify(data.rules), stamp]);
     await sql.query("update room_seats set rules_stamp = '' where room_id = $1", [room.id]);
+    await creatorActivity(sql, room, context.userId);
     return { ok: true as const, room: await toRoomView(sql, (await getRoomRow(sql, room.id))!, context.userId) };
-  });
+  }));
 
 export const acceptHouseRules = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
   .validator((d: { id: string }) => ({ id: String(d.id).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8) }))
-  .handler(async ({ context, data }) => {
-    const sql = await db();
-    const room = await getRoomRow(sql, data.id);
+  .handler(async ({ context, data }) => roomTransaction(async (sql) => {
+    const room = await getRoomRow(sql, data.id, true);
     if (!room) return { ok: false as const, error: "Room not found" };
+    if (await roomInactive(sql, room)) { await expireOne(sql, room); return { ok: false as const, error: "Room expired" }; }
     if (room.status !== "open") return { ok: false as const, error: "Match already locked" };
     const seats = await loadSeats(sql, room.id);
     const mine = seats.find((s) => s.user_id === context.userId && !s.is_bot);
@@ -873,8 +907,9 @@ export const acceptHouseRules = createServerFn({ method: "POST" })
     const houseRules = parseHouseRules(asJson(room.house_rules) ?? room.house_rules);
     const stamp = room.rules_stamp || rulesStamp(houseRules);
     await sql.query("update room_seats set rules_stamp = $3 where room_id = $1 and user_id = $2", [room.id, context.userId, stamp]);
+    await creatorActivity(sql, room, context.userId);
     return { ok: true as const, room: await toRoomView(sql, (await getRoomRow(sql, room.id))!, context.userId) };
-  });
+  }));
 
 export const dropInStreet = createServerFn({ method: "POST" })
   .middleware([authMiddleware])

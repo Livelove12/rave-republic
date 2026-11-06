@@ -1,5 +1,5 @@
 import { chooseAction } from "./ai.ts";
-import { legalActions } from "./engine.ts";
+import { automaticTurnActor, legalActions } from "./engine.ts";
 import { currentPlayer } from "./rules.ts";
 import type { Action, GameState } from "./types.ts";
 
@@ -27,6 +27,8 @@ export function botActor(state: GameState): string | null {
 }
 
 export function botAction(state: GameState): { actorId: string; action: Action } | null {
+  const automatic = automaticTurnActor(state);
+  if (automatic) return { actorId: automatic, action: { type: "shot_clock" } };
   const actorId = botActor(state);
   if (!actorId) return null;
   const action = chooseAction(state, actorId);

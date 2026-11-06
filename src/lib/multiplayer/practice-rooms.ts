@@ -32,8 +32,13 @@ export async function createPracticeRoom(hostName: string, limit: number): Promi
   return result.code;
 }
 
-export async function publishPracticeRoom(code: string, occupied: number, status: "open" | "playing" | "closed", signal?: AbortSignal): Promise<void> {
+export async function publishPracticeRoom(code: string, occupied: number, status: "open" | "playing" | "closed", signal?: AbortSignal): Promise<"open" | "playing" | "closed" | undefined> {
   const key = sessionStorage.getItem(`rave-room-host:${code}`);
   if (!key) return; // Older, unlisted invite rooms remain playable.
-  await request({ op: "update", key, code, occupied, status }, signal);
+  return (await request({ op: "update", key, code, occupied, status }, signal)).status;
+}
+
+export async function touchPracticeRoom(code: string): Promise<void> {
+  const key = sessionStorage.getItem(`rave-room-host:${code}`);
+  if (key) await request({ op: "activity", key, code });
 }

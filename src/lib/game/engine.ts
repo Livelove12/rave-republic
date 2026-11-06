@@ -264,6 +264,30 @@ function aliveIndex(g: GameState, from: number): number {
 }
 
 function passTurn(g: GameState, now: number) {
+  const finished = currentPlayer(g);
+  if (!finished.isBot && !finished.bankrupt) {
+    if (g.automaticTurn?.playerId === finished.id && g.automaticTurn.turn === (g.turnsPlayed ?? 0)) {
+      const inactivity = finished.inactivity!;
+      inactivity.consecutiveAutoTurns += 1;
+      g.automaticTurn = null;
+      log(g, now, `${finished.name}: automatic turn ${inactivity.consecutiveAutoTurns}/3 completed.`);
+      if (inactivity.consecutiveAutoTurns >= 3) {
+        finished.forfeited = true;
+        inactivity.forfeitedAt = now;
+        inactivity.forfeitedHoldings = inactivity.holdings.total;
+        log(g, now, `${finished.name} forfeits after 3 automatic turns. Original holdings: ${inactivity.holdings.total}.`);
+        // Reuse the existing bank-elimination, building return and auction rules.
+        // Do not restore old assets or fabricate money to match the valuation.
+        bankruptPlayer(g, finished, now);
+        return;
+      }
+    } else {
+      // Only a completed manual turn resets the sequence (not renames, clicks,
+      // rejected moves, or another player's auction decision).
+      delete finished.inactivity;
+    }
+  }
+  g.automaticTurn = null;
   g.turnsPlayed = (g.turnsPlayed ?? 0) + 1;
   const limit = g.houseRules.turnLimit ?? 0;
   if (limit > 0 && g.turnsPlayed >= limit * g.players.length) {
@@ -1036,6 +1060,14 @@ export function clockActor(g: GameState): string | null {
   return currentPlayer(g)?.id ?? null;
 }
 
+/** Continue only control already granted by this turn's expired shot clock. */
+export function automaticTurnActor(g: GameState): string | null {
+  const turn = g.automaticTurn;
+  if (!turn || g.phase === "game_over" || g.phase === "lobby" || turn.turn !== (g.turnsPlayed ?? 0)) return null;
+  const player = currentPlayer(g);
+  return player.id === turn.playerId && !player.bankrupt && clockActor(g) === player.id ? player.id : null;
+}
+
 function timeoutAction(g: GameState, actorId: string): Action | null {
   const legal = legalActions(g, actorId);
   const has = (t: Action["type"]) => legal.find((a) => a.type === t);
@@ -1113,11 +1145,25 @@ function reduceInner(state: GameState, action: Action, ctx: ReduceCtx): ReduceRe
   }
 
   if (action.type === "shot_clock") {
-    if (g.turnDeadline == null || ctx.now < g.turnDeadline) return fail(state, "Clock still running");
+    const continuing = automaticTurnActor(g);
+    if (!continuing && (g.turnDeadline == null || ctx.now < g.turnDeadline)) return fail(state, "Clock still running");
     const actor = clockActor(g);
     const next = actor ? timeoutAction(g, actor) : null;
     if (!actor || !next) return { state: g, ok: true };
-    return reduce(g, next, { ...ctx, actorId: actor });
+    const player = playerById(g, actor)!;
+    if (!player.isBot && actor === currentPlayer(g).id && !continuing) {
+      player.inactivity ??= {
+        consecutiveAutoTurns: 0,
+        holdings: {
+          capturedAt: ctx.now, cash: player.cash, total: assetValue(g, player), jailFreeCards: player.jailFreeCards,
+          deeds: ownedSpaceIds(g, actor).map((spaceId) => ({ spaceId, houses: g.lots[spaceId]!.houses, mortgaged: g.lots[spaceId]!.mortgaged })),
+        },
+      };
+      g.automaticTurn = { playerId: actor, turn: g.turnsPlayed ?? 0 };
+      log(g, ctx.now, `${player.name}'s clock expired. Automatic play takes this turn.`);
+    }
+    // Inner reduction keeps this an automatic action rather than a manual return.
+    return reduceInner(g, next, { ...ctx, actorId: actor });
   }
 
   // A player may rename their own seat at any point (even out of turn).
@@ -1252,7 +1298,7 @@ function reduceInner(state: GameState, action: Action, ctx: ReduceCtx): ReduceRe
       if (g.phase !== "auction" || !a) return fail(state, "No auction");
       if (a.awaitingId !== p.id) return fail(state, "Not your bid");
       const min = minAuctionBid(g);
-      if (action.amount < min) return fail(state, `Bid at least ${min}`);
+      if (!Number.isSafeInteger(action.amount) || action.amount < min) return fail(state, `Bid at least ${min}`);
       if (p.cash < action.amount) return fail(state, "Not enough cash");
       a.highBid = action.amount;
       a.highBidderId = p.id;
@@ -1497,8 +1543,13 @@ function reduceInner(state: GameState, action: Action, ctx: ReduceCtx): ReduceRe
 }
 
 export function reduce(state: GameState, action: Action, ctx: ReduceCtx): ReduceResult {
-  const result = reduceInner(state, action, ctx);
-  if (!result.ok) return result;
+  // A valid gameplay action reclaims control, but resets the streak only when
+  // the turn actually ends. Failed actions cannot change the saved sequence.
+  const manualReturn = action.type !== "shot_clock" && action.type !== "rename" && action.type !== "replace_slot"
+    && state.automaticTurn?.playerId === ctx.actorId;
+  const input = manualReturn ? { ...state, automaticTurn: null } : state;
+  const result = reduceInner(input, action, ctx);
+  if (!result.ok) return { ...result, state };
   // A rename is a social action, not a turn action: it must not buy extra
   // time on the shot clock.
   if (action.type === "rename") return result;
@@ -1510,7 +1561,7 @@ export function reduce(state: GameState, action: Action, ctx: ReduceCtx): Reduce
 export function minAuctionBid(g: GameState): number {
   const a = g.auction;
   if (!a) return 10;
-  return a.highBid === 0 ? 10 : a.highBid + 10;
+  return a.highBid + 5;
 }
 
 export function legalActions(g: GameState, actorId: string): Action[] {

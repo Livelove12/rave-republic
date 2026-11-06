@@ -7,6 +7,7 @@ import type { PeerInfo, RtcPollResponse } from "./p2p.ts";
 export function usePracticeRelay({ room, selfId, name }: { room: string; selfId: string; name: string }) {
   const [peers, setPeers] = useState<PeerInfo[]>([]);
   const [joined, setJoined] = useState(false);
+  const [roomClosed, setRoomClosed] = useState(false);
   const targets = useRef<PeerInfo[]>([]);
   const listeners = useRef(new Set<(from: string, data: unknown) => void>());
   const queues = useRef(new Map<string, Promise<void>>());
@@ -14,6 +15,7 @@ export function usePracticeRelay({ room, selfId, name }: { room: string; selfId:
 
   useEffect(() => {
     active.current = true;
+    setRoomClosed(false);
     const controller = new AbortController();
     let cursor = 0;
     let timer: number;
@@ -22,6 +24,15 @@ export function usePracticeRelay({ room, selfId, name }: { room: string; selfId:
       try {
         const params = new URLSearchParams({ room, peer: selfId, name, since: String(cursor) });
         const response = await fetch(`/api/rtc?${params}`, { signal: controller.signal, cache: "no-store" });
+        if (response.status === 410) {
+          setRoomClosed(true);
+          setJoined(false);
+          active.current = false;
+          targets.current = [];
+          queues.current.clear();
+          controller.abort();
+          return;
+        }
         if (!response.ok) throw new Error("Practice relay unavailable");
         const result = await response.json() as RtcPollResponse;
         if (controller.signal.aborted) return;
@@ -83,5 +94,5 @@ export function usePracticeRelay({ room, selfId, name }: { room: string; selfId:
     listeners.current.add(listener);
     return () => { listeners.current.delete(listener); };
   }, []);
-  return { peers, joined, send, onMessage };
+  return { peers, joined, roomClosed, send, onMessage };
 }
