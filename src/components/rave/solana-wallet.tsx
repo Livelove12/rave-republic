@@ -5,7 +5,7 @@ import { explorerAddress, isSolanaAddress, networkConfig, readChainBalances, typ
 
 // Hallmark · component: wallet panel · existing game palette and type preserved.
 // Pre-emit critique: P4 H4 E4 S5 R5 V3
-export function SolanaWallet() {
+export function SolanaWallet({ wagerAsset }: { wagerAsset?: { network: "devnet" | "mainnet-beta"; mint: string; symbol: string } } = {}) {
   const { user, isPending: authPending } = useCurrentUserState();
   const signedIn = !!user && !user.isDevFallback;
   const [proofPending, setProofPending] = useState(false);
@@ -18,7 +18,12 @@ export function SolanaWallet() {
   const request = useRef(0);
   let config;
   let configError: string | null = null;
-  try { config = networkConfig(import.meta.env); }
+  try {
+    config = networkConfig(import.meta.env);
+    if (wagerAsset) config = networkConfig({ ...import.meta.env, VITE_SOLANA_NETWORK: wagerAsset.network,
+      VITE_SOLANA_RPC_URL: config.network === wagerAsset.network ? config.rpcUrl : undefined,
+      VITE_SOLANA_TOKEN_MINT: wagerAsset.mint, VITE_SOLANA_TOKEN_SYMBOL: wagerAsset.symbol });
+  }
   catch (err) { configError = err instanceof Error ? err.message : "Invalid network configuration"; }
   const network = config?.network;
   const rpcUrl = config?.rpcUrl;

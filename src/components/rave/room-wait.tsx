@@ -6,6 +6,7 @@ import { TIERS } from "@/lib/rave/constants.ts";
 import type { RoomView } from "@/lib/rave/types.ts";
 import type { HouseRuleSettings } from "@/lib/game/house-rules.ts";
 import { shortKey } from "@/lib/solana/encoding.ts";
+import { WagerEntry } from "./wager-entry.tsx";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
@@ -69,7 +70,7 @@ export function RoomWait({ code }: { code: string }) {
   if (room.status === "expired" || room.status === "cancelled") return (
     <main className="mx-auto max-w-xl px-4 py-10">
       <h1 className="font-display text-3xl">Room cancelled</h1>
-      <p>The room closed before starting. Waiting rooms cancel after five minutes without creator activity; practice entry funds are refunded.</p>
+      <p>{room.wager ? "The room closed before starting. Exact-token refunds are queued for escrow reconciliation; this is not a completed payout." : "The room closed before starting. Waiting rooms cancel after five minutes without creator activity; practice entry funds are refunded."}</p>
       <button type="button" className="classic-btn" onClick={() => void nav({ to: "/" })}>Back to lobby</button>
     </main>
   );
@@ -123,13 +124,14 @@ export function RoomWait({ code }: { code: string }) {
       <p className="text-xs tracking-[0.35em] text-gold uppercase">Waiting room</p>
       <h1 className="font-display mt-2 text-4xl tracking-[0.18em] uppercase">{room.id}</h1>
       <p className="mt-2 text-sm text-muted">
-        {TIERS[room.stakeTier].label} · {room.entryGc ? `${formatGc(room.entryGc)} GC door` : "Street drip"} · {room.seats.length}/{room.playerLimit}{" "}
+        {room.wager ? `USD entry ${room.wager.entryUsd}` : `${TIERS[room.stakeTier].label} · ${room.entryGc ? `${formatGc(room.entryGc)} GC door` : "Street drip"}`} · {room.seats.length}/{room.playerLimit}{" "}
         seated
       </p>
       <p className="mt-1 text-sm text-muted">
-        Vault {formatGc(room.vaultGc)} GC · {room.seats.length >= room.playerLimit ? "Table full — ready for the existing start process" : `Creator inactivity limit ${mins}:${String(secs).padStart(2, "0")}`}
+        {!room.wager ? `Vault ${formatGc(room.vaultGc)} GC · ` : ""}{room.seats.length >= room.playerLimit ? "Table full — ready for the existing start process" : `Creator inactivity limit ${mins}:${String(secs).padStart(2, "0")}`}
       </p>
       <p className="mt-1 font-mono text-[11px] text-muted">{shortKey(room.pubkey)}</p>
+      {room.wager ? <WagerEntry room={room} /> : null}
       <ul className="mt-8 space-y-2">
         {room.seats.map((s) => (
           <li key={s.userId} className="flex items-center gap-3 rounded-2xl bg-felt-2 px-4 py-3">
@@ -163,7 +165,7 @@ export function RoomWait({ code }: { code: string }) {
         </button>
         {room.youHost && room.status === "open" ? (
           <>
-            <button type="button" className="slate-btn min-h-11 rounded-lg py-3" disabled={busy} onClick={() => void bots()}>
+            <button type="button" className="slate-btn min-h-11 rounded-lg py-3" disabled={busy || !!room.wager} onClick={() => void bots()}>
               Fill with bots
             </button>
             <button

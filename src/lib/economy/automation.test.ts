@@ -64,9 +64,20 @@ async function setup() {
     confirmWithdrawal: async () => "pending",
   };
   await sql`insert into verified_wallets values ('alice','wallet-alice')`;
+  await db.exec("create table rooms(id text primary key); create table matches(id text primary key,room_id text);");
+  await db.exec(await readFile(new URL("../../../migrations/0011_multi_token_wagers.sql", import.meta.url), "utf8"));
   await transaction((s) => configureEconomyAsset(s, asset));
   return { db, sql, transaction, adapters };
 }
+
+test("mixed-token outcomes cannot be credited into the single-mint winnings ledger", async () => {
+  const { db, transaction: tx, adapters } = await setup();
+  try {
+    await db.exec("insert into rooms values ('MIXED'); insert into matches values ('m-mixed','MIXED'); insert into room_wager_terms values ('MIXED','devnet','11111111111111111111111111111111',10000000,'v1',1)");
+    await assert.rejects(tx(s => ingestVerifiedSettlement(s, adapters, proof("m-mixed"), 2)), /Multi-token/);
+    assert.equal((await db.query("select * from economy_accounts")).rows.length, 0);
+  } finally { await db.close(); }
+});
 
 test("finalized escrow only, durable deduplication and bigint-safe account strings", async () => {
   const { db, sql, transaction: tx, adapters } = await setup();

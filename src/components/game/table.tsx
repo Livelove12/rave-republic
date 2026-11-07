@@ -166,6 +166,7 @@ export function Table({
   houseCut,
   pot,
   demoStake,
+  wagerEntryUsd,
   hotseat,
 }: {
   onQuit: () => void;
@@ -174,6 +175,8 @@ export function Table({
   pot?: number;
   /** Fixed pretend stake. Present only on the no-account demo. */
   demoStake?: number;
+  /** Display-only USD entry, never converted into engine cash or practice GC. */
+  wagerEntryUsd?: string;
   /** More than one human on this device. */
   hotseat?: boolean;
 }) {
@@ -645,9 +648,9 @@ export function Table({
             ) : (
               <li>The jackpot is off this table. Free Parking is just a rest.</li>
             )}
-            <li>MM is match cash and dies at the door. GC is what you take home.</li>
+            <li>{wagerEntryUsd ? "Dollar amounts on the board are virtual Monopoly money, not withdrawable USD. Token settlement requires independent escrow verification." : "MM is match cash and dies at the door. GC is what you take home."}</li>
           </ul>
-          {typeof pot === "number" ? (
+          {wagerEntryUsd ? <p className="mt-3 text-xs text-muted">Verified entry {wagerEntryUsd} per player. Accepted token conversion rates are permanently recorded.</p> : typeof pot === "number" ? (
             <p className="mt-3 text-xs text-muted">
               Table pot {pot.toLocaleString()} GC{typeof houseCut === "number" ? ` · house ${houseCut.toLocaleString()} GC` : ""}
             </p>

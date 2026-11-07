@@ -1,5 +1,7 @@
 import type { AutomationAdapters } from "./automation.server.ts";
 import { PAYMENT_BLOCKER } from "./readiness.ts";
+import { heliusWagerRpc } from "../solana/helius-wagers.server.ts";
+import { readWagerPrice } from "../solana/wager-prices.server.ts";
 
 /** There is deliberately no mock signer or generic treasury-transfer fallback.
  * Replace this only with the reviewed escrow program's verifier/dispatcher once
@@ -15,5 +17,21 @@ export function paymentAdapters(): AutomationAdapters {
     submitWithdrawal: blocked,
     confirmWithdrawal: blocked,
     discoverSettlements: blocked,
+    wagering: {
+      enabled: false,
+      network: null,
+      escrowProgram: null,
+      supportsMultiAssetEscrow: false,
+      rpc: blocked,
+      onchainIdempotency: false,
+      submitRefund: blocked,
+      confirmRefund: blocked,
+      readPrice: (token, now) => readWagerPrice(token, heliusWagerRpc(token.network), now),
+      verifyDeposit: blocked,
+      transaction: async (work) => {
+        const { withSqlTransaction } = await import("../db.ts");
+        return withSqlTransaction(work);
+      },
+    },
   };
 }
