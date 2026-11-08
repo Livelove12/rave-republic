@@ -2,6 +2,7 @@ import type { HouseRuleSettings } from "@/lib/game/house-rules.ts";
 import type { GameState, TokenId } from "@/lib/game/types.ts";
 import type { Payout } from "./settlement.ts";
 import type { Ruleset, StakeTier } from "./constants.ts";
+import type { GameWalletView } from "../economy/game-currency.server.ts";
 
 export interface WalletView {
   userId: string;
@@ -92,6 +93,7 @@ export interface MatchView {
   id: string;
   actionRevision: number;
   currencyMode: "practice_gc" | "spl_wager";
+  gameWallet: GameWalletView | null;
   room: RoomView;
   state: GameState;
   status: string;

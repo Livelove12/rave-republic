@@ -45,6 +45,8 @@ Quotes are not permission to transfer to an arbitrary room PDA. Expired, full, c
 
 ## Refunds and settlement separation
 
+The unified gameplay/reference journal and shared Bank treasury design are documented in [UNIFIED-GAME-CURRENCY.md](./UNIFIED-GAME-CURRENCY.md). The per-game USD/1,500 rate attributes every player/Bank/Free Parking cash change without touching the accepted SPL pool or manufacturing financial eligibility. The game wallet labels reference USD, actual mint-bound assets and unverified settlement separately.
+
 The existing room-expiry/leave lifecycle cancels a waiting wager room and creates idempotent exact-asset refund intents for all accepted entries. Cancellation is not a completed payout. Refund processing uses the existing economy worker and shared payment adapter, retaining mint, amount and original verified wallet. It commits `dispatching` before submission, requires on-chain operation-ID idempotency and reconciles unknown broadcasts rather than resending. Only verified finality marks a refund confirmed. No GC or USD balance is manufactured.
 
 Game completion records a pending independent wager-settlement intent and does not mint practice GC, add token atom amounts across different mints, assume a swap, or credit the single-mint winnings ledger. That ledger explicitly refuses known multi-token games. The payout denomination, swap/slippage policy, revenue allocation and verified multi-asset settlement must be specified/reviewed before live activation; this entry change does not invent them.

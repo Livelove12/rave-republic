@@ -802,6 +802,7 @@ async function doStartMatch(sql: Sql, userId: string, id: string) {
       on conflict (room_id) do nothing`,
     [matchId, room.id, JSON.stringify(started.state), started.state.seq],
   );
+  if (wager) await (await import("@/lib/economy/game-currency.server.ts")).initializeGameCurrency(sql, matchId, now);
   await sql.query("update rooms set status = 'live' where id = $1", [room.id]);
   return { ok: true as const, matchId, state: publicMatchState(started.state), actionRevision: 0, currencyMode: wager ? "spl_wager" as const : "practice_gc" as const };
 }
@@ -1063,6 +1064,7 @@ type MatchActionResult = {
   state: GameState;
   actionRevision: number;
   currencyMode: MatchView["currencyMode"];
+  gameWallet: MatchView["gameWallet"];
   payouts: MatchView["payouts"];
   pot: number;
   house: number;
@@ -1124,10 +1126,19 @@ async function mutateMatch(
     nextState = r.state;
   }
   const nextRevision = revision + 1;
+  const wager = await (await import("@/lib/economy/wagers.server.ts")).wagerTerms(sql, room.id);
+  if (wager) {
+    await (await import("@/lib/economy/game-currency.server.ts")).recordGameCurrency(sql, {
+      matchId: match.id, revision: nextRevision, operationId: data.actionId,
+      actorId: job?.actorId ?? userId, action: job?.action ?? { type: "tick_idle" },
+      before: priorState, after: nextState, now,
+    });
+  }
   await sql.query("update matches set state = $2::jsonb, seq = $3, action_revision = $4 where id = $1", [match.id, JSON.stringify(nextState), nextState.seq, nextRevision]);
   const settled = await settleIfNeeded(sql, room, match.id, nextState);
   const response: MatchActionResult = {
-    ok: true, state: publicMatchState(settled.state), actionRevision: nextRevision, currencyMode: (await (await import("@/lib/economy/wagers.server.ts")).wagerTerms(sql, room.id)) ? "spl_wager" : "practice_gc",
+    ok: true, state: publicMatchState(settled.state), actionRevision: nextRevision, currencyMode: wager ? "spl_wager" : "practice_gc",
+    gameWallet: wager ? await (await import("@/lib/economy/game-currency.server.ts")).readGameWallet(sql, match.id, userId, settled.state, nextRevision) : null,
     payouts: settled.payouts, pot: settled.pot, house: settled.house, sig: settled.sig,
   };
   const [previous] = await sql.query<{ event_hash: string }>("select event_hash from match_events where match_id = $1 order by action_revision desc limit 1", [match.id]);
@@ -1182,6 +1193,7 @@ export const getMatch = createServerFn({ method: "GET" })
       id: match.id,
       actionRevision: Number(match.action_revision),
       currencyMode: roomView.wager ? "spl_wager" : "practice_gc",
+      gameWallet: roomView.wager ? await (await import("@/lib/economy/game-currency.server.ts")).readGameWallet(sql, match.id, context.userId, asState(match.state), Number(match.action_revision)) : null,
       room: roomView,
       state: publicMatchState(asState(match.state)),
       status: match.status,

@@ -5,6 +5,8 @@ import type { Action } from "@/lib/game/types.ts";
 import { getMatch, playAction, tickBots } from "@/lib/rave/api.ts";
 import type { Payout } from "@/lib/rave/settlement.ts";
 import { useEffect, useRef, useState } from "react";
+import type { MatchView } from "@/lib/rave/types.ts";
+import { GameWallet } from "./game-wallet.tsx";
 
 export function RemoteTable({
   roomId,
@@ -24,6 +26,7 @@ export function RemoteTable({
   const [pot, setPot] = useState<number | undefined>();
   const [error, setError] = useState<string | null>(null);
   const [wagerEntry, setWagerEntry] = useState<string | null>(null);
+  const [gameWallet, setGameWallet] = useState<MatchView["gameWallet"]>(null);
   const ready = useRef(false);
   const revision = useRef(0);
 
@@ -31,6 +34,8 @@ export function RemoteTable({
     let cancelled = false;
     ready.current = false;
     revision.current = 0;
+    setGameWallet(null);
+    setWagerEntry(null);
     // Persist the ID AND original revision before sending. A lost response must
     // retry the identical request, not roll again under a fresh action ID.
     const send = async (kind: "play" | "tick", action?: Action) => {
@@ -55,6 +60,7 @@ export function RemoteTable({
         const fresh = await getMatch({ data: { roomId } });
         if (!cancelled && fresh.ok) {
           revision.current = fresh.match.actionRevision;
+          setGameWallet(fresh.match.gameWallet);
           hydrate(fresh.match.state, selfId);
         }
         throw new Error(res.error);
@@ -67,9 +73,11 @@ export function RemoteTable({
         const fresh = await getMatch({ data: { roomId } });
         if (!fresh.ok) throw new Error(fresh.error);
         revision.current = fresh.match.actionRevision;
+        setGameWallet(fresh.match.gameWallet);
         return fresh.match.state;
       }
       revision.current = res.actionRevision;
+      setGameWallet(res.gameWallet);
       return res.state;
     };
     setTransport({
@@ -84,6 +92,7 @@ export function RemoteTable({
       }
       revision.current = res.match.actionRevision;
       setWagerEntry(res.match.room.wager?.entryUsd ?? null);
+      setGameWallet(res.match.gameWallet);
       hydrate(res.match.state, selfId);
       if (res.match.payouts) setPayouts(res.match.payouts);
       if (typeof res.match.house === "number") setHouseCut(res.match.house);
@@ -101,6 +110,7 @@ export function RemoteTable({
         if (res.match.actionRevision < revision.current) return;
         if (res.match.actionRevision !== revision.current || res.match.state.seq !== cur.state?.seq) hydrate(res.match.state, selfId);
         revision.current = res.match.actionRevision;
+        setGameWallet(res.match.gameWallet);
         ready.current = true;
         setError(null);
         if (res.match.payouts) setPayouts(res.match.payouts);
@@ -136,6 +146,7 @@ export function RemoteTable({
   return (
     <>
       {wagerEntry ? <p className="px-3 py-2 text-sm" role="status">Verified entry {wagerEntry} each · all players start with $1,500 virtual game money. Final token settlement requires independent escrow verification.</p> : null}
+      {gameWallet ? <GameWallet wallet={gameWallet} selfId={selfId} /> : null}
       <Table
         wagerEntryUsd={wagerEntry ?? undefined}
         payouts={payouts}

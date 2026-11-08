@@ -89,6 +89,7 @@ export function EconomyAccount() {
           <button type="button" className="classic-btn" disabled={busy || !account.payments.enabled || !account.verifiedWallet || !/^[1-9]\d{0,77}$/.test(amount)} onClick={() => void withdraw()}>{busy ? "Requesting…" : "Request withdrawal"}</button>
           <button type="button" className="classic-btn classic-btn--tiny" onClick={() => setRefresh((n) => n + 1)}>Refresh account</button>
           <h3>Withdrawal history</h3>
+          <p className="economy-note">No additional platform withdrawal fee. Network transaction costs are separate. This account is not the Monopoly cash balance or a combined multi-token pool.</p>
           {!account.withdrawals.length ? <p>No withdrawals. No payment has been submitted.</p> : (
             <ul>{account.withdrawals.map((item) => <li key={item.id}><strong>{item.amount} base units · {item.status}</strong><p className="economy-note">{item.destination}</p>{item.signature ? <p className="economy-note">Transaction: {item.signature}</p> : null}</li>)}</ul>
           )}
