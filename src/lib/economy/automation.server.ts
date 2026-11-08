@@ -5,6 +5,7 @@ import { ECONOMY_POLICY } from "./policy.ts";
 import type { CardRegistry } from "./cards.ts";
 import { isSolanaAddress } from "../solana/network.ts";
 import { processFeaturePurchases, type FeaturePurchaseOperation } from "./feature-purchases.server.ts";
+import { processWagerRefunds, type WagerAdapters } from "./wagers.server.ts";
 
 export interface EconomyAsset {
   network: "devnet" | "mainnet-beta";
@@ -39,6 +40,7 @@ export interface WithdrawalOperation {
 export interface AutomationAdapters {
   enabled: boolean;
   asset: EconomyAsset | null;
+  wagering?: WagerAdapters;
   verifySettlement(proof: unknown): Promise<VerifiedMatchSettlement>;
   /** Must enforce operationId uniqueness ON CHAIN, not only in process memory. */
   submitWithdrawal(request: WithdrawalOperation): Promise<{ signature: string }>;
@@ -182,6 +184,8 @@ export async function ingestVerifiedSettlement(
   text(result.matchId);
   text(result.receiptSignature);
   text(result.winnerId);
+  const mixed = await sql.query("SELECT 1 FROM room_wager_terms w LEFT JOIN matches m ON m.room_id=w.room_id WHERE w.room_id=$1 OR m.id=$1 LIMIT 1", [result.matchId]);
+  if (mixed.length) throw new Error("Multi-token game settlement cannot be credited to a single-mint account ledger");
   const settlement = settleWinnerTakeAll(
     result.entries.map((e) => ({ playerId: e.playerId, amount: units(e.amount) })),
     result.winnerId,
@@ -469,5 +473,6 @@ export async function runEconomyAutomation(
     if (changed && status === "confirmed") confirmed++;
   }
   const features = await processFeaturePurchases(sql, adapters, now);
-  return { enabled: true, epochs, confirmed: confirmed + features.confirmed, pending: pending + features.pending };
+  const wagerRefunds = adapters.wagering?.enabled ? await processWagerRefunds(sql, adapters.wagering, now) : { confirmed: 0, pending: 0 };
+  return { enabled: true, epochs, confirmed: confirmed + features.confirmed + wagerRefunds.confirmed, pending: pending + features.pending + wagerRefunds.pending };
 }

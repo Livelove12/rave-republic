@@ -2,6 +2,7 @@ import { TokenGlyph, TOKEN_LABEL } from "@/components/game/token-glyph.tsx";
 import { canDrawAdvance, formatGc, advanceUnlockAt, withAdvance } from "@/components/rave/advance.ts";
 import { TOKENS, type TokenId } from "@/lib/game/types.ts";
 import { createRoom, dropInStreet, joinRoom, listRooms, updateMyProfile } from "@/lib/rave/api.ts";
+import { getWagerConfiguration } from "@/lib/economy/wager-api.ts";
 import { TIER_ORDER, TIERS, type Ruleset, type StakeTier } from "@/lib/rave/constants.ts";
 import type { RoomView, WalletView } from "@/lib/rave/types.ts";
 import { shortKey } from "@/lib/solana/encoding.ts";
@@ -21,6 +22,14 @@ export function Lobby({ wallet, onWallet }: { wallet: WalletView; onWallet: (w: 
   const [name, setName] = useState(wallet.name);
   const [token, setToken] = useState<TokenId>(wallet.token);
   const [advance, setAdvance] = useState(false);
+  const [wagerEnabled, setWagerEnabled] = useState(false);
+  const [usdEntry, setUsdEntry] = useState("");
+
+  useEffect(() => {
+    let live = true;
+    void getWagerConfiguration().then(result => { if (live) setWagerEnabled(result.payments.enabled); }).catch(() => {});
+    return () => { live = false; };
+  }, []);
 
   const unlockAt = advanceUnlockAt(wallet);
   const advanceOpen = canDrawAdvance(wallet);
@@ -70,7 +79,7 @@ export function Lobby({ wallet, onWallet }: { wallet: WalletView; onWallet: (w: 
     setError(null);
     try {
       await persistIdentity();
-      const res = await createRoom({ data: withAdvance({ tier, playerLimit: limit, ruleset, name, token }, advanceOn) });
+      const res = await createRoom({ data: withAdvance({ tier: usdEntry ? "street" as const : tier, playerLimit: limit, ruleset, name, token, ...(usdEntry ? { wagerEntryUsd: usdEntry } : {}) }, usdEntry ? false : advanceOn) });
       if (!res.ok) {
         setError(res.error);
         return;
@@ -115,10 +124,10 @@ export function Lobby({ wallet, onWallet }: { wallet: WalletView; onWallet: (w: 
               <article key={r.id} className="player-pod flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3">
                 <div>
                   <p className="font-display tracking-[0.18em] uppercase">
-                    {TIERS[r.stakeTier].label} · {r.id}
+                    {r.wager ? `USD entry ${r.wager.entryUsd}` : TIERS[r.stakeTier].label} · {r.id}
                   </p>
                   <p className="mt-1 text-xs text-slate-200">
-                    {r.seats.length}/{r.playerLimit} seated · {r.entryGc ? `${r.entryGc} GC door` : "free"} · vault {r.vaultGc} GC · {r.status}
+                    {r.seats.length}/{r.playerLimit} seated · {r.wager ? `${r.wager.entryUsd} each · equal $1,500 starting balance` : `${r.entryGc ? `${r.entryGc} GC door` : "free"} · vault ${r.vaultGc} GC`} · {r.status}
                   </p>
                 </div>
                 {r.status === "open" && !r.youSeated ? (
@@ -141,6 +150,14 @@ export function Lobby({ wallet, onWallet }: { wallet: WalletView; onWallet: (w: 
       </section>
 
       <aside className="flex flex-col gap-4">
+        <section className="pod-panel rounded-3xl p-5" aria-label="Multi-token USD entry">
+          <h2 className="text-sm font-bold">Multi-token USD entry</h2>
+          <p className="mt-2 text-xs">Approved SPL tokens can fund the same fixed USD entry. Each player still starts with $1,500 in virtual Monopoly money.</p>
+          <label className="mt-3 block text-xs">USD entry per player (leave empty for practice)
+            <input aria-label="USD entry per player" className="sunken-recess mt-1 min-h-11 w-full rounded-md px-2" inputMode="decimal" value={usdEntry} disabled={!wagerEnabled} onChange={event => setUsdEntry(event.target.value)} />
+          </label>
+          {!wagerEnabled ? <p className="mt-2 text-xs">Real wagering is not live. Approved mints, pricing credentials and reviewed escrow integration are required.</p> : null}
+        </section>
         <section className="pod-panel rounded-3xl p-5">
           <p className="text-[11px] font-black tracking-[0.28em] text-cyan-100 uppercase">Identity</p>
           <label className="mt-3 block text-xs text-slate-200">

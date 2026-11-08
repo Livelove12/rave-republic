@@ -289,6 +289,7 @@ async function loadSeats(sql: Sql, roomId: string): Promise<SeatRow[]> {
 }
 
 async function toRoomView(sql: Sql, room: RoomRow, userId: string): Promise<RoomView> {
+  const { roomWagerView } = await import("@/lib/economy/wagers.server.ts");
   const seats = await loadSeats(sql, room.id);
   const creator = await readWallet(sql, room.creator_id);
   const houseRules = parseHouseRules(asJson(room.house_rules) ?? room.house_rules);
@@ -325,6 +326,7 @@ async function toRoomView(sql: Sql, room: RoomRow, userId: string): Promise<Room
     rulesStamp: stamp,
     rulesReady: humans.length > 0 && humans.every((s) => s.rules_stamp === stamp && stamp.length > 0),
     youAccepted: humans.some((s) => s.user_id === userId && s.rules_stamp === stamp && stamp.length > 0),
+    wager: await roomWagerView(sql, room.id, userId),
   };
 }
 
@@ -356,6 +358,8 @@ async function expireOne(sql: Sql, room: RoomRow) {
   const latest = await getRoomRow(sql, room.id, true);
   if (!latest || latest.status !== "open") return;
   room = latest;
+  const { wagerTerms, cancelWagerRoom } = await import("@/lib/economy/wagers.server.ts");
+  if (await wagerTerms(sql, room.id)) { await cancelWagerRoom(sql, room.id); return; }
   const seats = await loadSeats(sql, room.id);
   const humans = seats.filter((s) => !s.is_bot);
   const entry = Number(room.entry_gc);
@@ -581,6 +585,8 @@ async function seatPlayer(
   token: TokenId,
   opts?: { advance?: boolean },
 ) {
+  const { wagerTerms } = await import("@/lib/economy/wagers.server.ts");
+  if (await wagerTerms(sql, room.id)) return { ok: false as const, error: "Select an approved token and verify the exact USD escrow deposit to claim a seat" };
   const seats = await loadSeats(sql, room.id);
   if (seats.some((s) => s.user_id === userId)) return { ok: true as const };
   if (seats.length >= Number(room.player_limit)) return { ok: false as const, error: "Room is full" };
@@ -656,8 +662,12 @@ async function seatPlayer(
 async function doCreateRoom(
   sql: Sql,
   userId: string,
-  data: { tier: StakeTier; playerLimit: number; ruleset: Ruleset; name: string; token: TokenId; advance?: boolean },
+  data: { tier: StakeTier; playerLimit: number; ruleset: Ruleset; name: string; token: TokenId; advance?: boolean; wagerUsdMicros?: string },
 ) {
+  if (data.wagerUsdMicros) {
+    const { assertPaymentReadiness } = await import("@/lib/economy/readiness.ts");
+    assertPaymentReadiness();
+  }
   const w = await ensurePlayer(sql, userId, data.name, data.token);
   if (data.name !== w.display_name || data.token !== w.token) {
     await sql.query("update wallets set display_name = $2, token = $3 where user_id = $1", [userId, data.name, data.token]);
@@ -680,6 +690,15 @@ async function doCreateRoom(
     rulesStamp(seeded),
   ]);
   const room = await getRoomRow(sql, id);
+  if (data.wagerUsdMicros) {
+    if (userId === "dev-user" || data.advance || data.tier !== "street") throw new Error("USD wager rooms cannot use practice entry fees, advances or shared accounts");
+    const { paymentAdapters } = await import("@/lib/economy/payment-adapters.server.ts");
+    const { configureRoomWager } = await import("@/lib/economy/wagers.server.ts");
+    const adapter = paymentAdapters().wagering;
+    if (!adapter) throw new Error("Wager escrow is not configured");
+    await configureRoomWager(sql, adapter, id, data.wagerUsdMicros, Date.now());
+    return { ok: true as const, room: await toRoomView(sql, room!, userId) };
+  }
   const seated = await seatPlayer(sql, room!, userId, data.name, data.token, { advance: data.advance });
   if (!seated.ok) {
     await sql.query("delete from rooms where id = $1", [id]);
@@ -691,6 +710,8 @@ async function doCreateRoom(
 async function doFillBots(sql: Sql, userId: string, id: string) {
   const room = await getRoomRow(sql, id, true);
   if (!room) return { ok: false as const, error: "Room not found" };
+  const { wagerTerms } = await import("@/lib/economy/wagers.server.ts");
+  if (await wagerTerms(sql, id)) return { ok: false as const, error: "Every USD wager seat must be funded by a verified human wallet; bots cannot fund entries" };
   if (room.creator_id !== userId) return { ok: false as const, error: "Only the host can drop bots" };
   if (await roomInactive(sql, room)) {
     await expireOne(sql, room);
@@ -729,6 +750,13 @@ async function doStartMatch(sql: Sql, userId: string, id: string) {
   }
   if (room.status !== "open") return { ok: false as const, error: "Already started" };
   const seats = await loadSeats(sql, room.id);
+  const { assertWagerRoomFunded } = await import("@/lib/economy/wagers.server.ts");
+  const wager = await assertWagerRoomFunded(sql, room.id, seats);
+  if (wager) {
+    if (!seats.some(seat => seat.user_id === room.creator_id)) return { ok: false as const, error: "The creator must also fund the same USD entry before starting" };
+    const { assertPaymentReadiness } = await import("@/lib/economy/readiness.ts");
+    assertPaymentReadiness();
+  }
   if (seats.length < Number(room.min_players)) return { ok: false as const, error: "Need at least 2 seats" };
   const houseRules = parseHouseRules(asJson(room.house_rules) ?? room.house_rules);
   const stamp = room.rules_stamp || rulesStamp(houseRules);
@@ -739,21 +767,22 @@ async function doStartMatch(sql: Sql, userId: string, id: string) {
   const rules = toEngineRules(houseRules);
   const now = Date.now();
   const { randomInt } = await import("node:crypto");
+  const wagerPlayers = wager ? await (await import("@/lib/economy/wagers.server.ts")).wagerStartingPlayers(sql, room.id, seats.map(s => ({ ...s, token: s.token as TokenId }))) : null;
   const lobby = emptyLobby({ hostId: room.creator_id, roomCode: room.id, now, rng: randomInt(1, 0x100000000) });
   const started = reduce(
     lobby,
     {
       type: "start",
-      players: seats.map((s) => ({
+      players: wagerPlayers ?? seats.map((s) => ({
         id: s.user_id,
         name: s.name,
         token: (TOKENS.includes(s.token as TokenId) ? s.token : "hat") as TokenId,
         isBot: Boolean(s.is_bot),
         wallet: Boolean(s.is_bot) ? s.user_id : playerPda(s.user_id),
-        startingCash: STARTING_CASH + Number(s.extra_mm ?? 0),
+        startingCash: wager ? STARTING_CASH : STARTING_CASH + Number(s.extra_mm ?? 0),
       })),
       mode: asGameMode(room.mode),
-      houseRules: rules,
+      houseRules: wager ? { ...rules, initialCash: STARTING_CASH } : rules,
       hostId: room.creator_id,
       roomCode: room.id,
       seed: randomInt(1, 0x100000000),
@@ -761,9 +790,11 @@ async function doStartMatch(sql: Sql, userId: string, id: string) {
     { actorId: room.creator_id, now },
   );
   if (!started.ok) return { ok: false as const, error: started.error ?? "Could not start" };
-  const slot = await nextSlot(sql);
-  const ix = applyStartMatch(slot, room.id, playerPda(userId));
-  if (ix.ok) await insertChain(sql, ix.chain, userId, room.id);
+  if (!wager) {
+    const slot = await nextSlot(sql);
+    const ix = applyStartMatch(slot, room.id, playerPda(userId));
+    if (ix.ok) await insertChain(sql, ix.chain, userId, room.id);
+  }
   const matchId = `m-${room.id}`;
   await sql.query(
     `insert into matches (id, room_id, state, status, seq, pot, house_cut)
@@ -772,18 +803,19 @@ async function doStartMatch(sql: Sql, userId: string, id: string) {
     [matchId, room.id, JSON.stringify(started.state), started.state.seq],
   );
   await sql.query("update rooms set status = 'live' where id = $1", [room.id]);
-  return { ok: true as const, matchId, state: publicMatchState(started.state), actionRevision: 0, currencyMode: "practice_gc" as const };
+  return { ok: true as const, matchId, state: publicMatchState(started.state), actionRevision: 0, currencyMode: wager ? "spl_wager" as const : "practice_gc" as const };
 }
 
 export const createRoom = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
-  .validator((d: { tier: StakeTier; playerLimit: number; ruleset: Ruleset; name?: string; token?: TokenId; advance?: boolean }) => ({
+  .validator(async (d: { tier: StakeTier; playerLimit: number; ruleset: Ruleset; name?: string; token?: TokenId; advance?: boolean; wagerEntryUsd?: string }) => ({
     tier: tierZ.parse(d.tier),
     playerLimit: Math.min(4, Math.max(2, Number(d.playerLimit) || 4)),
     ruleset: rulesetZ.parse(d.ruleset ?? "classic"),
     name: String(d.name ?? "Player").slice(0, 18) || "Player",
     token: tokenZ.parse(d.token ?? "hat"),
     advance: d.advance ?? ADVANCE_DEFAULT,
+    wagerUsdMicros: d.wagerEntryUsd === undefined ? undefined : (await import("@/lib/economy/wager-values.ts")).parseUsd(d.wagerEntryUsd),
   }))
   .handler(async ({ context, data }) => {
     return roomTransaction((sql) => doCreateRoom(sql, context.userId, data));
@@ -805,6 +837,11 @@ export const joinRoom = createServerFn({ method: "POST" })
       await expireOne(sql, room);
       return { ok: false as const, error: "Room expired" };
     }
+    const { wagerTerms } = await import("@/lib/economy/wagers.server.ts");
+    if (await wagerTerms(sql, room.id)) {
+      if (room.status !== "open") return { ok: false as const, error: "Room is locked" };
+      return { ok: true as const, room: await toRoomView(sql, room, context.userId) };
+    }
     const seated = await seatPlayer(sql, room, context.userId, data.name, data.token, { advance: data.advance });
     if (!seated.ok) return seated;
     return { ok: true as const, room: await toRoomView(sql, (await getRoomRow(sql, data.id))!, context.userId) };
@@ -821,6 +858,12 @@ export const leaveRoom = createServerFn({ method: "POST" })
     if (!w) return { ok: false as const, error: "No wallet" };
     const seats = await loadSeats(sql, room.id);
     const mine = seats.find((s) => s.user_id === context.userId && !s.is_bot);
+    const { wagerTerms, cancelWagerRoom } = await import("@/lib/economy/wagers.server.ts");
+    if (await wagerTerms(sql, room.id)) {
+      if (!mine && room.creator_id !== context.userId) return { ok: false as const, error: "Only a funded player or the creator can cancel this wager room" };
+      await cancelWagerRoom(sql, room.id);
+      return { ok: true as const };
+    }
     if (!mine) return { ok: false as const, error: "You are not seated" };
     const slot = await nextSlot(sql);
     const leave = applyLeave(
@@ -958,6 +1001,15 @@ async function settleIfNeeded(sql: Sql, room: RoomRow, matchId: string, state: G
       sig: current.cluster_sig,
     };
   }
+  const { wagerTerms } = await import("@/lib/economy/wagers.server.ts");
+  if (await wagerTerms(sql, room.id)) {
+    // Gameplay completion is NOT proof of financial settlement. Never pass a
+    // mixed-token game through the GC reward or single-mint winnings ledger.
+    await sql.query("INSERT INTO wager_settlement_intents(match_id,room_id,created_at) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING", [matchId, room.id, Date.now()]);
+    await sql.query("UPDATE matches SET state=$2::jsonb,status='settled',winner_id=$3,ended_at=now(),payouts=NULL,pot=0,house_cut=0,cluster_sig=NULL WHERE id=$1", [matchId, JSON.stringify(state), state.winnerId]);
+    await sql.query("UPDATE rooms SET status='settled' WHERE id=$1", [room.id]);
+    return { state, payouts: null, pot: 0, house: 0, sig: null };
+  }
   const slot = await nextSlot(sql);
   const settled = applySettleMatch(state, room.stake_tier as StakeTier, slot, room.id);
   if (!settled.ok) return { state, payouts: null, pot: 0, house: 0, sig: null };
@@ -1010,7 +1062,7 @@ type MatchActionResult = {
   ok: true;
   state: GameState;
   actionRevision: number;
-  currencyMode: "practice_gc";
+  currencyMode: MatchView["currencyMode"];
   payouts: MatchView["payouts"];
   pot: number;
   house: number;
@@ -1075,7 +1127,7 @@ async function mutateMatch(
   await sql.query("update matches set state = $2::jsonb, seq = $3, action_revision = $4 where id = $1", [match.id, JSON.stringify(nextState), nextState.seq, nextRevision]);
   const settled = await settleIfNeeded(sql, room, match.id, nextState);
   const response: MatchActionResult = {
-    ok: true, state: publicMatchState(settled.state), actionRevision: nextRevision, currencyMode: "practice_gc",
+    ok: true, state: publicMatchState(settled.state), actionRevision: nextRevision, currencyMode: (await (await import("@/lib/economy/wagers.server.ts")).wagerTerms(sql, room.id)) ? "spl_wager" : "practice_gc",
     payouts: settled.payouts, pot: settled.pot, house: settled.house, sig: settled.sig,
   };
   const [previous] = await sql.query<{ event_hash: string }>("select event_hash from match_events where match_id = $1 order by action_revision desc limit 1", [match.id]);
@@ -1129,7 +1181,7 @@ export const getMatch = createServerFn({ method: "GET" })
     const view: MatchView = {
       id: match.id,
       actionRevision: Number(match.action_revision),
-      currencyMode: "practice_gc",
+      currencyMode: roomView.wager ? "spl_wager" : "practice_gc",
       room: roomView,
       state: publicMatchState(asState(match.state)),
       status: match.status,

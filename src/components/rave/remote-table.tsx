@@ -23,6 +23,7 @@ export function RemoteTable({
   const [houseCut, setHouseCut] = useState<number | undefined>();
   const [pot, setPot] = useState<number | undefined>();
   const [error, setError] = useState<string | null>(null);
+  const [wagerEntry, setWagerEntry] = useState<string | null>(null);
   const ready = useRef(false);
   const revision = useRef(0);
 
@@ -82,6 +83,7 @@ export function RemoteTable({
         return;
       }
       revision.current = res.match.actionRevision;
+      setWagerEntry(res.match.room.wager?.entryUsd ?? null);
       hydrate(res.match.state, selfId);
       if (res.match.payouts) setPayouts(res.match.payouts);
       if (typeof res.match.house === "number") setHouseCut(res.match.house);
@@ -132,14 +134,18 @@ export function RemoteTable({
   }
 
   return (
-    <Table
-      payouts={payouts}
-      houseCut={houseCut}
-      pot={pot}
-      onQuit={() => {
-        quit();
-        onQuit();
-      }}
-    />
+    <>
+      {wagerEntry ? <p className="px-3 py-2 text-sm" role="status">Verified entry {wagerEntry} each · all players start with $1,500 virtual game money. Final token settlement requires independent escrow verification.</p> : null}
+      <Table
+        wagerEntryUsd={wagerEntry ?? undefined}
+        payouts={payouts}
+        houseCut={houseCut}
+        pot={pot}
+        onQuit={() => {
+          quit();
+          onQuit();
+        }}
+      />
+    </>
   );
 }

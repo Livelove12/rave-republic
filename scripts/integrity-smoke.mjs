@@ -18,9 +18,14 @@ try {
       if (!String(error).includes("Unauthorized")) throw error;
       let financialDenied = false;
       let proofDenied = false;
+      let wagerQuoteDenied = false;
+      let wagerCommitDenied = false;
       try { const account = await import("/src/lib/economy/account-api.ts"); await account.getEconomyAccount(); } catch { financialDenied = true; }
       try { const wallet = await import("/src/lib/solana/phantom.ts"); await wallet.requestWalletChallenge({ data: { pubkey: "11111111111111111111111111111111" } }); } catch { proofDenied = true; }
-      return { signedOut: true, financialDenied, proofDenied };
+      const wagers = await import("/src/lib/economy/wager-api.ts");
+      try { await wagers.quoteWagerEntry({ data: { roomId: "FORGED", mint: "11111111111111111111111111111111", tokenVersion: "v1" } }); } catch { wagerQuoteDenied = true; }
+      try { await wagers.commitWagerEntry({ data: { quoteId: crypto.randomUUID(), signature: "1".repeat(64), name: "forged", token: "hat" } }); } catch { wagerCommitDenied = true; }
+      return { signedOut: true, financialDenied, proofDenied, wagerQuoteDenied, wagerCommitDenied };
     }
     if (!started.ok) throw new Error(started.error);
     const roomId = started.roomId;
@@ -44,7 +49,10 @@ try {
   if (result.signedOut) {
     assert.equal(result.financialDenied, true);
     assert.equal(result.proofDenied, true);
+    assert.equal(result.wagerQuoteDenied, true);
+    assert.equal(result.wagerCommitDenied, true);
     console.log("PASS signed-out requests cannot create authenticated matches, access financial accounts, or link payout wallets");
+    console.log("PASS signed-out multi-token quote and forged-signature entry requests are rejected before funding/seat credit");
     console.log("SKIP authenticated HTTP replay flow: a real test session is required; no authentication bypass was installed");
   } else {
   assert.equal(result.first.ok, true);
