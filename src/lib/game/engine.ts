@@ -1,4 +1,4 @@
-import { groupIds, isOwnable, mortgageValue, RAILROADS, SPACES, unmortgageCost, UTILITIES } from "./board.ts";
+import { COLOR_HEX, groupIds, isOwnable, mortgageValue, RAILROADS, SPACES, unmortgageCost, UTILITIES } from "./board.ts";
 import { CARD_BY_ID, deckIds } from "./cards.ts";
 import { nextDie, shuffleInPlace } from "./rng.ts";
 import {
@@ -12,6 +12,7 @@ import {
   canSellBuilding,
   canUnmortgage,
   currentPlayer,
+  hasMonopoly,
   nearestOf,
   ownedSpaceIds,
   playerById,
@@ -714,7 +715,7 @@ function closeAuction(g: GameState, now: number) {
   } else {
     log(g, now, `${space.name} is unsold.`);
   }
-  if (g.eliminationPlayerId || (g.auctionQueue?.length ?? 0) > 0) {
+  if (g.eliminationPlayerId || (g.auctionQueue?.length ?? 0) > 0 || g.managementReturnPhase) {
     finishElimination(g, now);
     return;
   }
@@ -947,6 +948,14 @@ function finishElimination(g: GameState, now: number) {
   const dead = g.eliminationPlayerId;
   g.eliminationPlayerId = undefined;
   if (dead && currentPlayer(g).id === dead) passTurn(g, now);
+  else resumeManagement(g);
+}
+
+function resumeManagement(g: GameState) {
+  if (g.managementReturnPhase) {
+    g.phase = g.managementReturnPhase;
+    delete g.managementReturnPhase;
+  } else if (currentPlayer(g).inJail) g.phase = "jail_turn";
   else afterLandingPhase(g);
 }
 
@@ -967,10 +976,11 @@ function advanceMortgageQueue(g: GameState, now: number) {
   }
   g.mortgageQueue = [];
   if (g.eliminationPlayerId || (g.auctionQueue?.length ?? 0) > 0) finishElimination(g, now);
-  else afterLandingPhase(g);
+  else resumeManagement(g);
 }
 
 function bankruptPlayer(g: GameState, p: Player, now: number) {
+  if (p.bankrupt) return;
   const debt = g.pendingDebt;
   const creditorId = debt?.creditorId ?? "bank";
   stripBuildingsToBank(g, p.id, now, true);
@@ -995,6 +1005,12 @@ function bankruptPlayer(g: GameState, p: Player, now: number) {
     } else {
       bankIds = absorbByBank(g, p, cash, now);
     }
+  } else if (creditorId === "split") {
+    // Chairman obligations belong to the surviving players, not Free Parking.
+    // Recover only actual cash/building-sale proceeds; never mint the shortfall.
+    settleCredit(g, p, cash, "split", now);
+    log(g, now, `${p.name}'s remaining ${cash} is shared among the other players.`);
+    bankIds = absorbByBank(g, p, 0, now);
   } else {
     bankIds = absorbByBank(g, p, cash, now);
   }
@@ -1006,7 +1022,7 @@ function bankruptPlayer(g: GameState, p: Player, now: number) {
   g.pendingDebt = null;
   g.auction = null;
   g.trade = null;
-  g.eliminationPlayerId = p.id;
+  g.eliminationPlayerId ??= p.id;
   finishNormal(g, now);
   if (g.phase === "game_over") {
     g.debtQueue = [];
@@ -1049,6 +1065,21 @@ function isTurnActor(g: GameState, actorId: string): boolean {
 
 function managementOk(g: GameState): boolean {
   return g.phase === "post_move" || g.phase === "awaiting_roll" || g.phase === "jail_turn" || g.phase === "awaiting_debt";
+}
+
+function tradeError(g: GameState, from: Player, to: Player, terms: Pick<NonNullable<GameState["trade"]>, "offerCash" | "requestCash" | "offerProps" | "requestProps">): string | null {
+  if (from.bankrupt || to.bankrupt || from.id === to.id) return "Invalid partner";
+  if (![terms.offerCash, terms.requestCash].every((cash) => Number.isSafeInteger(cash) && cash >= 0)) return "Bad cash";
+  if (from.cash < terms.offerCash || to.cash < terms.requestCash) return "Not enough trade cash";
+  for (const [owner, ids] of [[from, terms.offerProps], [to, terms.requestProps]] as const) {
+    if (new Set(ids).size !== ids.length) return "Duplicate deeds";
+    for (const id of ids) {
+      const space = SPACES[id];
+      if (!Number.isInteger(id) || !space || !isOwnable(space) || g.lots[id]?.ownerId !== owner.id) return "Trade ownership changed";
+      if (space.color && buildingsOnGroup(g, space.color) > 0) return "Sell buildings before trading a monopoly color";
+    }
+  }
+  return null;
 }
 
 export function clockActor(g: GameState): string | null {
@@ -1098,7 +1129,7 @@ function reduceInner(state: GameState, action: Action, ctx: ReduceCtx): ReduceRe
   if (state.phase === "lobby" && action.type !== "replace_slot") {
     return fail(state, "Game has not started");
   }
-  if (state.phase === "game_over" && action.type !== "replace_slot") {
+  if (state.phase === "game_over") {
     return fail(state, "Game is over");
   }
 
@@ -1119,6 +1150,9 @@ function reduceInner(state: GameState, action: Action, ctx: ReduceCtx): ReduceRe
       if (lot?.ownerId === oldId) lot.ownerId = action.playerId;
     }
     if (g.pendingDebt?.playerId === oldId) g.pendingDebt.playerId = action.playerId;
+    if (g.pendingDebt?.creditorId === oldId) g.pendingDebt.creditorId = action.playerId;
+    if (g.trade?.fromId === oldId) g.trade.fromId = action.playerId;
+    if (g.trade?.toId === oldId) g.trade.toId = action.playerId;
     if (g.auction) {
       g.auction.remaining = g.auction.remaining.map((id) => (id === oldId ? action.playerId : id));
       if (g.auction.awaitingId === oldId) g.auction.awaitingId = action.playerId;
@@ -1449,21 +1483,12 @@ function reduceInner(state: GameState, action: Action, ctx: ReduceCtx): ReduceRe
       if (g.phase !== "post_move" && g.phase !== "awaiting_roll" && g.phase !== "jail_turn") {
         return fail(state, "Cannot trade now");
       }
+      if (currentPlayer(g).id !== p.id) return fail(state, "Not your turn to trade");
       if (action.toId === p.id) return fail(state, "Cannot trade with yourself");
       const other = playerById(g, action.toId);
       if (!other || other.bankrupt) return fail(state, "Invalid partner");
-      if (action.offerCash < 0 || action.requestCash < 0) return fail(state, "Bad cash");
-      if (action.offerCash > p.cash) return fail(state, "You cannot offer that much cash");
-      for (const id of action.offerProps) {
-        if (g.lots[id]?.ownerId !== p.id) return fail(state, "You don't own an offered lot");
-        const s = SPACES[id]!;
-        if (s.kind === "property" && s.color && buildingsOnGroup(g, s.color) > 0) {
-          return fail(state, "Sell buildings before trading a monopoly color");
-        }
-      }
-      for (const id of action.requestProps) {
-        if (g.lots[id]?.ownerId !== other.id) return fail(state, "They don't own a requested lot");
-      }
+      const err = tradeError(g, p, other, action);
+      if (err) return fail(state, err);
       g.trade = {
         id: `t${g.seq + 1}`,
         fromId: p.id,
@@ -1472,6 +1497,7 @@ function reduceInner(state: GameState, action: Action, ctx: ReduceCtx): ReduceRe
         offerProps: action.offerProps,
         requestCash: action.requestCash,
         requestProps: action.requestProps,
+        returnPhase: g.phase,
       };
       g.phase = "trading";
       log(g, ctx.now, `${p.name} proposes a trade to ${other.name}.`);
@@ -1484,14 +1510,15 @@ function reduceInner(state: GameState, action: Action, ctx: ReduceCtx): ReduceRe
       if (!action.accept) {
         log(g, ctx.now, `${p.name} declines the trade.`);
         g.trade = null;
-        g.phase = currentPlayer(g).inJail ? "jail_turn" : g.extraRoll ? "awaiting_roll" : "post_move";
-        if (g.lastDice && !g.extraRoll && g.phase !== "jail_turn") g.phase = "post_move";
+        g.managementReturnPhase = t.returnPhase;
+        resumeManagement(g);
         return { state: g, ok: true };
       }
       const from = playerById(g, t.fromId);
       const to = playerById(g, t.toId);
       if (!from || !to) return fail(state, "Players gone");
-      if (from.cash < t.offerCash || to.cash < t.requestCash) return fail(state, "Cash changed");
+      const err = tradeError(g, from, to, t);
+      if (err) return fail(state, err);
       const toMortgaged = t.offerProps.filter((id) => g.lots[id]?.mortgaged);
       const fromMortgaged = t.requestProps.filter((id) => g.lots[id]?.mortgaged);
       const due = (ids: number[]) => ids.reduce((sum, id) => sum + mortgageInterestOf(id), 0);
@@ -1514,21 +1541,21 @@ function reduceInner(state: GameState, action: Action, ctx: ReduceCtx): ReduceRe
       }
       log(g, ctx.now, `${to.name} accepts the trade.`);
       g.trade = null;
+      g.managementReturnPhase = t.returnPhase;
       const queue: MortgageChoice[] = [
         ...toMortgaged.map((spaceId) => ({ playerId: to.id, spaceId })),
         ...fromMortgaged.map((spaceId) => ({ playerId: from.id, spaceId })),
       ];
       if (openMortgageQueue(g, queue, ctx.now)) return { state: g, ok: true };
-      const cur = currentPlayer(g);
-      g.phase = cur.inJail ? "jail_turn" : g.extraRoll ? "awaiting_roll" : "post_move";
+      resumeManagement(g);
       return { state: g, ok: true };
     }
     case "cancel_trade": {
       if (g.phase !== "trading" || !g.trade) return fail(state, "No trade");
       if (ctx.actorId !== g.trade.fromId && ctx.actorId !== g.hostId) return fail(state, "Cannot cancel");
+      g.managementReturnPhase = g.trade.returnPhase;
       g.trade = null;
-      const cur = currentPlayer(g);
-      g.phase = cur.inJail ? "jail_turn" : g.extraRoll ? "awaiting_roll" : "post_move";
+      resumeManagement(g);
       log(g, ctx.now, `Trade cancelled.`);
       return { state: g, ok: true };
     }
@@ -1553,6 +1580,16 @@ export function reduce(state: GameState, action: Action, ctx: ReduceCtx): Reduce
   // A rename is a social action, not a turn action: it must not buy extra
   // time on the shot clock.
   if (action.type === "rename") return result;
+  if (action.type !== "replace_slot") {
+    // Ownership remains derived from deeds, not a competing cache. This covers
+    // purchases, auctions, trades and bankruptcy transfers alike.
+    for (const color of Object.keys(COLOR_HEX) as ColorGroup[]) {
+      const ownerId = result.state.lots[groupIds(color)[0]!]?.ownerId;
+      if (!ownerId || !hasMonopoly(result.state, ownerId, color) || hasMonopoly(state, ownerId, color)) continue;
+      const owner = playerById(result.state, ownerId);
+      log(result.state, ctx.now, `${owner?.name ?? "Player"} completes the ${color === "lightblue" ? "light blue" : color === "darkblue" ? "dark blue" : color} color group.`);
+    }
+  }
   if (result.state.phase === "game_over" || result.state.phase === "lobby") result.state.turnDeadline = null;
   else result.state.turnDeadline = ctx.now + SHOT_CLOCK_MS;
   return result;

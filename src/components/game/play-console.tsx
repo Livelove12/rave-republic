@@ -65,8 +65,8 @@ export function PlayConsole({
 
   const turn = state.players[state.currentPlayerIndex];
   const mine = turn?.id === acting;
-  const line = state.log[state.log.length - 1]?.text ?? "The table is open.";
-  const recent = state.log.slice(-4).reverse();
+  const line = state.log[0]?.text ?? "The table is open.";
+  const recent = state.log.slice(0, 4);
 
   if (slot === "head") {
     return (
@@ -148,7 +148,7 @@ export function PlayConsole({
           <button type="button" className="classic-btn" disabled={!canTrade} onClick={onTrade}>
             Trade
           </button>
-          <button type="button" className={`classic-btn ${showLog ? "is-on" : ""}`} onClick={onToggleLog}>
+          <button type="button" className={`classic-btn ${showLog ? "is-on" : ""}`} aria-expanded={showLog} onClick={onToggleLog}>
             History
           </button>
         </div>

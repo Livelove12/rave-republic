@@ -100,6 +100,24 @@ test("cross-token $5-equivalent cash trade is 750 equal Monopoly units; token po
   } finally { await f.db.close(); }
 });
 
+test("Chairman bankruptcy journals only recoverable match cash to the creditor, without Bank funding or a new rate", () => {
+  const initial = game();
+  const before = structuredClone(initial);
+  before.players[0]!.cash = 11;
+  before.houseRules.freeParkingJackpot = true;
+  before.phase = "awaiting_debt";
+  before.pendingDebt = { playerId: "alice", creditorId: "split", amount: 50, reason: "Chairman of the Board" };
+  const balances = nextGameBalances(openingGameBalances(initial), initial, before);
+  const result = reduce(before, { type: "declare_bankruptcy" }, { actorId: "alice", now: NOW + 1 });
+  assert.equal(result.ok, true);
+  const next = nextGameBalances(balances, before, result.state);
+  const postings = gameMoneyPostings(balances, next, "10000000");
+  assert.deepEqual(postings.map((p) => [p.account, p.units]), [["player:alice", "-11"], ["player:bob", "11"]]);
+  assert.equal(next.bank, balances.bank);
+  assert.equal(result.state.pot, 0);
+  assert.equal(postings.reduce((sum, p) => sum + BigInt(p.usd.numeratorMicros), 0n), 0n);
+});
+
 test("one roll can journal GO funding and cross-token rent atomically without manufacturing bank backing", async () => {
   const state = game(); state.players[0]!.position = 39;
   state.lots[1]!.ownerId = "bob";

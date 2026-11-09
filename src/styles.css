@@ -3303,7 +3303,7 @@
 
 .classic-mobile-menu {
   flex: 0 0 auto;
-  min-height: 31px !important;
+  min-height: 44px;
   padding: 0 9px !important;
   font-size: 10px !important;
 }
@@ -3600,6 +3600,39 @@
   .classic-center-baron {
     opacity: 0.55;
   }
+}
+
+/* Native board navigation: no touch-action:none, so browser zoom is retained. */
+.classic-board-viewport { width: 100%; height: 100%; }
+.classic-board-tools { display: none; }
+.classic-board-viewport:focus-visible { outline: 3px solid #12685f; outline-offset: 2px; }
+
+@media (max-width: 1024px) {
+  .classic-board-tools {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 6px;
+    margin: 6px 7px;
+  }
+  .classic-board-tools label { min-width: 0; }
+  .classic-board-tools select {
+    width: 100%;
+    min-height: 44px;
+    border: 1px solid #386855;
+    border-radius: 4px;
+    padding: 6px;
+    background: #eef5e7;
+    color: #13231b;
+    font-size: 16px;
+  }
+  .classic-board-tools p { grid-column: 1 / -1; margin: 0; font-size: 12px; color: #284a38; }
+  .classic-board-viewport { height: auto; aspect-ratio: 1; overflow: auto; }
+  .classic-board-viewport.is-enlarged .classic-board-shell { width: max(100%, 640px); max-width: none; height: auto; }
+  .classic-shotline { position: relative; inset: auto; margin: 6px 7px; }
+  .classic-desk .classic-btn { min-height: 44px; min-width: 44px; touch-action: manipulation; }
+  .classic-desk input:not([type="checkbox"]), .classic-desk select { font-size: 16px; }
+  .classic-name-edit { min-height: 44px; }
+  .classic-mobile-log p { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
 }
 
 /* ----------------------- friends invite + p2p lobby --------------------- */

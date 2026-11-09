@@ -134,6 +134,7 @@ export function Board({
         return (
           <button
             key={space.id}
+            data-space-id={space.id}
             type="button"
             className={[
               "classic-cell",
@@ -148,6 +149,7 @@ export function Board({
             style={{ gridColumn: grid.column, gridRow: grid.row }}
             onClick={() => onSelect(space.id)}
             aria-label={space.name}
+            aria-pressed={selectedHere}
           >
             <span className="classic-cell-inner">
               {space.color && (

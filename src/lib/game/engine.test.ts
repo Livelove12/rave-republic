@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { chooseAction } from "./ai.ts";
 import { emptyLobby, legalActions, reduce } from "./engine.ts";
-import { canBuildOn, calcRent, hasMonopoly } from "./rules.ts";
+import { assetValue, canBuildOn, calcRent, hasMonopoly, raisableCash } from "./rules.ts";
+import { CARDS, deckIds } from "./cards.ts";
 import type { Action, GameState, Player, ReduceCtx } from "./types.ts";
 
 const NOW = 1_700_000_000_000;
@@ -595,6 +596,259 @@ describe("tycoon engine", () => {
     assert.equal(g.players.find((p) => p.id === "b")!.name, "Bea the Bold");
     assert.equal(g.players.find((p) => p.id === "a")!.name, "Ada");
     assert.equal(g.turnDeadline, deadline);
+  });
+});
+
+describe("ownership, controlled events and obligation recovery", () => {
+  it("detects purchase completion once and derives benefits immediately from deeds", () => {
+    let g = startMany(["a", "b", "c"]);
+    g.lots[1]!.ownerId = "a";
+    g = act(g, { type: "roll" }, "a", [1, 2]);
+    g = act(g, { type: "buy" }, "a");
+    assert.equal(hasMonopoly(g, "a", "brown"), true);
+    assert.equal(calcRent(g, 3, 3), 8);
+    assert.equal(canBuildOn(g, "a", 1).ok, true);
+    assert.equal(g.log.filter((row) => row.text.includes("completes the brown")).length, 1);
+    g = act(g, { type: "end_turn" }, "a");
+    assert.equal(g.log.filter((row) => row.text.includes("completes the brown")).length, 1);
+  });
+
+  it("recomputes group completion and loss on trades without stale benefits", () => {
+    let g = startMany(["a", "b", "c"]);
+    g.lots[1]!.ownerId = "a";
+    g.lots[3]!.ownerId = "b";
+    g = act(g, { type: "propose_trade", toId: "b", offerCash: 0, offerProps: [], requestCash: 0, requestProps: [3] }, "a");
+    g = act(g, { type: "respond_trade", accept: true }, "b");
+    assert.equal(g.phase, "awaiting_roll");
+    assert.equal(hasMonopoly(g, "a", "brown"), true);
+    assert.equal(calcRent(g, 1, 3), 4);
+    g = act(g, { type: "propose_trade", toId: "b", offerCash: 0, offerProps: [3], requestCash: 0, requestProps: [] }, "a");
+    g = act(g, { type: "respond_trade", accept: true }, "b");
+    assert.equal(hasMonopoly(g, "a", "brown"), false);
+    assert.equal(calcRent(g, 1, 3), 2);
+    assert.equal(canBuildOn(g, "a", 1).ok, false);
+  });
+
+  it("completes a group through auction and bankruptcy transfers", () => {
+    let g = startMany(["a", "b", "c"]);
+    g.lots[1]!.ownerId = "b";
+    g = act(g, { type: "roll" }, "a", [1, 2]);
+    g = act(g, { type: "decline_buy" }, "a");
+    g = act(g, { type: "auction_bid", amount: 5 }, "b");
+    g = act(g, { type: "auction_pass" }, "c");
+    g = act(g, { type: "auction_pass" }, "a");
+    assert.equal(hasMonopoly(g, "b", "brown"), true);
+    assert.equal(g.log.filter((row) => row.text.includes("completes the brown")).length, 1);
+
+    g = startMany(["a", "b", "c"]);
+    g.lots[1]!.ownerId = "a";
+    g.lots[3]!.ownerId = "b";
+    g.players[0]!.cash = 0;
+    g.phase = "awaiting_debt";
+    g.pendingDebt = { playerId: "a", amount: 100, creditorId: "b", reason: "rent" };
+    g = act(g, { type: "declare_bankruptcy" }, "a");
+    assert.equal(hasMonopoly(g, "b", "brown"), true);
+    assert.equal(g.currentPlayerIndex, 1);
+    assert.equal(g.phase, "awaiting_roll");
+  });
+
+  it("rejects developed requested deeds, duplicate deeds and unsafe cash atomically", () => {
+    const g = startMany(["a", "b", "c"]);
+    g.lots[1]!.ownerId = "b";
+    g.lots[3]!.ownerId = "b";
+    g.lots[1]!.houses = 1;
+    const base: Extract<Action, { type: "propose_trade" }> = { type: "propose_trade", toId: "b", offerCash: 0, offerProps: [], requestCash: 0, requestProps: [3] };
+    for (const action of [base, { ...base, requestProps: [3, 3] }, { ...base, offerCash: NaN }, { ...base, offerCash: 0.5 }]) {
+      const r = reduce(g, action, ctx("a"));
+      assert.equal(r.ok, false);
+      assert.strictEqual(r.state, g);
+    }
+    assert.equal(reduce(g, { ...base, requestProps: [] }, ctx("c")).ok, false);
+  });
+
+  it("revalidates both sides at acceptance instead of trusting a stored offer", () => {
+    const initial = startMany(["a", "b", "c"]);
+    initial.lots[1]!.ownerId = "a";
+    initial.lots[3]!.ownerId = "b";
+    const offer = act(initial, { type: "propose_trade", toId: "b", offerCash: 10, offerProps: [1], requestCash: 0, requestProps: [3] }, "a");
+    for (const change of [
+      (g: GameState) => { g.lots[1]!.ownerId = "c"; },
+      (g: GameState) => { g.lots[3]!.houses = 1; },
+      (g: GameState) => { g.players[0]!.bankrupt = true; },
+    ]) {
+      const g = structuredClone(offer);
+      change(g);
+      const r = reduce(g, { type: "respond_trade", accept: true }, ctx("b"));
+      assert.equal(r.ok, false);
+      assert.strictEqual(r.state, g);
+      assert.equal(g.players[1]!.cash, 1500);
+    }
+  });
+
+  it("returns to the exact pre-trade phase on decline, cancellation and mortgage choices", () => {
+    for (const phase of ["awaiting_roll", "post_move", "jail_turn"] as const) {
+      for (const end of ["decline", "cancel", "keep", "lift", "surrender"] as const) {
+        let g = startMany(["a", "b", "c"]);
+        g.phase = phase;
+        g.players[0]!.inJail = phase === "jail_turn";
+        g.lots[1]!.ownerId = "a";
+        g.lots[1]!.mortgaged = true;
+        g = act(g, { type: "propose_trade", toId: "b", offerCash: 0, offerProps: [1], requestCash: 0, requestProps: [] }, "a");
+        if (end === "cancel") g = act(g, { type: "cancel_trade" }, "a");
+        else {
+          g = act(g, { type: "respond_trade", accept: end !== "decline" }, "b");
+          if (end === "keep" || end === "lift" || end === "surrender") {
+            g = act(g, { type: `mortgage_${end}` }, "b");
+            while (g.phase === "auction") g = act(g, { type: "auction_pass" }, g.auction!.awaitingId);
+          }
+        }
+        assert.equal(g.phase, phase, `${phase}/${end}`);
+        assert.equal(g.players[0]!.inJail, phase === "jail_turn");
+      }
+    }
+  });
+
+  it("keeps every registry event deterministic and nonnegative, including repairs and chained movement", () => {
+    assert.equal(new Set(CARDS.map((c) => c.id)).size, CARDS.length);
+    assert.equal(deckIds("chance").length, 16);
+    assert.equal(deckIds("chest").length, 17);
+    for (const card of CARDS) {
+      const g = startMany(["a", "b", "c"]);
+      g.phase = "card_drawn";
+      g.pendingCard = { deck: card.deck, cardId: card.id };
+      g.players[0]!.position = card.deck === "chance" ? 36 : 33;
+      g.players.forEach((p) => { p.cash = 3; });
+      g.lots[1]!.ownerId = "a";
+      g.lots[1]!.houses = 1;
+      g.lots[3]!.ownerId = "a";
+      g.lots[3]!.houses = 5;
+      const a = reduce(g, { type: "acknowledge_card" }, ctx("a"));
+      const b = reduce(structuredClone(g), { type: "acknowledge_card" }, ctx("a"));
+      assert.equal(a.ok, true, card.id);
+      assert.deepEqual(a, b, card.id);
+      assert.ok(a.state.players.every((p) => Number.isSafeInteger(p.cash) && p.cash >= 0), card.id);
+      assert.equal(g.pendingCard.cardId, card.id, "input state is immutable");
+    }
+  });
+
+  it("applies a Bank event only once, and fines defer instead of overdrawing", () => {
+    let g = startMany(["a", "b", "c"]);
+    const card = CARDS.find((c) => c.effect.kind === "money" && c.effect.amount > 0)!;
+    g.phase = "card_drawn";
+    g.pendingCard = { deck: card.deck, cardId: card.id };
+    g = act(g, { type: "acknowledge_card" }, "a");
+    const paid = g.players[0]!.cash;
+    const replay = reduce(g, { type: "acknowledge_card" }, ctx("a"));
+    assert.equal(replay.ok, false);
+    assert.equal(replay.state.players[0]!.cash, paid);
+    const fine = CARDS.find((c) => c.effect.kind === "money" && c.effect.amount < 0)!;
+    g.phase = "card_drawn";
+    g.players[0]!.cash = 1;
+    g.pendingCard = { deck: fine.deck, cardId: fine.id };
+    g = act(g, { type: "acknowledge_card" }, "a");
+    assert.equal(g.phase, "awaiting_debt");
+    assert.equal(g.players[0]!.cash, 1);
+    assert.equal(g.pendingCard, null);
+  });
+
+  it("resumes collect-each debts after bankruptcy and mortgage choices without losing later payments", () => {
+    let g = startMany(["a", "b", "c", "d"]);
+    g.phase = "card_drawn";
+    g.extraRoll = true;
+    g.pendingCard = { deck: "chest", cardId: "cc-bday" };
+    g.players[1]!.cash = 3;
+    g.lots[1]!.ownerId = "b";
+    g.lots[1]!.mortgaged = true;
+    g.players[2]!.cash = 0;
+    g.lots[3]!.ownerId = "c";
+    g = act(g, { type: "acknowledge_card" }, "a");
+    assert.equal(g.players[0]!.cash, 1510); // D paid immediately.
+    g = act(g, { type: "declare_bankruptcy" }, "b");
+    assert.equal(g.phase, "mortgage_decision");
+    g = act(g, { type: "mortgage_keep" }, "a");
+    assert.equal(g.pendingDebt?.playerId, "c");
+    g = act(g, { type: "mortgage", spaceId: 3 }, "c");
+    g = act(g, { type: "pay_debt" }, "c");
+    assert.equal(g.players[0]!.cash, 1520); // +3 recovered, -3 interest, +10 C.
+    assert.equal(g.players[2]!.cash, 20);
+    assert.equal(g.players[1]!.cash, 0);
+    assert.equal(g.players[1]!.bankrupt, true);
+    assert.equal(g.pendingDebt, null);
+    assert.deepEqual(g.debtQueue, []);
+    assert.equal(g.phase, "awaiting_roll");
+    assert.equal(g.currentPlayerIndex, 0);
+    assert.deepEqual(legalActions(g, "b"), []);
+    assert.equal(reduce(g, { type: "declare_bankruptcy" }, ctx("b")).ok, false);
+    assert.equal(reduce(g, { type: "mortgage", spaceId: 1 }, ctx("b")).ok, false);
+  });
+
+  it("distributes recovered Chairman cash to valid creditors, not the jackpot", () => {
+    let g = startMany(["a", "b", "c"]);
+    g.phase = "card_drawn";
+    g.pendingCard = { deck: "chance", cardId: "ch-chair" };
+    g.players[0]!.cash = 11;
+    g = act(g, { type: "acknowledge_card" }, "a");
+    assert.equal(g.pendingDebt?.amount, 100);
+    assert.equal(raisableCash(g, "a"), 11);
+    g = act(g, { type: "declare_bankruptcy" }, "a");
+    assert.equal(g.players[1]!.cash, 1506);
+    assert.equal(g.players[2]!.cash, 1505);
+    assert.equal(g.pot, 0);
+    assert.equal(g.currentPlayerIndex, 1);
+    assert.equal(g.players.length, 3);
+    assert.equal(assetValue(g, g.players[0]!), 0);
+    assert.equal(g.players.reduce((sum, p) => sum + p.cash, 0), 3011);
+  });
+
+  it("preserves a replaced creditor identity in a pending obligation", () => {
+    let g = startMany(["a", "b", "c"]);
+    g.phase = "awaiting_debt";
+    g.pendingDebt = { playerId: "a", creditorId: "b", amount: 10, reason: "card" };
+    g = act(g, { type: "replace_slot", playerId: "new-b", name: "New B", token: "car", wallet: "new-b" }, "a");
+    assert.equal(g.pendingDebt?.creditorId, "new-b");
+    g = act(g, { type: "pay_debt" }, "a");
+    assert.equal(g.players[1]!.cash, 1510);
+    assert.equal(g.pot, 0);
+  });
+
+  it("finishes bank auctions, skips eliminated seats and locks final holdings against repeat processing", () => {
+    let g = startMany(["a", "b", "c"]);
+    g.lots[1]!.ownerId = "a";
+    g.lots[3]!.ownerId = "a";
+    g.lots[3]!.mortgaged = true;
+    g.players[0]!.cash = 1;
+    g.phase = "awaiting_debt";
+    g.pendingDebt = { playerId: "a", creditorId: "bank", amount: 200, reason: "tax" };
+    g = act(g, { type: "declare_bankruptcy" }, "a");
+    for (const id of [1, 3]) {
+      assert.equal(g.auction?.spaceId, id);
+      assert.ok(!g.auction?.remaining.includes("a"));
+      g = act(g, { type: "auction_bid", amount: 5 }, "b");
+      g = act(g, { type: "auction_pass" }, "c");
+    }
+    assert.equal(g.currentPlayerIndex, 1);
+    assert.equal(g.phase, "awaiting_roll");
+    assert.equal(assetValue(g, g.players[1]!), 1610);
+    g = act(g, { type: "roll" }, "b", [1, 2]);
+    g = act(g, { type: "end_turn" }, "b");
+    assert.equal(g.currentPlayerIndex, 2);
+    g.players[2]!.cash = 0;
+    g.phase = "awaiting_debt";
+    g.pendingDebt = { playerId: "c", creditorId: "b", amount: 100, reason: "rent" };
+    g = act(g, { type: "declare_bankruptcy" }, "c");
+    assert.equal(g.phase, "game_over");
+    assert.equal(g.winnerId, "b");
+    assert.equal(g.players.length, 3);
+    assert.equal(assetValue(g, g.players[0]!), 0);
+    assert.equal(assetValue(g, g.players[1]!), 1610);
+    assert.equal(assetValue(g, g.players[2]!), 0);
+    assert.equal(g.turnDeadline, null);
+    assert.ok(g.log.some((row) => row.text.includes("A goes bankrupt")));
+    for (const action of [{ type: "declare_bankruptcy" }, { type: "pay_debt" }, { type: "replace_slot", playerId: "new", name: "New", token: "dog", wallet: "new" }] as Action[]) {
+      const replay = reduce(g, action, ctx("c"));
+      assert.equal(replay.ok, false);
+      assert.strictEqual(replay.state, g);
+    }
   });
 });
 

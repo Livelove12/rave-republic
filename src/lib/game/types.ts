@@ -112,6 +112,7 @@ export interface TradeState {
   offerProps: number[];
   requestCash: number;
   requestProps: number[];
+  returnPhase?: "awaiting_roll" | "jail_turn" | "post_move";
 }
 
 export interface PendingDebt {
@@ -215,6 +216,8 @@ export interface GameState {
   eliminationPlayerId?: string | null;
   /** Mortgaged deeds the new owner must keep, lift, or surrender. */
   mortgageQueue?: MortgageChoice[];
+  /** Resume the interrupted trade phase after inherited mortgage choices/auctions. */
+  managementReturnPhase?: "awaiting_roll" | "jail_turn" | "post_move";
   /** Epoch ms when the current decision times out. */
   turnDeadline?: number | null;
   /** Completed turns. Used when a turn limit is set. */

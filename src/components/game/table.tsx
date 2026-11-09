@@ -7,6 +7,7 @@ import type { Payout } from "@/lib/rave/settlement.ts";
 import { money } from "@/lib/utils.ts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Board } from "./board.tsx";
+import { BoardViewport } from "./board-viewport.tsx";
 import { CardModal } from "./card-modal.tsx";
 import { Deed } from "./deed.tsx";
 import { History } from "./history.tsx";
@@ -132,17 +133,17 @@ function GameOverStage({ state, winner, onQuit }: { state: GameState; winner: Ga
       <div style={{ padding: "0 22px 18px", textAlign: "center" }}>
         <p style={{ fontSize: 14, lineHeight: 1.35 }}>
           <strong>{winner?.name ?? "Nobody"}</strong> wins with {money(winner?.cash ?? 0)} in cash and properties valued at{" "}
-          {money(worth)}.
+           {money(Math.max(0, worth - (winner?.cash ?? 0)))}.
         </p>
         <ol style={{ margin: "12px auto 0", maxWidth: 270, textAlign: "left", fontSize: 12, lineHeight: 1.5 }}>
           {[...state.players]
-            .sort((a, b) => Number(a.bankrupt) - Number(b.bankrupt))
+            .sort((a, b) => Number(a.bankrupt) - Number(b.bankrupt) || assetValue(state, b) - assetValue(state, a))
             .map((p, i) => (
               <li key={p.id} style={{ display: "flex", justifyContent: "space-between", gap: 10 }}>
                 <span>
                   {i + 1}. {p.name}
                 </span>
-                <span style={{ color: "#8ff06d", fontWeight: 700 }}>{money(p.cash)}</span>
+                <span style={{ color: "#8ff06d", fontWeight: 700 }}>{p.bankrupt ? "Out" : money(assetValue(state, p))}</span>
               </li>
             ))}
         </ol>
@@ -189,6 +190,7 @@ export function Table({
   const setDisplayed = useSession((s) => s.setDisplayed);
   const setAnimating = useSession((s) => s.setAnimating);
   const animating = useSession((s) => s.animating);
+  const pending = useSession((s) => s.pending);
   const lastError = useSession((s) => s.lastError);
   const transport = useSession((s) => s.transport);
   const tickRemote = useSession((s) => s.tickRemote);
@@ -198,6 +200,7 @@ export function Table({
   const [phoneLog, setPhoneLog] = useState(false);
   const [introOpen, setIntroOpen] = useState(true);
   const botTimer = useRef<number | null>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -265,17 +268,27 @@ export function Table({
 
   const acting = hotseat ? localHuman(state, selfId) : selfId;
   const legal = legalActions(state, acting);
+  const busy = pending || animating || shaking;
   function send(action: Parameters<typeof dispatch>[0]) {
     dispatch(action, acting);
   }
-  const canBuy = legal.some((a) => a.type === "buy");
-  const canAuction = legal.some((a) => a.type === "decline_buy");
+  function inspectSpace(id: number) {
+    setIntroOpen(false);
+    setSelected(id);
+    window.requestAnimationFrame(() => {
+      if (!window.matchMedia("(max-width: 1024px)").matches) return;
+      stageRef.current?.scrollIntoView({ block: "nearest", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+    });
+  }
+  const canBuy = !busy && legal.some((a) => a.type === "buy");
+  const canAuction = !busy && legal.some((a) => a.type === "decline_buy");
   const jailPay = legal.some((a) => a.type === "jail_pay");
   const jailCard = legal.some((a) => a.type === "jail_use_card");
   const winner = (state.winnerId ? state.players.find((p) => p.id === state.winnerId) : null) ?? null;
   const jackpot = state.houseRules.freeParkingJackpot;
 
   function roll() {
+    if (busy || !legal.some((a) => a.type === "roll" || a.type === "jail_roll")) return;
     setIntroOpen(false);
     setSheet(null);
     setSelected(null);
@@ -286,6 +299,7 @@ export function Table({
   }
 
   function endTurn() {
+    if (busy || !legal.some((a) => a.type === "end_turn")) return;
     setIntroOpen(false);
     setSheet(null);
     setSelected(null);
@@ -299,8 +313,8 @@ export function Table({
   }
 
   const turnIsMine = state.players[state.currentPlayerIndex]?.id === acting;
-  const canRoll = !canBuy && legal.some((a) => a.type === "roll" || a.type === "jail_roll");
-  const canEnd = legal.some((a) => a.type === "end_turn");
+  const canRoll = !busy && !canBuy && legal.some((a) => a.type === "roll" || a.type === "jail_roll");
+  const canEnd = !busy && legal.some((a) => a.type === "end_turn");
   const canBuild = legal.some((a) => a.type === "build");
   const canMortgage = legal.some((a) => a.type === "mortgage");
   const canTrade = (state.phase === "post_move" || state.phase === "awaiting_roll" || state.phase === "jail_turn") && turnIsMine;
@@ -526,7 +540,7 @@ export function Table({
   const shotPct = state.turnDeadline ? Math.min(100, (shotLeft / SHOT_CLOCK_MS) * 100) : 0;
 
   return (
-    <div className="classic-desk">
+    <div className="classic-desk" aria-busy={pending}>
       <div className="classic-board-area">
         <PlayConsole
           slot="head"
@@ -552,9 +566,9 @@ export function Table({
         />
 
         <div className="classic-board-frame">
-          <div className="classic-board-shell">
-            <Board state={state} displayed={displayed} selected={selected} onSelect={setSelected} />
-          </div>
+          <BoardViewport selected={selected} focusSpace={state.players[state.currentPlayerIndex]?.position ?? 0} onSelect={inspectSpace}>
+            <Board state={state} displayed={displayed} selected={selected} onSelect={inspectSpace} />
+          </BoardViewport>
 
           {state.turnDeadline ? (
             <div className="classic-shotline" role="progressbar" aria-label="Decision time remaining" aria-valuemin={0} aria-valuemax={90} aria-valuenow={Math.ceil(shotLeft / 1000)}>
@@ -562,7 +576,7 @@ export function Table({
             </div>
           ) : null}
 
-          {stage ? <div className="classic-stage-layer">{stage}</div> : null}
+          {stage ? <div ref={stageRef} className="classic-stage-layer">{stage}</div> : null}
         </div>
 
         <PlayConsole
