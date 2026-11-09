@@ -20,12 +20,17 @@ try {
       let proofDenied = false;
       let wagerQuoteDenied = false;
       let wagerCommitDenied = false;
+      let basketWithdrawalDenied = false;
+      let basketMarketDenied = false;
       try { const account = await import("/src/lib/economy/account-api.ts"); await account.getEconomyAccount(); } catch { financialDenied = true; }
       try { const wallet = await import("/src/lib/solana/phantom.ts"); await wallet.requestWalletChallenge({ data: { pubkey: "11111111111111111111111111111111" } }); } catch { proofDenied = true; }
       const wagers = await import("/src/lib/economy/wager-api.ts");
       try { await wagers.quoteWagerEntry({ data: { roomId: "FORGED", mint: "11111111111111111111111111111111", tokenVersion: "v1" } }); } catch { wagerQuoteDenied = true; }
       try { await wagers.commitWagerEntry({ data: { quoteId: crypto.randomUUID(), signature: "1".repeat(64), name: "forged", token: "hat" } }); } catch { wagerCommitDenied = true; }
-      return { signedOut: true, financialDenied, proofDenied, wagerQuoteDenied, wagerCommitDenied };
+      const basket = await import("/src/lib/economy/account-api.ts");
+      try { await basket.withdrawBasketFunds({ data: { requestId: crypto.randomUUID(), network: "mainnet-beta", mint: "11111111111111111111111111111111", amount: "1", destination: "11111111111111111111111111111111" } }); } catch { basketWithdrawalDenied = true; }
+      try { await basket.getBasketMarketValues(); } catch { basketMarketDenied = true; }
+      return { signedOut: true, financialDenied, proofDenied, wagerQuoteDenied, wagerCommitDenied, basketWithdrawalDenied, basketMarketDenied };
     }
     if (!started.ok) throw new Error(started.error);
     const roomId = started.roomId;
@@ -51,8 +56,11 @@ try {
     assert.equal(result.proofDenied, true);
     assert.equal(result.wagerQuoteDenied, true);
     assert.equal(result.wagerCommitDenied, true);
+    assert.equal(result.basketWithdrawalDenied, true);
+    assert.equal(result.basketMarketDenied, true);
     console.log("PASS signed-out requests cannot create authenticated matches, access financial accounts, or link payout wallets");
     console.log("PASS signed-out multi-token quote and forged-signature entry requests are rejected before funding/seat credit");
+    console.log("PASS signed-out basket withdrawal and private market-balance requests are rejected");
     console.log("SKIP authenticated HTTP replay flow: a real test session is required; no authentication bypass was installed");
   } else {
   assert.equal(result.first.ok, true);

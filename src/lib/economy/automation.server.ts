@@ -6,6 +6,7 @@ import type { CardRegistry } from "./cards.ts";
 import { isSolanaAddress } from "../solana/network.ts";
 import { processFeaturePurchases, type FeaturePurchaseOperation } from "./feature-purchases.server.ts";
 import { processWagerRefunds, type WagerAdapters } from "./wagers.server.ts";
+import { runBasketAutomation, type BasketAdapters } from "./basket-settlement.server.ts";
 
 export interface EconomyAsset {
   network: "devnet" | "mainnet-beta";
@@ -41,6 +42,7 @@ export interface AutomationAdapters {
   enabled: boolean;
   asset: EconomyAsset | null;
   wagering?: WagerAdapters;
+  baskets?: BasketAdapters;
   verifySettlement(proof: unknown): Promise<VerifiedMatchSettlement>;
   /** Must enforce operationId uniqueness ON CHAIN, not only in process memory. */
   submitWithdrawal(request: WithdrawalOperation): Promise<{ signature: string }>;
@@ -384,6 +386,12 @@ export async function runEconomyAutomation(
 ): Promise<{ enabled: boolean; epochs: number; confirmed: number; pending: number }> {
   time(now);
   if (!adapters.enabled) return { enabled: false, epochs: 0, confirmed: 0, pending: 0 };
+  // A mixed-token worker must not pretend its basket is one configured mint.
+  if (!adapters.asset && adapters.baskets?.enabled) {
+    const basket = await runBasketAutomation(sql, adapters.baskets, now);
+    const refunds = adapters.wagering?.enabled ? await processWagerRefunds(sql, adapters.wagering, now) : { confirmed: 0, pending: 0 };
+    return { enabled: true, epochs: 0, confirmed: basket.confirmed + refunds.confirmed, pending: basket.pending + refunds.pending };
+  }
   await requireAsset(sql, adapters.asset);
   const tx = adapters.transaction;
   if (!tx) throw new Error("Worker transaction adapter required");
@@ -474,5 +482,6 @@ export async function runEconomyAutomation(
   }
   const features = await processFeaturePurchases(sql, adapters, now);
   const wagerRefunds = adapters.wagering?.enabled ? await processWagerRefunds(sql, adapters.wagering, now) : { confirmed: 0, pending: 0 };
-  return { enabled: true, epochs, confirmed: confirmed + features.confirmed + wagerRefunds.confirmed, pending: pending + features.pending + wagerRefunds.pending };
+  const baskets = adapters.baskets?.enabled ? await runBasketAutomation(sql, adapters.baskets, now) : { confirmed: 0, pending: 0 };
+  return { enabled: true, epochs, confirmed: confirmed + features.confirmed + wagerRefunds.confirmed + baskets.confirmed, pending: pending + features.pending + wagerRefunds.pending + baskets.pending };
 }

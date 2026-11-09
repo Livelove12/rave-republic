@@ -26,7 +26,7 @@ The wager table's expandable game wallet separates:
 3. Unverified financial entitlement, explicitly **not** a withdrawable balance.
 4. The unavailable multi-asset withdrawal service, distinct from existing single-mint withdrawal records. No additional platform withdrawal fee is introduced.
 
-Monopoly cash, asset net worth, winnings and financial eligibility are not interchangeable. Deeds are not silently cashed out. No allocation formula, payout denomination or treasury mint was invented. Final mixed-token settlement remains pending independent verification and a specified payout policy.
+Monopoly cash, asset net worth, winnings and financial eligibility are not interchangeable. Deeds are not silently cashed out. The subsequent user-approved [holdings-based basket settlement](./BASKET-SETTLEMENT.md) uses final eligible net worth as proportional weights over the actual source-token pool, not guaranteed unlimited USD redemption. Its separate claims become available only after finalized escrow authorization/custody verification. No treasury mint or Bank top-up is invented.
 
 ## Proposed system: one Bank wallet serving many games
 

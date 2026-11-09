@@ -19,11 +19,11 @@ export function GameWallet({ wallet, selfId }: { wallet: GameWalletView; selfId:
         <div>
           <h2 className="font-bold">Assets and settlement stay separate</h2>
           <ul aria-label="Underlying SPL asset pool">{wallet.assets.map(asset => <li className="break-words" key={`${asset.network}:${asset.mint}`}>
-            {asset.symbol}: {formatUnits(BigInt(asset.retainedAtoms), asset.decimals)} retained · {formatUnits(BigInt(asset.refundReservedAtoms), asset.decimals)} reserved for refunds · {formatUnits(BigInt(asset.refundedAtoms), asset.decimals)} refunded
+            {asset.symbol}: {formatUnits(BigInt(asset.retainedAtoms), asset.decimals)} retained · {formatUnits(BigInt(asset.refundReservedAtoms), asset.decimals)} reserved for refunds · {formatUnits(BigInt(asset.refundedAtoms), asset.decimals)} refunded · {formatUnits(BigInt(asset.withdrawalReservedAtoms), asset.decimals)} reserved for withdrawals · {formatUnits(BigInt(asset.withdrawnAtoms), asset.decimals)} withdrawn
           </li>)}</ul>
           <p className="mt-2">Bank net game position: {wallet.bank.netGameUnits} Monopoly · {wallet.bank.usdReference.display} reference. The {wallet.bank.capitalSupplyBps / 100}% supply reserve must be funded and verified; it is not credited automatically.</p>
-          <p className="mt-2">Eligible financial entitlement: not verified. {wallet.entitlement.status === "awaiting-verifier" ? "Game complete; independent settlement verification is pending." : "Game cash does not authorize a withdrawal."}</p>
-          <p className="mt-2">Multi-asset withdrawals: not configured. Additional platform withdrawal fee: {wallet.withdrawals.platformFeeUsd}. Network costs are separate from platform fees.</p>
+          <p className="mt-2">{wallet.entitlement.status === "verified" ? `Verified available basket entitlement: ${wallet.entitlement.eligibleUsd?.display} at accepted entry rates. View the actual token balances in your economy account.` : `Eligible financial entitlement: not verified. ${wallet.entitlement.status === "awaiting-verifier" ? "Game complete; independent settlement verification is pending." : "Game cash does not authorize a withdrawal."}`}</p>
+          <p className="mt-2">Multi-asset withdrawals: live payments disabled. {wallet.withdrawals.pending} pending · {wallet.withdrawals.completed} completed (latest 50). Additional platform withdrawal fee: {wallet.withdrawals.platformFeeUsd}. Network costs are separate from platform fees.</p>
         </div>
       </div>
       <p className="pb-2 font-bold">USD equivalents are accounting references, not token balances or guaranteed withdrawable USD. ≈ marks display-only rounding; the ledger keeps exact fractions.</p>

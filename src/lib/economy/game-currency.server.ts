@@ -2,6 +2,8 @@ import type { Sql } from "../db.ts";
 import { STARTING_CASH, type GameState } from "../game/types.ts";
 import { ECONOMY_POLICY } from "./policy.ts";
 import { displayUsd } from "./wager-values.ts";
+import { readBasketAccount } from "./basket-account.server.ts";
+import { addUsd, exactUsd, lotUsd, type ExactUsd } from "./basket-values.ts";
 import { wagerTerms } from "./wagers.server.ts";
 import { gameMoneyPostings, gameUsdReference, gameplayBalances, nextGameBalances, openingGameBalances, playerAccount, sameBalances,
   type GameBalances, type GameMoneyPosting, type GameUsdReference } from "./game-currency.ts";
@@ -68,10 +70,10 @@ export async function recordGameCurrency(sql: Database, input: {
 export interface GameWalletView {
   revision: number; startingUnits: number; entryUsd: string; contributionUsd: string; poolUsd: string;
   players: Array<{ id: string; name: string; monopolyUnits: string; usdReference: GameUsdReference }>;
-  assets: Array<{ network: string; mint: string; symbol: string; decimals: number; depositedAtoms: string; refundReservedAtoms: string; refundedAtoms: string; retainedAtoms: string }>;
+  assets: Array<{ network: string; mint: string; symbol: string; decimals: number; depositedAtoms: string; refundReservedAtoms: string; refundedAtoms: string; retainedAtoms: string; withdrawalReservedAtoms: string; withdrawnAtoms: string }>;
   bank: { capitalSupplyBps: number; netGameUnits: string; usdReference: GameUsdReference; backingStatus: "not-verified" };
-  entitlement: { status: "awaiting-verifier" | "not-configured"; eligibleUsd: null };
-  withdrawals: { status: "not-configured"; platformFeeUsd: string };
+  entitlement: { status: "awaiting-verifier" | "not-configured" | "verified"; eligibleUsd: ExactUsd | null };
+  withdrawals: { status: "disabled"; platformFeeUsd: string; pending: number; completed: number };
 }
 
 /** Uses the immutable snapshot for THIS revision, not a newer mutable balance
@@ -89,19 +91,29 @@ export async function readGameWallet(sql: Database, matchId: string, userId: str
     sum(d.token_atoms)::text AS "depositedAtoms",
     coalesce(sum(d.token_atoms) FILTER (WHERE r.status IS NOT NULL AND r.status<>'confirmed'),0)::text AS "refundReservedAtoms",
     coalesce(sum(d.token_atoms) FILTER (WHERE r.status='confirmed'),0)::text AS "refundedAtoms",
-    (sum(d.token_atoms)-coalesce(sum(d.token_atoms) FILTER (WHERE r.status='confirmed'),0))::text AS "retainedAtoms"
-    FROM wager_deposits d LEFT JOIN wager_refund_intents r ON r.deposit_id=d.id WHERE d.room_id=$1
+    sum(coalesce(w.reserved,0))::text AS "withdrawalReservedAtoms",sum(coalesce(w.withdrawn,0))::text AS "withdrawnAtoms",
+    (sum(d.token_atoms)-coalesce(sum(d.token_atoms) FILTER (WHERE r.status='confirmed'),0)-sum(coalesce(w.withdrawn,0)))::text AS "retainedAtoms"
+    FROM wager_deposits d LEFT JOIN wager_refund_intents r ON r.deposit_id=d.id
+    LEFT JOIN LATERAL (SELECT
+      sum(i.atoms) FILTER(WHERE x.status IN ('queued','dispatching','submitted')) AS reserved,
+      sum(i.atoms) FILTER(WHERE x.status='confirmed') AS withdrawn
+      FROM basket_withdrawal_items i JOIN basket_withdrawals x ON x.id=i.withdrawal_id WHERE i.deposit_id=d.id) w ON true
+    WHERE d.room_id=$1
     GROUP BY d.network,d.mint,d.symbol,d.decimals ORDER BY d.network,d.mint,d.symbol`, [terms.room_id]);
-  const [contributions] = await sql.query<{ pool: string; own: string }>(`SELECT
-    coalesce(sum(d.usd_micros) FILTER (WHERE r.status IS DISTINCT FROM 'confirmed'),0)::text AS pool,
-    coalesce(sum(d.usd_micros) FILTER (WHERE d.user_id=$2),0)::text AS own
-    FROM wager_deposits d LEFT JOIN wager_refund_intents r ON r.deposit_id=d.id WHERE d.room_id=$1`, [terms.room_id, userId]);
+  const [contributions] = await sql.query<{ own: string }>("SELECT coalesce(sum(usd_micros),0)::text AS own FROM wager_deposits WHERE room_id=$1 AND user_id=$2", [terms.room_id, userId]);
   const [settlement] = await sql.query("SELECT 1 FROM wager_settlement_intents WHERE match_id=$1", [matchId]);
+  const [verified] = await sql.query("SELECT 1 FROM basket_settlement_receipts WHERE match_id=$1", [matchId]);
+  const basket = verified ? await readBasketAccount(sql, userId, matchId) : null;
+  const retained = await sql.query<{ atoms: string; usd: string; remaining: string }>(`SELECT d.token_atoms::text AS atoms,d.usd_micros::text AS usd,
+    (CASE WHEN r.status='confirmed' THEN 0 ELSE d.token_atoms END-coalesce((SELECT sum(i.atoms) FROM basket_withdrawal_items i JOIN basket_withdrawals x ON x.id=i.withdrawal_id WHERE i.deposit_id=d.id AND x.status='confirmed'),0))::text AS remaining
+    FROM wager_deposits d LEFT JOIN wager_refund_intents r ON r.deposit_id=d.id WHERE d.room_id=$1`, [terms.room_id]);
+  const retainedUsd = retained.reduce((sum, lot) => addUsd(sum, lotUsd(lot.remaining, lot.atoms, lot.usd)), exactUsd(0n));
   return {
-    revision, startingUnits: STARTING_CASH, entryUsd: displayUsd(terms.entry_usd_micros), contributionUsd: displayUsd(contributions!.own), poolUsd: displayUsd(contributions!.pool),
+    revision, startingUnits: STARTING_CASH, entryUsd: displayUsd(terms.entry_usd_micros), contributionUsd: displayUsd(contributions!.own), poolUsd: retainedUsd.display,
     players: state.players.map(player => ({ id: player.id, name: player.name, monopolyUnits: balances[playerAccount(player.id)]!, usdReference: gameUsdReference(balances[playerAccount(player.id)]!, terms.entry_usd_micros) })),
     assets, bank: { capitalSupplyBps: ECONOMY_POLICY.bankSupplyReserveBps, netGameUnits: balances.bank!, usdReference: gameUsdReference(balances.bank!, terms.entry_usd_micros), backingStatus: "not-verified" },
-    entitlement: { status: settlement ? "awaiting-verifier" : "not-configured", eligibleUsd: null },
-    withdrawals: { status: "not-configured", platformFeeUsd: "$0.00" },
+    entitlement: { status: verified ? "verified" : settlement ? "awaiting-verifier" : "not-configured", eligibleUsd: basket?.availableReferenceUsd ?? null },
+    withdrawals: { status: "disabled", platformFeeUsd: "$0.00", pending: basket?.withdrawals.filter(w => ["queued", "dispatching", "submitted"].includes(w.status)).length ?? 0,
+      completed: basket?.withdrawals.filter(w => w.status === "confirmed").length ?? 0 },
   };
 }

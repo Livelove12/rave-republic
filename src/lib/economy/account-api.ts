@@ -19,7 +19,8 @@ export const getEconomyAccount = createServerFn({ method: "GET" })
       const purchases = await sql.query<{ id: string; featureId: string; amount: string; status: string }>(
         'SELECT id,feature_id AS "featureId",amount::text,status FROM economy_feature_orders WHERE user_id=$1 ORDER BY created_at DESC LIMIT 50', [context.userId],
       );
-      return { ...account, features, purchases, verifiedWallet: links[0]?.pubkey ?? null, payments: paymentReadiness() };
+      const { readBasketAccount } = await import("./basket-account.server.ts");
+      return { ...account, basket: await readBasketAccount(sql, context.userId), features, purchases, verifiedWallet: links[0]?.pubkey ?? null, payments: paymentReadiness() };
     });
   });
 
@@ -50,4 +51,31 @@ export const withdrawEconomyFunds = createServerFn({ method: "POST" })
     const { withSqlTransaction } = await import("@/lib/db");
     const { requestWithdrawal } = await import("./automation.server.ts");
     return withSqlTransaction((sql) => requestWithdrawal(sql, context.userId, data, Date.now()));
+  });
+
+export const withdrawBasketFunds = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator(z.strictObject({ requestId: z.string().uuid(), network: z.literal("mainnet-beta"), mint: z.string().refine(isSolanaAddress),
+    amount: z.string().regex(/^[1-9]\d{0,19}$/), destination: z.string().refine(isSolanaAddress) }))
+  .handler(async ({ context, data }) => {
+    if (context.userId === "dev-user") throw new Error("A real authenticated payout account is required");
+    assertPaymentReadiness();
+    const { paymentAdapters } = await import("./payment-adapters.server.ts");
+    const adapter = paymentAdapters().baskets;
+    if (!adapter?.enabled || adapter?.network !== data.network) throw new Error("Basket withdrawals are disabled");
+    const { withSqlTransaction } = await import("../db.ts");
+    const { reserveBasketWithdrawal } = await import("./basket-settlement.server.ts");
+    return withSqlTransaction(sql => reserveBasketWithdrawal(sql, context.userId, data, Date.now()));
+  });
+
+export const getBasketMarketValues = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .handler(async ({ context }) => {
+    if (context.userId === "dev-user") throw new Error("A real authenticated payout account is required");
+    const { getSql, withSqlTransaction } = await import("../db.ts");
+    const { paymentAdapters } = await import("./payment-adapters.server.ts");
+    const { readBasketMarketValues, reserveBasketMarketRefresh } = await import("./basket-account.server.ts");
+    const now = Date.now();
+    await withSqlTransaction(sql => reserveBasketMarketRefresh(sql, context.userId, now));
+    return readBasketMarketValues(await getSql(), paymentAdapters().baskets ?? {}, context.userId, now);
   });

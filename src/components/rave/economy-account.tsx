@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
 import { buyEconomyFeature, getEconomyAccount, withdrawEconomyFunds } from "@/lib/economy/account-api.ts";
 import { SolanaWallet } from "./solana-wallet.tsx";
+import { BasketAccount } from "./basket-account.tsx";
 
 type Account = Awaited<ReturnType<typeof getEconomyAccount>>;
 
@@ -67,6 +68,8 @@ export function EconomyAccount() {
         <p>Sign in to view your winnings account and verify a payout wallet. No token balance is created by signing in.</p>
       ) : account ? (
         <>
+          <BasketAccount account={account.basket} verifiedWallet={account.verifiedWallet} enabled={account.payments.enabled} onRefresh={() => setRefresh(n => n + 1)} />
+          <h3>Legacy single-mint account</h3>
           <dl className="economy-policy-split">
             <div><dt>Available token base units</dt><dd>{account.available}</dd></div>
             <div><dt>Net winnings eligible for features</dt><dd>{account.eligibleWinnings}</dd></div>
@@ -96,7 +99,7 @@ export function EconomyAccount() {
         </>
       ) : <p role="status">Loading winnings account…</p>}
       {error ? <p className="economy-error" role="alert">{error}</p> : null}
-      <SolanaWallet />
+      <SolanaWallet wagerAsset={account?.basket.assets[0]} />
     </section>
   );
 }
