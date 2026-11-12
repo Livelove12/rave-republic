@@ -34,10 +34,16 @@ describe("real Solana read-only boundary", () => {
     globalThis.fetch = async () => Response.json({ result: "wrong-chain" });
     await assert.rejects(readChainBalances(networkConfig({}), owner), /network mismatch/);
   });
+  it("requires the full genesis hash, not a truncated prefix", async () => {
+    // Regression: the previous constants dropped the hash suffix, so a real
+    // devnet RPC was rejected as a mismatch and balances never loaded.
+    globalThis.fetch = async () => Response.json({ result: "EtWTRABZaYq6iMfeYKouRu166VU2xqa1" });
+    await assert.rejects(readChainBalances(networkConfig({}), owner), /network mismatch/);
+  });
   it("reads actual RPC values and aggregates all token accounts", async () => {
     globalThis.fetch = async (_url, options) => {
       const { method } = JSON.parse(String(options?.body)) as { method: string };
-      if (method === "getGenesisHash") return Response.json({ result: "EtWTRABZaYq6iMfeYKouRu166VU2xqa1" });
+      if (method === "getGenesisHash") return Response.json({ result: "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG" });
       if (method === "getBalance") return Response.json({ result: { context: { slot: 42 }, value: 1234567890 } });
       assert.equal(method, "getTokenAccountsByOwner");
       const account = (amount: string) => ({ account: { data: { parsed: { info: { owner, mint, tokenAmount: { amount, decimals: 6 } } } } } });

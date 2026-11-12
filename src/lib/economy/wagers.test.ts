@@ -62,7 +62,7 @@ async function setup(limit = 3) {
     readPrice: async token => { reads++; return { source: "jupiter-v3", mint: token.mint, price: rates[tokens.findIndex(t => t.mint === token.mint)]!, sourceSlot: 100, publishedAt: NOW - 1000 }; },
     verifyDeposit: async (q, sig) => { transactions.set(sig, q); return receipt(q, sig); },
     rpc: (async (method: string, params: unknown[]) => {
-      if (method === "getGenesisHash") return "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
+      if (method === "getGenesisHash") return "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
       if (method === "getAccountInfo") return { value: { owner: SPL_TOKEN_PROGRAM, data: { parsed: { type: "mint", info: { decimals: 6, isInitialized: true } } } } };
       if (method === "getTransaction") return transactionEvidence(transactions.get(params[0] as string)!, params[0] as string);
       throw new Error(`Unexpected RPC ${method}`);
@@ -254,7 +254,7 @@ test("Helius evidence must show successful finalized signer-authorized exact net
 test("Jupiter pricing preserves exact decimal bytes and Helius corroborates mint, network and source-slot age", async () => {
   const token = tokens[0]!;
   const rpc = (async (method: string) => {
-    if (method === "getGenesisHash") return "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
+    if (method === "getGenesisHash") return "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
     if (method === "getAccountInfo") return { value: { owner: SPL_TOKEN_PROGRAM, data: { parsed: { type: "mint", info: { decimals: 6, isInitialized: true } } } } };
     if (method === "getSlot") return 101;
     if (method === "getBlockTime") return (NOW - 1000) / 1000;

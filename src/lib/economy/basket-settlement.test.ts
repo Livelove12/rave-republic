@@ -62,7 +62,7 @@ async function setup(changeFinal?: (state: GameState) => void) {
   const transactions = new Map<string, any>(), quotes: WagerQuote[] = [];
   const balances = new Map(tokens.map((t, i) => [address(20 + i), BigInt(quantities[i]!)]));
   const rpc = (async (method: string, params: unknown[]) => {
-    if (method === "getGenesisHash") return "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
+    if (method === "getGenesisHash") return "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
     if (method === "getTransaction") return structuredClone(transactions.get(params[0] as string) ?? null);
     if (method === "getAccountInfo") {
       const token = tokens.find(t => t.mint === params[0]);
@@ -397,5 +397,38 @@ test("invalid winners, live games, empty eligible holdings and altered deposit r
     const sharedMintPlan = planBasketSettlement({ ...input, lots: sameMint });
     assert.equal(sharedMintPlan.pools.filter(p => p.lot.mint === sameMint[0]!.mint).length, 2);
     assert.equal(sharedMintPlan.acceptedUsd.display, "$30.00");
+  } finally { await f.db.close(); }
+});
+
+test("interrupted verifier and lost post-commit settlement response recover without partial or duplicate credits", async () => {
+  const f = await setup();
+  try {
+    const verify = f.adapter.verifySettlement;
+    f.adapter.verifySettlement = async () => { throw new Error("Verifier connection interrupted"); };
+    await assert.rejects(f.credit(), /interrupted/);
+    assert.equal((await f.sql.query("SELECT * FROM basket_entitlements")).length, 0);
+    assert.equal((await f.sql.query("SELECT * FROM basket_settlement_receipts")).length, 0);
+    f.adapter.verifySettlement = verify;
+    // Credit commits, but its caller never receives the result.
+    await assert.rejects((async () => { await f.credit(); throw new Error("Lost response after commit"); })(), /Lost response/);
+    const committed = await f.sql.query("SELECT * FROM basket_entitlements ORDER BY deposit_id, user_id");
+    await Promise.all([f.credit(), f.credit(), f.credit(), f.credit(), f.credit()]);
+    assert.deepEqual(await f.sql.query("SELECT * FROM basket_entitlements ORDER BY deposit_id, user_id"), committed);
+    assert.equal((await f.sql.query("SELECT * FROM basket_settlement_receipts")).length, 1);
+    assert.ok((await reconcileBasketGame(f.sql, "match")).lots.every(l => BigInt(l.acceptedAtoms) === BigInt(l.allocatedAtoms) + BigInt(l.remainingAtoms)));
+  } finally { await f.db.close(); }
+});
+
+test("five simultaneous withdrawal requests cannot overspend the same entitlement", async () => {
+  const f = await setup();
+  try {
+    await f.credit();
+    // Alice owns exactly 100m PP atoms. Five requests each demand 60m.
+    const results = await Promise.allSettled(Array.from({ length: 5 }, () => f.request("60000000")));
+    assert.equal(results.filter(r => r.status === "fulfilled").length, 1);
+    assert.equal(results.filter(r => r.status === "rejected").length, 4);
+    assert.equal((await f.sql.query("SELECT * FROM basket_withdrawals")).length, 1);
+    const account = await readBasketAccount(f.sql, "alice");
+    assert.equal(account.assets.find(a => a.mint === tokens[1]!.mint)!.availableAtoms, "40000000");
   } finally { await f.db.close(); }
 });
