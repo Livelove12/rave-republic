@@ -2,8 +2,8 @@
 export type SolanaNetwork = "devnet" | "mainnet-beta";
 
 const GENESIS: Record<SolanaNetwork, string> = {
-  devnet: "EtWTRABZaYq6iMfeYKouRu166VU2xqa1",
-  "mainnet-beta": "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+  devnet: "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG",
+  "mainnet-beta": "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
 };
 
 export interface NetworkConfig {

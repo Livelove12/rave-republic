@@ -9,3 +9,6 @@ attachments
 *.log
 .node_modules.lock
 .project_id
+
+# local devnet secrets and keypairs
+.keys/

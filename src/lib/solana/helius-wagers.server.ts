@@ -2,7 +2,7 @@ import { isSolanaAddress, type SolanaNetwork } from "./network.ts";
 import { integer } from "../economy/wager-values.ts";
 
 export const SPL_TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
-const GENESIS = { "mainnet-beta": "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp", devnet: "EtWTRABZaYq6iMfeYKouRu166VU2xqa1" };
+const GENESIS = { "mainnet-beta": "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d", devnet: "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG" };
 export type WagerRpc = <T>(method: string, params: unknown[]) => Promise<T>;
 export function heliusWagerRpc(network: SolanaNetwork, options: { apiKey?: string; fetcher?: typeof fetch } = {}): WagerRpc {
   if (!(network in GENESIS)) throw new Error("Unsupported network");
