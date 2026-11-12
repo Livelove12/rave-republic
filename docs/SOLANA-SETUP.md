@@ -55,6 +55,24 @@ Deploy/mint authority: `.keys/deploy.json` (`CQjKjnmH3QSg3DVVNExXcpsB3Pphva1Bdx3
 - Supply: 100,000 minted to the player wallet's ATA `8AwV9FDFcJqGndHFFTLmfWffd4tvCe6tSfEEM7JK5PCa`
 - Player wallet: `Dw2hw7ehEAowxGkD6jqcxHUip9m1nWdhtZWM1YX48NUt` (2.5 SOL)
 
+## Approved wager tokens
+
+Only stablecoins are approved until the project token exists
+(`migrations/0014_stablecoin_wager_tokens.sql`). Payments stay disabled until the
+reviewed escrow adapter lands; this list only controls what a room may offer.
+
+| Cluster | Symbol | Mint | Notes |
+| --- | --- | --- | --- |
+| mainnet-beta | USDC | `EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v` | Circle, 6 decimals |
+| mainnet-beta | USDT | `Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB` | Tether, 6 decimals |
+| devnet | USDC | `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU` | Circle devnet mint, 6 decimals |
+| devnet | USDT | `E93QG5hCWT3aEzU1gxQRyWhWCr6Ld4kGu8xi3LiT1F9L` | devnet-only test mint, 6 decimals |
+
+The devnet USDT test mint has no freeze authority and keeps its mint authority on
+`.keys/deploy.json` so local runs can top up balances. 100,000 test USDT sit in
+the player ATA `BPRLWkTkfQAwQxGRtUdzaozriaJQUKLR7enW8MPkTeZ7`. Devnet USDC must be
+requested from Circle's faucet — we cannot mint it.
+
 ## Two bugs found while testing real devnet
 
 1. **Truncated genesis hashes.** `network.ts` and `helius-wagers.server.ts` compared
@@ -73,6 +91,8 @@ Deploy/mint authority: `.keys/deploy.json` (`CQjKjnmH3QSg3DVVNExXcpsB3Pphva1Bdx3
 - [x] Helius key stored (server-side `.grok/server.env`, gitignored; Vercel env pending)
 - [x] Jupiter key stored (server key, Price-capable; devnet has no priced token, so `readWagerPrice` still refuses non-mainnet by design)
 - [x] `VITE_` vars set locally and on Vercel (redeploy `A5aYLXqne`, bundle verified: `devnet` + mint `BbNd…EVyV` + symbol `RR`)
+- [x] Wager allowlist limited to USDC/USDT (`0014`), no project token
+- [ ] Default browser token still points at the devnet RR mint — switch once the stablecoin UI choice is decided
 - [ ] Phantom devnet wallet funded for manual testing
 - [ ] Escrow program written, reviewed and deployed to devnet
 - [ ] Adapter implemented and `enabled` flipped for devnet only
