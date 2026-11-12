@@ -166,6 +166,8 @@ export function TradeSheet({
     offerProps: number[];
     requestCash: number;
     requestProps: number[];
+    offerJailCards?: number;
+    requestJailCards?: number;
   }) => void;
   onClose: () => void;
   embedded?: boolean;
@@ -176,8 +178,12 @@ export function TradeSheet({
   const [requestCash, setRequestCash] = useState(0);
   const [offerProps, setOffer] = useState<number[]>([]);
   const [requestProps, setReq] = useState<number[]>([]);
+  const [offerJailCards, setOfferJailCards] = useState(0);
+  const [requestJailCards, setRequestJailCards] = useState(0);
   const mine = ownedSpaceIds(state, selfId);
   const theirs = ownedSpaceIds(state, toId);
+  const myCards = playerById(state, selfId)?.jailFreeCards ?? 0;
+  const theirCards = playerById(state, toId)?.jailFreeCards ?? 0;
 
   function toggle(list: number[], id: number, set: (v: number[]) => void) {
     set(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
@@ -193,6 +199,7 @@ export function TradeSheet({
           onChange={(e) => {
             setToId(e.target.value);
             setReq([]);
+            setRequestJailCards(0);
           }}
         >
           {others.map((p) => (
@@ -218,6 +225,11 @@ export function TradeSheet({
               {SPACES[id]!.name}
             </label>
           ))}
+          <label className="mt-3 block text-xs">Get Out of Jail Free cards
+            <select aria-label="Jail-free cards you offer" className="mt-1 min-h-11 w-full rounded-md bg-felt-3 px-2 py-2" value={offerJailCards} onChange={(e) => setOfferJailCards(Number(e.target.value))}>
+              {Array.from({ length: Math.min(2, myCards) + 1 }, (_, n) => <option key={n} value={n}>{n} of {myCards} held</option>)}
+            </select>
+          </label>
         </div>
         <div>
           <p className="mb-2 text-xs tracking-wide text-gold uppercase">You want</p>
@@ -234,13 +246,18 @@ export function TradeSheet({
               {SPACES[id]!.name}
             </label>
           ))}
+          <label className="mt-3 block text-xs">Get Out of Jail Free cards
+            <select aria-label="Jail-free cards you request" className="mt-1 min-h-11 w-full rounded-md bg-felt-3 px-2 py-2" value={requestJailCards} onChange={(e) => setRequestJailCards(Number(e.target.value))}>
+              {Array.from({ length: Math.min(2, theirCards) + 1 }, (_, n) => <option key={n} value={n}>{n} of {theirCards} held</option>)}
+            </select>
+          </label>
         </div>
       </div>
       <button
         type="button"
         className="buy-btn mt-4 min-h-11 w-full rounded-lg py-3"
         disabled={!toId}
-        onClick={() => onPropose({ toId, offerCash, offerProps, requestCash, requestProps })}
+        onClick={() => onPropose({ toId, offerCash, offerProps, requestCash, requestProps, offerJailCards, requestJailCards })}
       >
         Send offer
       </button>

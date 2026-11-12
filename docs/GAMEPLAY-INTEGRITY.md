@@ -31,3 +31,18 @@ Timed play currently ends immediately at its deadline and ranks by the existing 
 - Dragged/cancelled touches cannot trigger trailing deed selection. Gestures never roll dice, spend money, accept trades or settle matches. Browser pinch zoom is not disabled.
 - Main controls have at least 44-pixel touch height/width on compact layouts. Form text is 16 pixels to avoid mobile input zoom. History shows the newest events and wraps long text.
 - Keyboard controls and reduced-motion inspection remain available. No new jail behavior, swipe-to-confirm, real-money operation or financial launch gate is introduced.
+
+## Per-match property deeds
+
+- The enhanced property document opens only after an explicit board tap/click, space-picker choice or holdings-card selection. Automatic landing selection continues to show the previous normal turn/purchase/deed presentation.
+- Every **new match** starts each property's rent total and receipt count at zero. Nothing is carried between matches or stored as lifetime account earnings. A deed's total stays with that land across ownership changes within the match, with actual payer/payee names recorded at payment time.
+- Only real engine rent cash movements count: immediate rent, later debt payment, or the actual cash recovered in rent bankruptcy. Unpaid bills, deed transfers, purchase prices, auction bids, mortgages, card transfers and notional asset valuations do not become rent income.
+- New pending rent obligations carry their property ID. Clients cannot submit receipt amounts, origins or totals. Authenticated action/state/receipt transactions remain the authority; the inspector cannot settle finances.
+- Recent ownership, building, mortgage and rent activity is retained per property (latest 24 entries). Aggregate match rent and receipt counts are never truncated with the recent list. Historical authenticated action events remain append-only.
+- Older saved matches without this data explicitly show incomplete tracking; no totals are reconstructed from the bounded text log. Saving/reloading preserves new per-match history.
+- Swipe the document's color band, use previous/next buttons, or focus the band and use arrow keys to browse. Vertical scrolling and pinch zoom remain available. Swiping never builds or transacts.
+- A Build tab appears only when `legalActions` permits building on that specific property for the acting player. Its explicit button uses the existing server/reducer build action, cash, monopoly, mortgage, even-build and supply checks. It adds no building shortcut or new rule.
+
+## Newly requested option: trade jail-free cards
+
+Trades may include zero to two held Get Out of Jail Free cards from either side. Counts are checked at proposal **and** acceptance; both sides are extracted before either receives cards. Exact Chance/Chest origins move with the cards, and using one later returns it to its original deck once. Declines, cancellations and rejected/stale offers do not move cards. Missing legacy provenance cannot be traded by guessing its origin. Practice bots value held cards using the existing jail fine when evaluating trades. Jail exit mechanics themselves are unchanged.

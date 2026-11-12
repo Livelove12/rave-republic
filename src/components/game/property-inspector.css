@@ -1,0 +1,96 @@
+/* Hallmark · component: property deed · genre: playful · theme: existing Rave classic
+ * States: default, hover, focus, active, disabled, syncing, error, paid receipts.
+ * Pre-emit critique: P5 H4 E4 S5 R5 V4 · component-scope; no page macrostructure. */
+.property-inspector {
+  --deed-paper: var(--color-cream);
+  --deed-ink: oklch(24% 0.02 150);
+  --deed-muted: oklch(42% 0.025 150);
+  --deed-rule: oklch(76% 0.025 100);
+  --deed-tint: oklch(92% 0.025 100);
+  --deed-light-ink: oklch(98% 0.01 100);
+  --deed-neutral-band: oklch(30% 0.04 170);
+  --deed-accent: oklch(35% 0.08 155);
+  --deed-warn-paper: oklch(93% 0.06 85);
+  --deed-focus: oklch(65% 0.17 55);
+  --deed-xs: 4px;
+  --deed-sm: 8px;
+  --deed-md: 12px;
+  --deed-lg: 16px;
+  --deed-xl: 24px;
+  --deed-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+  background: var(--deed-paper);
+  color: var(--deed-ink);
+  font-family: var(--font-body);
+  font-size: 14px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+}
+.property-inspector-head { padding: var(--deed-sm) var(--deed-lg) var(--deed-md); background: var(--deed-band); color: var(--deed-band-ink); touch-action: pan-y pinch-zoom; user-select: none; }
+.deed-document-line { display: flex; justify-content: space-between; align-items: center; gap: var(--deed-sm); font-size: 12px; }
+.property-inspector-head h2 { margin: var(--deed-xs) 0; font-family: var(--font-display); font-size: clamp(22px, 3vw, 30px); font-weight: 600; line-height: 1.15; overflow-wrap: anywhere; min-width: 0; }
+.property-inspector-head p { margin: 0; font-size: 12px; }
+.deed-owner-line { display: flex; align-items: center; gap: var(--deed-sm); margin: 0 var(--deed-lg); padding: var(--deed-md) 0; border-bottom: 1px solid var(--deed-rule); }
+.deed-owner-token, .deed-bank-seal { width: 32px; height: 32px; flex: 0 0 auto; }
+.deed-bank-seal { display: grid; place-items: center; border: 1px double var(--deed-muted); border-radius: 50%; color: var(--deed-accent); font-family: var(--font-display); font-size: 20px; }
+.deed-owner-line > div { display: flex; flex: 1; min-width: 0; flex-direction: column; }
+.deed-owner-line strong { overflow-wrap: anywhere; }
+.deed-owner-line > div > span, .deed-match-summary > div > span { color: var(--deed-muted); font-size: 12px; }
+.deed-status { max-width: 105px; font-size: 12px; font-weight: 700; text-align: right; }
+.deed-status.is-mortgaged { color: var(--deed-error); text-decoration: underline; text-underline-offset: 3px; }
+.deed-match-summary { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: var(--deed-md); padding: var(--deed-md) var(--deed-lg); }
+.deed-match-summary > div { display: flex; min-width: 0; flex-direction: column; justify-content: center; }
+.deed-receipt-total > strong { font-family: var(--font-display); font-size: 36px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.deed-match-summary small { font-size: 11px; color: var(--deed-muted); }
+.deed-development { border-left: 1px solid var(--deed-rule); padding-left: var(--deed-md); }
+.deed-development > strong { font-size: 12px; }
+.deed-building-model { display: flex; align-items: center; gap: var(--deed-xs); min-height: 32px; color: var(--deed-muted); font-size: 12px; }
+.deed-building-model .classic-house { width: 16px; height: 14px; }
+.deed-building-model .classic-hotel { width: 24px; height: 18px; }
+.deed-pending, .deed-tracking-note, .deed-sync { margin: 0 var(--deed-lg) var(--deed-sm); padding: var(--deed-sm); font-size: 12px; background: var(--deed-warn-paper); color: var(--deed-ink); }
+.deed-sync { background: var(--deed-tint); }
+.deed-tabs { display: flex; gap: var(--deed-xl); margin: 0 var(--deed-lg); border-bottom: 1px solid var(--deed-rule); }
+.deed-tabs button, .deed-control { min-width: 44px; min-height: 44px; border: 0; background: transparent; color: inherit; font: inherit; font-size: 13px; font-weight: 700; white-space: nowrap; cursor: pointer; touch-action: manipulation; }
+.deed-tabs button { position: relative; padding: var(--deed-sm) 0; color: var(--deed-muted); }
+.deed-tabs button[aria-selected="true"] { color: var(--deed-ink); }
+.deed-tabs button[aria-selected="true"]::after { content: ""; position: absolute; bottom: -1px; inset-inline: 0; height: 3px; background: var(--deed-accent); }
+.deed-control { padding-inline: var(--deed-sm); }
+.deed-control:disabled { opacity: 0.45; cursor: not-allowed; }
+.property-inspector :focus-visible { outline: 3px solid var(--deed-focus); outline-offset: 2px; }
+.deed-control:active:not(:disabled), .deed-tabs button:active { transform: translateY(1px); }
+@media (hover: hover) { .deed-control:hover:not(:disabled), .deed-tabs button:hover { text-decoration: underline; text-underline-offset: 4px; } }
+.deed-detail-panel { min-height: 160px; min-width: 0; overflow-y: auto; overscroll-behavior-y: contain; padding: var(--deed-md) var(--deed-lg); }
+.property-inspector .classic-deed { border: 0; background: transparent; box-shadow: none; width: 100%; max-width: none; min-height: 0; height: auto; }
+.property-inspector .classic-deed { color: var(--deed-ink); }
+.property-inspector .classic-deed-head, .property-inspector .classic-deed-owner { display: none; }
+.property-inspector .classic-deed-body { padding: 0; }
+.property-inspector .classic-deed-row { font-size: 13px; line-height: 1.4; padding: var(--deed-xs) 0; color: var(--deed-ink); border-color: var(--deed-rule); }
+.property-inspector .classic-deed-note, .property-inspector .classic-deed-foot { font-size: 11px; color: var(--deed-muted); border-color: var(--deed-rule); }
+.deed-receipts > p { margin: 0 0 var(--deed-sm); font-size: 12px; color: var(--deed-muted); }
+.deed-receipts ol { padding: 0; margin: 0; list-style: none; }
+.deed-receipts li { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: baseline; gap: var(--deed-sm); padding: var(--deed-md) 0; border-bottom: 1px dashed var(--deed-rule); font-size: 13px; }
+.deed-receipts li > span { overflow-wrap: anywhere; }
+.deed-receipts time { color: var(--deed-muted); font-size: 11px; }
+.deed-receipts li > strong { color: var(--deed-accent); white-space: nowrap; }
+.deed-history-empty { display: flex; flex-direction: column; align-items: flex-start; gap: var(--deed-sm); padding-block: var(--deed-lg); }
+.deed-history-empty p { margin: 0; color: var(--deed-muted); font-size: 13px; }
+.deed-build-panel { display: flex; flex-direction: column; align-items: flex-start; gap: var(--deed-md); padding-block: var(--deed-sm); }
+.deed-build-panel h3 { font-family: var(--font-display); font-size: 22px; }
+.deed-build-panel p, .deed-build-note { margin: 0; color: var(--deed-muted); font-size: 13px; }
+.deed-build-note { padding-top: var(--deed-sm); }
+.deed-browser-controls { display: flex; justify-content: space-between; align-items: center; gap: var(--deed-xs); padding: var(--deed-xs) var(--deed-sm); border-top: 1px solid var(--deed-rule); background: var(--deed-tint); color: var(--deed-ink); }
+.deed-browser-controls > span { max-width: 18ch; font-size: 10px; text-align: center; color: var(--deed-muted); }
+.property-inspector[data-state="success"] .deed-receipt-total > strong { color: var(--deed-accent); }
+.property-inspector[data-state="loading"] .deed-sync { animation: deed-sync 900ms var(--deed-ease-out) infinite alternate; }
+@keyframes deed-sync { to { opacity: 0.6; } }
+.classic-stage-window.classic-stage-window--inspector { width: min(96%, 580px); max-height: 98%; }
+.classic-stage-window--inspector .property-inspector { overflow-y: auto; }
+.classic-stage-window--inspector::after { display: none; }
+.classic-stage-window--inspector .classic-sale-actions { padding: 8px 12px; flex-shrink: 0; }
+@media (max-width: 1024px) { .classic-stage-window.classic-stage-window--inspector { width: 100%; max-height: none; } .deed-detail-panel { max-height: 44dvh; } }
+@media (prefers-reduced-motion: reduce) { .property-inspector * { animation: none !important; transition: none !important; } }

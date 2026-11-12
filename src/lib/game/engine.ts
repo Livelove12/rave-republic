@@ -1,6 +1,7 @@
 import { COLOR_HEX, groupIds, isOwnable, mortgageValue, RAILROADS, SPACES, unmortgageCost, UTILITIES } from "./board.ts";
 import { CARD_BY_ID, deckIds } from "./cards.ts";
 import { nextDie, shuffleInPlace } from "./rng.ts";
+import { newPropertyHistory, recordPropertyChanges, recordRentReceipt } from "./property-history.ts";
 import {
   activePlayers,
   assetValue,
@@ -177,6 +178,7 @@ function startGame(g: GameState, action: Extract<Action, { type: "start" }>, now
   g.hostId = action.hostId;
   g.roomCode = action.roomCode;
   g.lots = SPACES.map((s) => (isOwnable(s) ? { ownerId: null, houses: 0, mortgaged: false } : null));
+  g.propertyHistory = newPropertyHistory(now);
   dealOpening(g);
   g.rng = action.seed ?? g.rng ?? 1;
   const chance = deckIds("chance");
@@ -374,8 +376,8 @@ function sendToJail(g: GameState, p: Player, now: number) {
   log(g, now, `${p.name} is sent to Jail.`);
 }
 
-function beginDebt(g: GameState, p: Player, amount: number, creditorId: PendingCreditor, reason: string) {
-  g.pendingDebt = { playerId: p.id, amount, creditorId, reason };
+function beginDebt(g: GameState, p: Player, amount: number, creditorId: PendingCreditor, reason: string, spaceId?: number) {
+  g.pendingDebt = { playerId: p.id, amount, creditorId, reason, ...(spaceId == null ? {} : { spaceId }) };
   g.phase = "awaiting_debt";
 }
 
@@ -388,14 +390,16 @@ function tryCharge(
   now: number,
   creditorId: PendingCreditor,
   reason: string,
+  spaceId?: number,
 ): boolean {
   if (amount <= 0) return true;
   if (p.cash >= amount) {
     p.cash -= amount;
     settleCredit(g, p, amount, creditorId, now);
+    recordRentReceipt(g, spaceId, p.id, creditorId, amount, now);
     return true;
   }
-  beginDebt(g, p, amount, creditorId, reason);
+  beginDebt(g, p, amount, creditorId, reason, spaceId);
   log(g, now, `${p.name} owes ${amount} (${reason}) and must raise funds.`);
   return false;
 }
@@ -439,12 +443,13 @@ function resumeDebtQueue(g: GameState, now: number): boolean {
       q.shift();
       debtor.cash -= next.amount;
       settleCredit(g, debtor, next.amount, next.creditorId, now);
+      recordRentReceipt(g, next.spaceId, debtor.id, next.creditorId, next.amount, now);
       log(g, now, `${debtor.name} pays ${next.amount} (${next.reason}).`);
       continue;
     }
     q.shift();
     g.debtQueue = q;
-    beginDebt(g, debtor, next.amount, next.creditorId, next.reason);
+    beginDebt(g, debtor, next.amount, next.creditorId, next.reason, next.spaceId);
     log(g, now, `${debtor.name} owes ${next.amount} (${next.reason}) and must raise funds.`);
     return true;
   }
@@ -518,7 +523,7 @@ function resolveLanding(g: GameState, p: Player, now: number) {
       return;
     }
     const owner = playerById(g, lot.ownerId);
-    const paid = tryCharge(g, p, rent, now, lot.ownerId, `rent on ${space.name}`);
+    const paid = tryCharge(g, p, rent, now, lot.ownerId, `rent on ${space.name}`, space.id);
     if (paid) {
       log(g, now, `${p.name} pays ${rent} rent to ${owner?.name ?? "owner"}.`);
       afterLandingPhase(g);
@@ -885,6 +890,14 @@ function transferGoojf(from: Player, to: Player) {
   syncJailFree(to);
 }
 
+function takeTradeJailCards(player: Player, count: number): Array<"chance" | "chest"> {
+  const origins = jailFreeOriginOf(player);
+  // Positive counts were checked against exact provenance before any mutation.
+  const cards = count > 0 ? origins.splice(origins.length - count, count) : [];
+  if (count > 0) syncJailFree(player);
+  return cards;
+}
+
 function returnAllJailFree(g: GameState, p: Player) {
   const from = jailFreeOriginOf(p);
   if (from.length === 0 && p.jailFreeCards > 0) {
@@ -994,6 +1007,7 @@ function bankruptPlayer(g: GameState, p: Player, now: number) {
     const cred = playerById(g, creditorId);
     if (cred && !cred.bankrupt) {
       cred.cash += cash;
+      recordRentReceipt(g, debt?.spaceId, p.id, cred.id, cash, now, true);
       transferGoojf(p, cred);
       for (const id of ownedSpaceIds(g, p.id)) {
         const lot = g.lots[id]!;
@@ -1067,10 +1081,16 @@ function managementOk(g: GameState): boolean {
   return g.phase === "post_move" || g.phase === "awaiting_roll" || g.phase === "jail_turn" || g.phase === "awaiting_debt";
 }
 
-function tradeError(g: GameState, from: Player, to: Player, terms: Pick<NonNullable<GameState["trade"]>, "offerCash" | "requestCash" | "offerProps" | "requestProps">): string | null {
+function tradeError(g: GameState, from: Player, to: Player, terms: Pick<NonNullable<GameState["trade"]>, "offerCash" | "requestCash" | "offerProps" | "requestProps" | "offerJailCards" | "requestJailCards">): string | null {
   if (from.bankrupt || to.bankrupt || from.id === to.id) return "Invalid partner";
   if (![terms.offerCash, terms.requestCash].every((cash) => Number.isSafeInteger(cash) && cash >= 0)) return "Bad cash";
   if (from.cash < terms.offerCash || to.cash < terms.requestCash) return "Not enough trade cash";
+  for (const [player, count] of [[from, terms.offerJailCards ?? 0], [to, terms.requestJailCards ?? 0]] as const) {
+    const held = player.jailFreeFrom?.length || player.jailFreeCards;
+    if (!Number.isSafeInteger(count) || count < 0 || count > 2 || count > held) return "Jail-free cards changed or unavailable";
+    if (count > 0 && player.jailFreeFrom?.length !== player.jailFreeCards) return "Card origin unavailable in this saved match; use the card in jail instead";
+  }
+  if ((terms.offerJailCards ?? 0) + (terms.requestJailCards ?? 0) > 0 && [from, to].some((player) => (player.jailFreeFrom?.length ?? 0) !== player.jailFreeCards)) return "Card origin unavailable in this saved match; use the card in jail instead";
   for (const [owner, ids] of [[from, terms.offerProps], [to, terms.requestProps]] as const) {
     if (new Set(ids).size !== ids.length) return "Duplicate deeds";
     for (const id of ids) {
@@ -1415,6 +1435,7 @@ function reduceInner(state: GameState, action: Action, ctx: ReduceCtx): ReduceRe
       if (p.cash < d.amount) return fail(state, "Still short");
       p.cash -= d.amount;
       settleCredit(g, p, d.amount, d.creditorId, ctx.now);
+      recordRentReceipt(g, d.spaceId, p.id, d.creditorId, d.amount, ctx.now);
       log(g, ctx.now, `${p.name} settles ${d.amount} (${d.reason}).`);
       g.pendingDebt = null;
       if (resumeDebtQueue(g, ctx.now)) return { state: g, ok: true };
@@ -1497,6 +1518,8 @@ function reduceInner(state: GameState, action: Action, ctx: ReduceCtx): ReduceRe
         offerProps: action.offerProps,
         requestCash: action.requestCash,
         requestProps: action.requestProps,
+        offerJailCards: action.offerJailCards ?? 0,
+        requestJailCards: action.requestJailCards ?? 0,
         returnPhase: g.phase,
       };
       g.phase = "trading";
@@ -1531,6 +1554,12 @@ function reduceInner(state: GameState, action: Action, ctx: ReduceCtx): ReduceRe
       to.cash += t.offerCash;
       to.cash -= t.requestCash;
       from.cash += t.requestCash;
+      // Extract both sides before crediting either side: simultaneous exchanges
+      // must not accidentally hand the just-received card straight back.
+      const offeredCards = (t.offerJailCards ?? 0) > 0 ? takeTradeJailCards(from, t.offerJailCards ?? 0) : [];
+      const requestedCards = (t.requestJailCards ?? 0) > 0 ? takeTradeJailCards(to, t.requestJailCards ?? 0) : [];
+      for (const deck of offeredCards) addJailFree(to, deck);
+      for (const deck of requestedCards) addJailFree(from, deck);
       for (const id of t.offerProps) {
         const lot = g.lots[id];
         if (lot) lot.ownerId = to.id;
@@ -1580,6 +1609,7 @@ export function reduce(state: GameState, action: Action, ctx: ReduceCtx): Reduce
   // A rename is a social action, not a turn action: it must not buy extra
   // time on the shot clock.
   if (action.type === "rename") return result;
+  recordPropertyChanges(state, result.state, action.type, ctx.now);
   if (action.type !== "replace_slot") {
     // Ownership remains derived from deeds, not a competing cache. This covers
     // purchases, auctions, trades and bankruptcy transfers alike.

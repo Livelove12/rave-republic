@@ -12,7 +12,7 @@ export const actionSchema = z.union([
   z.object({ type: z.literal("auction_bid"), amount: money.positive() }).strict(),
   ...(["build", "sell_building", "mortgage", "unmortgage"] as const).map((type) =>
     z.object({ type: z.literal(type), spaceId: space }).strict()),
-  z.object({ type: z.literal("propose_trade"), toId: z.string().min(1).max(256), offerCash: money, offerProps: props, requestCash: money, requestProps: props }).strict(),
+  z.object({ type: z.literal("propose_trade"), toId: z.string().min(1).max(256), offerCash: money, offerProps: props, requestCash: money, requestProps: props, offerJailCards: z.number().int().min(0).max(2).optional(), requestJailCards: z.number().int().min(0).max(2).optional() }).strict(),
   z.object({ type: z.literal("respond_trade"), accept: z.boolean() }).strict(),
   z.object({ type: z.literal("rename"), name: z.string().min(1).max(18) }).strict(),
 ]) satisfies z.ZodType<Action>;

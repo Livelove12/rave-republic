@@ -1,4 +1,4 @@
-import { SPACES } from "@/lib/game/board.ts";
+import { SPACES, isOwnable } from "@/lib/game/board.ts";
 import { clockActor, legalActions } from "@/lib/game/engine.ts";
 import { assetValue, currentPlayer } from "@/lib/game/rules.ts";
 import { botAction, useSession } from "@/lib/game/session.ts";
@@ -10,6 +10,7 @@ import { Board } from "./board.tsx";
 import { BoardViewport } from "./board-viewport.tsx";
 import { CardModal } from "./card-modal.tsx";
 import { Deed } from "./deed.tsx";
+import { PropertyInspector } from "./property-inspector.tsx";
 import { History } from "./history.tsx";
 import { HoldingsSheet } from "./holdings.tsx";
 import { AuctionPanel, BuildSheet, DebtBanner, MortgageChoicePanel, MortgageSheet, Overlay, TradeSheet } from "./modals.tsx";
@@ -133,7 +134,7 @@ function GameOverStage({ state, winner, onQuit }: { state: GameState; winner: Ga
       <div style={{ padding: "0 22px 18px", textAlign: "center" }}>
         <p style={{ fontSize: 14, lineHeight: 1.35 }}>
           <strong>{winner?.name ?? "Nobody"}</strong> wins with {money(winner?.cash ?? 0)} in cash and properties valued at{" "}
-           {money(Math.max(0, worth - (winner?.cash ?? 0)))}.
+          {money(Math.max(0, worth - (winner?.cash ?? 0)))}.
         </p>
         <ol style={{ margin: "12px auto 0", maxWidth: 270, textAlign: "left", fontSize: 12, lineHeight: 1.5 }}>
           {[...state.players]
@@ -199,9 +200,12 @@ export function Table({
   const [shaking, setShaking] = useState(false);
   const [phoneLog, setPhoneLog] = useState(false);
   const [introOpen, setIntroOpen] = useState(true);
+  const [inspecting, setInspecting] = useState<number | null>(null);
   const botTimer = useRef<number | null>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => { if (sheet) setInspecting(null); }, [sheet]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 250);
@@ -274,6 +278,8 @@ export function Table({
   }
   function inspectSpace(id: number) {
     setIntroOpen(false);
+    setInspecting(isOwnable(SPACES[id]!) ? id : null);
+    setSheet(null);
     setSelected(id);
     window.requestAnimationFrame(() => {
       if (!window.matchMedia("(max-width: 1024px)").matches) return;
@@ -290,6 +296,7 @@ export function Table({
   function roll() {
     if (busy || !legal.some((a) => a.type === "roll" || a.type === "jail_roll")) return;
     setIntroOpen(false);
+    setInspecting(null);
     setSheet(null);
     setSelected(null);
     setShaking(true);
@@ -301,6 +308,7 @@ export function Table({
   function endTurn() {
     if (busy || !legal.some((a) => a.type === "end_turn")) return;
     setIntroOpen(false);
+    setInspecting(null);
     setSheet(null);
     setSelected(null);
     send({ type: "end_turn" });
@@ -332,7 +340,7 @@ export function Table({
           state={state}
           playerId={acting}
           onPick={(id) => {
-            setSelected(id);
+            inspectSpace(id);
             setSheet(null);
           }}
           onClose={() => setSheet(null)}
@@ -387,6 +395,8 @@ export function Table({
           <p style={{ fontSize: 13 }}>
             {state.players.find((p) => p.id === state.trade!.fromId)?.name} offered a deal.
           </p>
+          <p className="mt-2 text-sm">You receive {money(state.trade.offerCash)}, {state.trade.offerProps.length} deeds, {state.trade.offerJailCards ?? 0} jail-free cards.</p>
+          <p className="mt-1 text-sm">You give {money(state.trade.requestCash)}, {state.trade.requestProps.length} deeds, {state.trade.requestJailCards ?? 0} jail-free cards.</p>
           <div style={{ marginTop: 14, display: "flex", gap: 8, justifyContent: "center" }}>
             <button type="button" className="classic-btn classic-btn--green" onClick={() => send({ type: "respond_trade", accept: true })}>
               Accept
@@ -485,9 +495,7 @@ export function Table({
     stage = (
       <div className="classic-stage-window classic-stage-window--sale">
         <h2 className="classic-stage-title">Title Deed</h2>
-        <div className="classic-sale-deed">
-          <Deed state={state} spaceId={selected} onClose={() => setSelected(null)} />
-        </div>
+        <div className="classic-sale-deed"><Deed state={state} spaceId={selected} onClose={() => setSelected(null)} /></div>
         {(canRoll || canEnd) && turnIsMine ? (
           <div className="classic-sale-actions">
             {canRoll ? (
@@ -536,6 +544,14 @@ export function Table({
     );
   }
 
+  // The richer document is opt-in inspection only. Automatic landing selection,
+  // purchase prompts and normal turn stages retain their existing presentation.
+  if (inspecting != null && state.phase !== "game_over") {
+    stage = <div className="classic-stage-window classic-stage-window--inspector">
+      <PropertyInspector state={state} spaceId={inspecting} actorId={acting} onBuild={(spaceId) => send({ type: "build", spaceId })} onSelect={inspectSpace} onClose={() => { setInspecting(null); setSelected(null); }} loading={busy} />
+    </div>;
+  }
+
   const shotLeft = state.turnDeadline ? Math.max(0, state.turnDeadline - now) : 0;
   const shotPct = state.turnDeadline ? Math.min(100, (shotLeft / SHOT_CLOCK_MS) * 100) : 0;
 
@@ -566,8 +582,8 @@ export function Table({
         />
 
         <div className="classic-board-frame">
-          <BoardViewport selected={selected} focusSpace={state.players[state.currentPlayerIndex]?.position ?? 0} onSelect={inspectSpace}>
-            <Board state={state} displayed={displayed} selected={selected} onSelect={inspectSpace} />
+          <BoardViewport selected={inspecting ?? selected} focusSpace={state.players[state.currentPlayerIndex]?.position ?? 0} onSelect={inspectSpace}>
+            <Board state={state} displayed={displayed} selected={inspecting ?? selected} onSelect={inspectSpace} />
           </BoardViewport>
 
           {state.turnDeadline ? (

@@ -852,6 +852,91 @@ describe("ownership, controlled events and obligation recovery", () => {
   });
 });
 
+describe("trading Get Out of Jail Free cards", () => {
+  function withCards() {
+    let g = startMany(["a", "b", "c"]);
+    // Exercise the real draw path: held cards must leave their source decks.
+    g.players[0]!.position = 4;
+    g.chanceDeck = ["ch-goojf", ...g.chanceDeck.filter((id) => id !== "ch-goojf")];
+    g = act(g, { type: "roll" }, "a", [1, 2]);
+    g = act(g, { type: "acknowledge_card" }, "a");
+    g.currentPlayerIndex = 1;
+    g.phase = "awaiting_roll";
+    g.chestDeck = ["cc-goojf", ...g.chestDeck.filter((id) => id !== "cc-goojf")];
+    g = act(g, { type: "roll" }, "b", [1, 1]);
+    g = act(g, { type: "acknowledge_card" }, "b");
+    g.currentPlayerIndex = 0;
+    g.extraRoll = false;
+    g.phase = "awaiting_roll";
+    return g;
+  }
+  const offer: Extract<Action, { type: "propose_trade" }> = { type: "propose_trade", toId: "b", offerCash: 0, offerProps: [], requestCash: 50, requestProps: [], offerJailCards: 1, requestJailCards: 0 };
+
+  it("transfers held cards for match cash once and returns the exact origin on use", () => {
+    let g = withCards();
+    g = act(g, offer, "a");
+    g = act(g, { type: "respond_trade", accept: true }, "b");
+    assert.equal(g.players[0]!.cash, 1550);
+    assert.equal(g.players[1]!.cash, 1450);
+    assert.deepEqual(g.players[0]!.jailFreeFrom, []);
+    assert.deepEqual(g.players[1]!.jailFreeFrom, ["chest", "chance"]);
+    assert.equal(g.players[1]!.jailFreeCards, 2);
+    assert.ok(!g.chanceDeck.includes("ch-goojf"));
+    assert.ok(!g.chestDeck.includes("cc-goojf"));
+    const replay = reduce(g, { type: "respond_trade", accept: true }, ctx("b"));
+    assert.equal(replay.ok, false);
+    assert.strictEqual(replay.state, g);
+    g.currentPlayerIndex = 1;
+    g.phase = "jail_turn";
+    g.players[1]!.inJail = true;
+    g = act(g, { type: "jail_use_card" }, "b");
+    assert.equal(g.chanceDeck.filter((id) => id === "ch-goojf").length, 1);
+    assert.ok(!g.chestDeck.includes("cc-goojf"));
+    assert.deepEqual(g.players[1]!.jailFreeFrom, ["chest"]);
+  });
+
+  it("exchanges both cards simultaneously without returning the just-received card", () => {
+    let g = withCards();
+    g = act(g, { ...offer, requestCash: 0, requestJailCards: 1 }, "a");
+    g = act(g, { type: "respond_trade", accept: true }, "b");
+    assert.deepEqual(g.players[0]!.jailFreeFrom, ["chest"]);
+    assert.deepEqual(g.players[1]!.jailFreeFrom, ["chance"]);
+    assert.equal(g.players.reduce((sum, p) => sum + p.jailFreeCards, 0), 2);
+    assert.ok(!g.chanceDeck.includes("ch-goojf"));
+    assert.ok(!g.chestDeck.includes("cc-goojf"));
+  });
+
+  it("declining, cancellation, unavailable counts and stale holdings never transfer cards or cash", () => {
+    const initial = withCards();
+    for (const end of ["decline", "cancel"] as const) {
+      let g = act(initial, offer, "a");
+      g = end === "decline" ? act(g, { type: "respond_trade", accept: false }, "b") : act(g, { type: "cancel_trade" }, "a");
+      assert.deepEqual(g.players.map((p) => p.jailFreeFrom), initial.players.map((p) => p.jailFreeFrom));
+      assert.deepEqual(g.players.map((p) => p.cash), initial.players.map((p) => p.cash));
+    }
+    for (const count of [-1, 0.5, NaN, 2, 3]) assert.equal(reduce(initial, { ...offer, offerJailCards: count }, ctx("a")).ok, false);
+    const proposed = act(initial, offer, "a");
+    proposed.players[0]!.jailFreeCards = 0;
+    proposed.players[0]!.jailFreeFrom = [];
+    const rejected = reduce(proposed, { type: "respond_trade", accept: true }, ctx("b"));
+    assert.equal(rejected.ok, false);
+    assert.strictEqual(rejected.state, proposed);
+    assert.equal(proposed.players[1]!.cash, 1500);
+  });
+
+  it("does not invent missing legacy provenance or let bots give away cards as valueless", () => {
+    const initial = withCards();
+    const legacy = structuredClone(initial);
+    delete legacy.players[0]!.jailFreeFrom;
+    assert.equal(reduce(legacy, offer, ctx("a")).ok, false);
+    let cashOnly = act(legacy, { ...offer, offerJailCards: 0 }, "a");
+    cashOnly = act(cashOnly, { type: "respond_trade", accept: true }, "b");
+    assert.equal(cashOnly.players[0]!.jailFreeCards, 1);
+    const steal = act(initial, { ...offer, offerJailCards: 0, requestCash: 0, requestJailCards: 1 }, "a");
+    assert.deepEqual(chooseAction(steal, "b"), { type: "respond_trade", accept: false });
+  });
+});
+
 function startMany(ids: string[]): GameState {
   const tokens = ["hat", "car", "dog", "cat"] as const;
   const r = reduce(

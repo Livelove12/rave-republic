@@ -3504,6 +3504,8 @@
   opacity: 0.48;
 }
 
+.classic-holdings-income { padding: 0 4px 4px; font-size: 11px; line-height: 1.3; color: inherit; }
+
 .classic-mobile-actions .classic-btn.is-on {
   background: linear-gradient(180deg, #d8f7cf, #8fce79 48%, #6fb95d 52%, #b9e8a8);
   color: #17380f;

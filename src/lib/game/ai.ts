@@ -83,8 +83,9 @@ export function chooseAction(g: GameState, actorId: string): Action | null {
   const accept = legal.find((a) => a.type === "respond_trade" && a.accept);
   const decline = legal.find((a) => a.type === "respond_trade" && !a.accept);
   if (accept && decline && g.trade) {
-    const incoming = g.trade.offerCash + g.trade.offerProps.reduce((s, id) => s + (SPACES[id]?.price ?? 0), 0);
-    const outgoing = g.trade.requestCash + g.trade.requestProps.reduce((s, id) => s + (SPACES[id]?.price ?? 0), 0);
+    const cardValue = g.houseRules.bail ?? 50;
+    const incoming = g.trade.offerCash + g.trade.offerProps.reduce((s, id) => s + (SPACES[id]?.price ?? 0), 0) + (g.trade.offerJailCards ?? 0) * cardValue;
+    const outgoing = g.trade.requestCash + g.trade.requestProps.reduce((s, id) => s + (SPACES[id]?.price ?? 0), 0) + (g.trade.requestJailCards ?? 0) * cardValue;
     return incoming >= outgoing ? accept : decline;
   }
   if (pick(legal, "cancel_trade")) return { type: "cancel_trade" };

@@ -28,6 +28,7 @@ function Card({
   const space = SPACES[id]!;
   const lot = state.lots[id];
   const houses = lot?.houses ?? 0;
+  const income = state.propertyHistory?.spaces[id];
   const status =
     houses >= 5 ? "Hotel" : houses > 0 ? `${houses} house${houses === 1 ? "" : "s"}` : space.color ? "No houses" : "Owned";
   return (
@@ -40,6 +41,7 @@ function Card({
       <span className="classic-holdings-card-band" style={{ background: band }} />
       <span className="classic-holdings-card-name">{shortName(space.name)}</span>
       <span className="classic-holdings-card-price">{money(space.price ?? 0)}</span>
+      <span className="classic-holdings-income">{income ? `${money(income.rentCollected)} ${state.propertyHistory?.fromStart ? "match rent" : "recorded rent"}` : "Rent not tracked"}</span>
       <span className="classic-holdings-card-foot">
         {lot?.mortgaged ? "Mortgaged" : status}
       </span>
