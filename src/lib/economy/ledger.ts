@@ -89,6 +89,8 @@ export function settleWinnerTakeAll(
   if (winnerStake === undefined) throw new Error("Winner must be an entrant");
   const fee = (gross * BigInt(feeBps)) / BPS;
   const payout = gross - fee;
+  // netProfit is reporting only. Seasoned-funds eligibility credits the whole
+  // payout because the returned stake passed through the game as well.
   return Object.freeze({ gross, fee, payout, netProfit: payout > winnerStake ? payout - winnerStake : 0n });
 }
 
@@ -280,12 +282,15 @@ export function claimReward(state: EconomyLedger, id: string, beneficiary: strin
     claims: state.claims.map((c) => c.id === id ? { ...c, claimed: true } : c) });
 }
 
-/** Net-profit eligibility is a restriction on available funds, not another asset.
- * Withdrawal/spend callers must consume the eligible portion they remove. */
-export function eligibleWinnings(available: bigint, existing: bigint, netProfit: bigint): bigint {
+/** Seasoned-funds eligibility is a restriction on available funds, not another
+ * asset. Money becomes eligible only by passing through a settled match: the
+ * settled payout (returned stake plus profit) is what was actually played.
+ * A deposit that never entered a settled game stays ineligible. Callers must
+ * consume the eligible portion they remove. */
+export function seasonedFunds(available: bigint, existing: bigint, settledPayout: bigint): bigint {
   amount(available);
   amount(existing);
-  amount(netProfit);
-  const eligible = existing + netProfit;
-  return eligible < available ? eligible : available;
+  amount(settledPayout);
+  const seasoned = existing + settledPayout;
+  return seasoned < available ? seasoned : available;
 }

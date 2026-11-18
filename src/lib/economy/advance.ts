@@ -1,9 +1,9 @@
-import { UNLOCKS } from "./unlocks.ts";
+import { OVERDRAFT_POLICY } from "./overdraft.ts";
 
 export const PROTOCOL_ADVANCE = {
   id: "protocol-advance-v1",
   maxBps: 2000, // 20% of spendable GC
-  feeBps: 800, // 8% fee on principal
+  feeBps: Number(OVERDRAFT_POLICY.interestBps), // practice simulation only
   mmPerGc: 1, // extra starting MM = principal (engine does not know GC)
 } as const;
 
@@ -28,7 +28,6 @@ function feeOn(principal: number): number {
 /** Floor principal to integer GC. Fee = floor(principal * feeBps / 10000). */
 export function quoteAdvance(gc: number, locked: number, borrowed: number): AdvanceQuote {
   if (borrowed > 0) return { ok: false, error: "Advance already open" };
-  if (gc < UNLOCKS.borrow) return { ok: false, error: "Advance unlocks at 1,000 GC" };
 
   const spendable = spendableGc(gc, locked);
   let principal = Math.floor((spendable * PROTOCOL_ADVANCE.maxBps) / 10_000);

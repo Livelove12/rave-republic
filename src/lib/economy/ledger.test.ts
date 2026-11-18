@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { ECONOMY_POLICY } from "./policy.ts";
 import { allocateRevenue, reserveForSupply, nextCheckpoint, settleWinnerTakeAll,
   createLedger, receiveRevenue, receiveBankCapital, accrueEpoch, assignClaim,
-  claimReward, eligibleWinnings, allocateBankRewards, approveBankExpense,
+  claimReward, seasonedFunds, allocateBankRewards, approveBankExpense,
   recordBankExpensePayment } from "./ledger.ts";
 import type { EconomyLedger, FundedRevenueReceipt } from "./ledger.ts";
 
@@ -156,14 +156,18 @@ test("claims use funded accrued pool liabilities exactly once, with atomic failu
   for (const s of [base, assigned, claimed]) assertBacked(s);
 });
 
-test("eligibility excludes returned stake and never exceeds available backing", () => {
+test("only money that passed through a settled match becomes seasoned, capped by available backing", () => {
   const settled = settleWinnerTakeAll(entries, "a", 500);
-  assert.equal(eligibleWinnings(settled.payout, 0n, settled.netProfit), 90n);
-  assert.equal(eligibleWinnings(50n, 10n, 90n), 50n);
-  assert.equal(eligibleWinnings(0n, 10n, 90n), 0n);
-  assert.throws(() => eligibleWinnings(-1n, 0n, 0n));
-  assert.throws(() => eligibleWinnings(1n, -1n, 0n));
-  assert.throws(() => eligibleWinnings(1n, 0n, -1n));
+  // The winner receives 190: 100 returned stake plus 90 profit. All of it was
+  // played, so all of it is seasoned. Profit alone is not the gate.
+  assert.equal(seasonedFunds(settled.payout, 0n, settled.payout), 190n);
+  assert.equal(seasonedFunds(50n, 10n, 190n), 50n);
+  assert.equal(seasonedFunds(0n, 10n, 190n), 0n);
+  // A fresh deposit that never entered a settled match stays unseasoned.
+  assert.equal(seasonedFunds(500n, 0n, 0n), 0n);
+  assert.throws(() => seasonedFunds(-1n, 0n, 0n));
+  assert.throws(() => seasonedFunds(1n, -1n, 0n));
+  assert.throws(() => seasonedFunds(1n, 0n, -1n));
 });
 
 test("gross Bank 40 less approved expenses 10 yields net 30 before class subdivision", () => {

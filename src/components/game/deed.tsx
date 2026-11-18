@@ -57,6 +57,7 @@ export function Deed({
   }
   const lot = state.lots[space.id];
   const owner = lot?.ownerId ? playerById(state, lot.ownerId) : undefined;
+  const houses = lot?.houses ?? 0;
   const { background, dark } = headerFor(space);
   const hasActions = Boolean((canBuy && space.price != null) || canAuction || onClose);
 
@@ -70,7 +71,7 @@ export function Deed({
       <div className="classic-deed-body">
         {space.kind === "property" && space.rents && (
           <div className="classic-deed-rents">
-            <div className="classic-deed-row">
+            <div className={`classic-deed-row ${houses === 0 ? "is-current" : ""}`}>
               <span>Rent</span>
               <span className="is-money">{money(space.rents[0])}</span>
             </div>
@@ -78,12 +79,15 @@ export function Deed({
               <span>With color set</span>
               <span className="is-money">{money(space.rents[0] * 2)}</span>
             </div>
-            {["With 1 House", "With 2 Houses", "With 3 Houses", "With 4 Houses", "With HOTEL"].map((label, i) => (
-              <div key={label} className="classic-deed-row">
-                <span>{label}</span>
-                <span className="is-money">{money(space.rents![i + 1] ?? 0)}</span>
-              </div>
-            ))}
+            {["With 1 House", "With 2 Houses", "With 3 Houses", "With 4 Houses", "With HOTEL"].map((label, i) => {
+              const current = houses >= 5 ? i === 4 : houses === i + 1;
+              return (
+                <div key={label} className={`classic-deed-row ${current ? "is-current" : ""}`}>
+                  <span>{label}</span>
+                  <span className="is-money">{money(space.rents![i + 1] ?? 0)}</span>
+                </div>
+              );
+            })}
             <div className="classic-deed-row">
               <span>Mortgage Value</span>
               <span className="is-money">{money(mortgageValue(space))}</span>

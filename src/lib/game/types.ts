@@ -112,6 +112,9 @@ export interface TradeState {
   offerProps: number[];
   requestCash: number;
   requestProps: number[];
+  offerJailCards?: number;
+  requestJailCards?: number;
+  returnPhase?: "awaiting_roll" | "jail_turn" | "post_move";
 }
 
 export interface PendingDebt {
@@ -119,6 +122,23 @@ export interface PendingDebt {
   amount: number;
   creditorId: string | "bank" | "pot" | "split";
   reason: string;
+  /** Rent provenance only; card/tax/jail obligations never earn a deed income. */
+  spaceId?: number;
+}
+
+export type PropertyActivity = { id: number; at: number } & (
+  | { kind: "rent"; amount: number; fromId: string; toId: string; fromName: string; toName: string; recovered: boolean }
+  | { kind: "owner"; fromId: string | null; toId: string | null; fromName: string; toName: string; via: Action["type"] }
+  | { kind: "buildings"; before: number; after: number }
+  | { kind: "mortgage"; mortgaged: boolean }
+);
+
+export interface PropertyHistory {
+  /** Each new match resets this entire structure, independently of accounts. */
+  trackingSince: number;
+  fromStart: boolean;
+  nextId: number;
+  spaces: Record<number, { rentCollected: number; paymentCount: number; activity: PropertyActivity[] }>;
 }
 
 export interface MortgageChoice {
@@ -171,11 +191,15 @@ export interface LogEntry {
 }
 
 export interface GameState {
+  /** Monotonic reducer revision, including social actions; older saves start at zero. */
+  revision?: number;
+  insights?: import("./match-insights.ts").MatchInsights;
   version: 1;
   phase: GamePhase;
   players: Player[];
   currentPlayerIndex: number;
   lots: Array<Lot | null>;
+  propertyHistory?: PropertyHistory;
   doublesCount: number;
   extraRoll: boolean;
   lastDice: [number, number] | null;
@@ -215,6 +239,8 @@ export interface GameState {
   eliminationPlayerId?: string | null;
   /** Mortgaged deeds the new owner must keep, lift, or surrender. */
   mortgageQueue?: MortgageChoice[];
+  /** Resume the interrupted trade phase after inherited mortgage choices/auctions. */
+  managementReturnPhase?: "awaiting_roll" | "jail_turn" | "post_move";
   /** Epoch ms when the current decision times out. */
   turnDeadline?: number | null;
   /** Completed turns. Used when a turn limit is set. */
@@ -224,6 +250,7 @@ export interface GameState {
 }
 
 export type Action =
+  | { type: "react"; reaction: import("./match-insights.ts").Reaction }
   | {
       type: "start";
       players: Array<
@@ -252,7 +279,7 @@ export type Action =
   | { type: "sell_building"; spaceId: number }
   | { type: "mortgage"; spaceId: number }
   | { type: "unmortgage"; spaceId: number }
-  | { type: "propose_trade"; toId: string; offerCash: number; offerProps: number[]; requestCash: number; requestProps: number[] }
+  | { type: "propose_trade"; toId: string; offerCash: number; offerProps: number[]; requestCash: number; requestProps: number[]; offerJailCards?: number; requestJailCards?: number }
   | { type: "respond_trade"; accept: boolean }
   | { type: "cancel_trade" }
   | { type: "end_turn" }

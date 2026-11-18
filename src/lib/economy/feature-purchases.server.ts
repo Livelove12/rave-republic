@@ -24,7 +24,7 @@ export async function reserveFeaturePurchase(sql: Sql, userId: string, input: {
   const [feature] = await sql<{ price: string }>`select price::text from economy_feature_catalog where feature_id=${input.featureId} and configuration_version=${input.configurationVersion} and enabled=true for share`;
   if (!feature) throw new Error("Feature or reviewed price is unavailable");
   const cost = BigInt(feature.price);
-  if (cost <= 0n || cost > BigInt(balance.available) || cost > BigInt(balance.eligible)) throw new Error("Insufficient eligible net winnings");
+  if (cost <= 0n || cost > BigInt(balance.available) || cost > BigInt(balance.eligible)) throw new Error("Insufficient played-through funds");
   const [wallet] = await sql<{ pubkey: string }>`select pubkey from verified_wallets where user_id=${userId} for share`;
   if (!wallet) throw new Error("Verified linked wallet required");
   await sql`update economy_accounts set available=available-${feature.price}::numeric,eligible_winnings=eligible_winnings-${feature.price}::numeric,reserved=reserved+${feature.price}::numeric where user_id=${userId}`;

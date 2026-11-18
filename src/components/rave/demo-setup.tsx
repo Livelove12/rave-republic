@@ -27,7 +27,7 @@ const SKILLS: Array<{ id: BotSkill; label: string }> = [
   { id: "tycoon", label: "Tycoon" },
 ];
 
-const NAMES = ["Player", "Race Car", "Dog", "Top Hat"];
+const NAMES = ["Player", "Race Car", "Dog", "Top Hat", "Cat"];
 
 function freshSeat(index: number, taken: TokenId[]): DemoSeat {
   const token = TOKENS.find((t) => !taken.includes(t)) ?? TOKENS[index % TOKENS.length]!;
@@ -67,7 +67,7 @@ export function DemoSetup({ onBack, onPlay, onlineFirst = false }: { onBack: () 
   }
 
   function addSeat() {
-    if (seats.length >= 4) return;
+    if (seats.length >= 5) return;
     setSeats((rows) => [...rows, freshSeat(rows.length, rows.map((r) => r.token))]);
     setSelected(seats.length);
   }
@@ -92,7 +92,7 @@ export function DemoSetup({ onBack, onPlay, onlineFirst = false }: { onBack: () 
         </header>
 
         <main className="classic-setup-main">
-          <div className="classic-setup-grid" style={{ "--seat-count": seats.length } as CSSProperties}>
+          <div className="classic-setup-grid" data-seats={seats.length} style={{ "--seat-count": seats.length } as CSSProperties}>
             {seats.map((row, i) => {
               const active = selected === i;
               return (
@@ -231,7 +231,7 @@ export function DemoSetup({ onBack, onPlay, onlineFirst = false }: { onBack: () 
           <ClassicButton onClick={() => setRulesOpen(true)}>Rules</ClassicButton>
           <span className="classic-setup-footspace" />
           <ClassicButton onClick={() => setInviteOpen(true)}>Friends</ClassicButton>
-          <ClassicButton onClick={addSeat} disabled={seats.length >= 4}>
+          <ClassicButton onClick={addSeat} disabled={seats.length >= 5}>
             Add Player
           </ClassicButton>
           <ClassicButton variant="green" onClick={play}>

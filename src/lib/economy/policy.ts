@@ -17,6 +17,20 @@ export const ECONOMY_POLICY = {
   tokenTransactionsEnabled: false,
 } as const;
 
+/** Per-pool, per-player card earning multiplier, in basis points.
+ * A player holding 1–2 cards in a pool earns the full equal share. At 3+ cards
+ * the first three earn 95% of their share and every card from the 4th onward
+ * earns a flat 98%. Pools are counted separately: three Apex plus one Mayor is
+ * an Apex group of three and a Mayor group of one. The unearned remainder stays
+ * reserved in that pool; no other player's share is reduced.
+ */
+export function cardEarningBps(index: number, cards: number): number {
+  if (!Number.isSafeInteger(index) || !Number.isSafeInteger(cards) || cards < 1 || index < 0 || index >= cards)
+    throw new Error("Invalid card earning position");
+  if (cards < 3) return 10_000;
+  return index < 3 ? 9_500 : 9_800;
+}
+
 export type RevenuePool = keyof typeof ECONOMY_POLICY.revenueBps;
 export type BankClass = keyof typeof ECONOMY_POLICY.bank;
 export type RevenueAllocation = Record<RevenuePool, bigint> & { remainder: bigint };

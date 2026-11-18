@@ -25,5 +25,8 @@ it("reports the missing real escrow adapter rather than claiming to pay users", 
   assert.equal((await response.json()).enabled, false);
   const adapters = paymentAdapters();
   assert.equal(adapters.asset, null);
+  assert.equal(adapters.overdrafts?.enabled, false);
+  assert.equal(adapters.overdrafts?.onchainIdempotency, false);
+  await assert.rejects(adapters.overdrafts!.submit({ operationId: "x", userId: "x", matchId: "x", principal: "1", signature: null }), /token mint/);
   await assert.rejects(adapters.submitWithdrawal({ operationId: "x", userId: "x", amount: "1", destination: "x", signature: null }), /token mint/);
 });

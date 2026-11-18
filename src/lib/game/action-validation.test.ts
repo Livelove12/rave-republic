@@ -37,6 +37,16 @@ test("malformed and unsafe economic inputs fail closed", () => {
   assert.equal(actionSchema.safeParse({ type: "propose_trade", toId: "p2", offerCash: 0, requestCash: 0, offerProps: [1, 1], requestProps: [] }).success, false);
 });
 
+test("jail-card trade counts are bounded, but clients cannot choose origins or inject deed earnings", () => {
+  const trade = { type: "propose_trade", toId: "p2", offerCash: 0, requestCash: 0, offerProps: [], requestProps: [], offerJailCards: 1, requestJailCards: 2 };
+  assert.deepEqual(actionSchema.parse(trade), trade);
+  for (const count of [-1, 0.5, 3, NaN, "1"]) {
+    assert.equal(actionSchema.safeParse({ ...trade, offerJailCards: count }).success, false);
+    assert.equal(actionSchema.safeParse({ ...trade, requestJailCards: count }).success, false);
+  }
+  for (const key of ["jailFreeFrom", "offerCardOrigins", "propertyHistory", "rentCollected"]) assert.equal(actionSchema.safeParse({ ...trade, [key]: [] }).success, false);
+});
+
 test("play and bot requests require UUID identities and independent integer revisions", () => {
   assert.deepEqual(matchRequestSchema.parse(envelope), envelope);
   for (const expectedRevision of [-1, 0.5, "0", Infinity]) assert.equal(matchRequestSchema.safeParse({ ...envelope, expectedRevision }).success, false);

@@ -7,14 +7,14 @@ import { emptyLobby, reduce } from "../game/engine.ts";
 import { SPL_TOKEN_PROGRAM, verifyFinalizedSplMovement, type WagerRpc } from "../solana/helius-wagers.server.ts";
 import { readWagerPrice, validateWagerPrice } from "../solana/wager-prices.server.ts";
 import { exactTokenAtoms, parseUsd, displayUsd } from "./wager-values.ts";
-import { acceptWagerDeposit, assertWagerRoomFunded, cancelWagerRoom, configureRoomWager, issueWagerQuote, processWagerRefunds, wagerStartingPlayers,
+import { acceptWagerDeposit, assertWagerRoomFunded, cancelWagerRoom, configureRoomWager, issueWagerQuote, processWagerRefunds, supportedWagerTokens, wagerStartingPlayers,
   type ApprovedWagerToken, type VerifiedWagerDeposit, type WagerAdapters, type WagerQuote } from "./wagers.server.ts";
 
 const NOW = 1_800_000_000_000;
 const alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 const address = (n: number) => "1".repeat(31) + alphabet[n];
 const signature = (n: number) => "1".repeat(63) + alphabet[n];
-const tokens: ApprovedWagerToken[] = ["RR", "PP", "USDT"].map((symbol, i) => ({ network: "mainnet-beta", mint: address(i + 1), version: "v1", symbol, decimals: 6, token_program: SPL_TOKEN_PROGRAM }));
+const tokens: ApprovedWagerToken[] = ["RR", "PP", "USDT"].map((symbol, i) => ({ network: "mainnet-beta", mint: address(i + 1), version: "v1", symbol, decimals: 6, token_program: SPL_TOKEN_PROGRAM, house: false }));
 const users = ["alice", "bob", "carol"];
 const pawns = ["hat", "car", "dog"] as const;
 const rates = [{ numerator: "1", denominator: "5" }, { numerator: "1", denominator: "20" }, { numerator: "1", denominator: "1" }];
@@ -48,10 +48,11 @@ async function setup(limit = 3) {
     CREATE TABLE room_seats(room_id text,user_id text,is_bot boolean,seat integer,token text,name text,extra_mm integer DEFAULT 0,advance_principal integer DEFAULT 0,PRIMARY KEY(room_id,user_id));
     CREATE TABLE verified_wallets(user_id text PRIMARY KEY,pubkey text UNIQUE);`);
   const migration = await readFile(new URL("../../../migrations/0011_multi_token_wagers.sql", import.meta.url), "utf8");
-  await db.exec(migration); await db.exec(migration);
+  const ordering = await readFile(new URL("../../../migrations/0015_wager_token_display_order.sql", import.meta.url), "utf8");
+  await db.exec(migration); await db.exec(migration); await db.exec(ordering); await db.exec(ordering);
   const sql = sqlFor(db);
   await sql.query("INSERT INTO rooms(id,creator_id,status,expiry_at,player_limit) VALUES ('ROOM','alice','open',$1,$2),('OTHER','alice','open',$1,$2)", [new Date(NOW + 300_000).toISOString(), limit]);
-  for (const token of tokens) await sql.query("INSERT INTO wager_supported_tokens VALUES ($1,$2,$3,$4,$5,$6,true)", [token.network, token.mint, token.version, token.symbol, token.decimals, token.token_program]);
+  for (const token of tokens) await sql.query("INSERT INTO wager_supported_tokens(network,mint,version,symbol,decimals,token_program,approved) VALUES ($1,$2,$3,$4,$5,$6,true)", [token.network, token.mint, token.version, token.symbol, token.decimals, token.token_program]);
   for (let i = 0; i < users.length; i++) await sql.query("INSERT INTO verified_wallets VALUES ($1,$2)", [users[i], address(i + 10)]);
   const transactions = new Map<string, WagerQuote>();
   let reads = 0;
@@ -272,4 +273,23 @@ test("Jupiter pricing preserves exact decimal bytes and Helius corroborates mint
   await assert.rejects(readWagerPrice(token, rpc, NOW, { apiKey: "test-only", fetcher: (async () => new Response("Unavailable", { status: 503 })) as typeof fetch }), /unavailable/);
   await assert.rejects(readWagerPrice(token, (async (method: string, params: unknown[]) => method === "getGenesisHash" ? "wrong-chain" : rpc(method, params)) as WagerRpc, NOW, { apiKey: "test-only" }), /network mismatch/);
   await assert.rejects(readWagerPrice(token, rpc, NOW, { apiKey: "test-only", fetcher: (async () => new Response(`{"${token.mint}":{"usdPrice":0.2,"blockId":100,"decimals":9}}`)) as typeof fetch }), /no reliable/);
+});
+
+test("accepted-token dropdown is house first, then USDT, then USDC", async () => {
+  const db = new PGlite();
+  try {
+    const sql = sqlFor(db);
+    await db.exec(`CREATE TABLE rooms(id text PRIMARY KEY,creator_id text,status text,entry_gc integer DEFAULT 0,vault_gc integer DEFAULT 0,expiry_at timestamptz,player_limit integer);
+      CREATE TABLE matches(id text PRIMARY KEY,room_id text);`);
+    await db.exec(await readFile(new URL("../../../migrations/0011_multi_token_wagers.sql", import.meta.url), "utf8"));
+    await db.exec(await readFile(new URL("../../../migrations/0015_wager_token_display_order.sql", import.meta.url), "utf8"));
+    const insert = (mint: string, symbol: string, house: boolean, sort: number) =>
+      sql.query("INSERT INTO wager_supported_tokens(network,mint,version,symbol,decimals,token_program,approved,house,sort_order) VALUES ($1,$2,$3,$4,$5,$6,true,$7,$8)", ["mainnet-beta", mint, "v1", symbol, 6, SPL_TOKEN_PROGRAM, house, sort]);
+    // Deliberately inserted out of display order.
+    await insert(address(1), "USDC", false, 20);
+    await insert(address(2), "USDT", false, 10);
+    await insert(address(3), "HOUSE", true, 0);
+    assert.deepEqual((await supportedWagerTokens(sql, "mainnet-beta")).map(t => t.symbol), ["HOUSE", "USDT", "USDC"]);
+    assert.equal((await supportedWagerTokens(sql, "mainnet-beta"))[0]!.house, true);
+  } finally { await db.close(); }
 });

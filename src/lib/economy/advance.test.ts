@@ -9,21 +9,21 @@ import {
 } from "./advance.ts";
 
 describe("gc advance", () => {
-  it("quotes 20% of 5000 GC with an 8% fee", () => {
+  it("quotes 20% of 5000 practice GC with 2% interest", () => {
     const q = quoteAdvance(5000, 0, 0);
     assert.equal(q.ok, true);
     if (!q.ok) return;
     assert.equal(q.principal, 1000);
-    assert.equal(q.fee, 80);
+    assert.equal(q.fee, 20);
     assert.equal(q.extraMm, 1000);
-    assert.equal(q.totalLock, 1080);
+    assert.equal(q.totalLock, 1020);
   });
 
-  it("rejects quotes below the 1,000 GC unlock", () => {
+  it("has no balance unlock threshold", () => {
     const q = quoteAdvance(999, 0, 0);
-    assert.equal(q.ok, false);
-    if (q.ok) return;
-    assert.equal(q.error, "Advance unlocks at 1,000 GC");
+    assert.equal(q.ok, true);
+    if (!q.ok) return;
+    assert.equal(q.principal, 199);
   });
 
   it("rejects a second advance while one is open", () => {
@@ -33,14 +33,14 @@ describe("gc advance", () => {
     assert.equal(q.error, "Advance already open");
   });
 
-  it("quotes 200 principal and 16 fee on 1000 spendable GC", () => {
+  it("quotes 200 principal and 4 interest on 1000 spendable GC", () => {
     const q = quoteAdvance(1000, 0, 0);
     assert.equal(q.ok, true);
     if (!q.ok) return;
     assert.equal(q.principal, 200);
-    assert.equal(q.fee, 16);
+    assert.equal(q.fee, 4);
     assert.equal(q.extraMm, 200);
-    assert.equal(q.totalLock, 216);
+    assert.equal(q.totalLock, 204);
   });
 
   it("locks principal+fee on take and restores on settle without minting", () => {
@@ -50,11 +50,11 @@ describe("gc advance", () => {
     if (!q.ok) return;
     const taken = applyQuoteToBalances(before, q);
     assert.equal(taken.gc, 5000);
-    assert.equal(taken.locked, 1080);
+    assert.equal(taken.locked, 1020);
     assert.equal(taken.borrowed, 1000);
 
     const settled = settleAdvance(taken, q.principal, q.fee);
-    assert.equal(settled.gc, 3920);
+    assert.equal(settled.gc, 3980);
     assert.equal(settled.locked, 0);
     assert.equal(settled.borrowed, 0);
     assert.ok(settled.gc <= before.gc);
@@ -78,8 +78,8 @@ describe("gc advance", () => {
     assert.equal(q.ok, true);
     if (!q.ok) return;
     assert.equal(q.principal, 800);
-    assert.equal(q.fee, 64);
-    assert.equal(q.totalLock, 864);
+    assert.equal(q.fee, 16);
+    assert.equal(q.totalLock, 816);
   });
 
   it("errors when nothing is spendable", () => {

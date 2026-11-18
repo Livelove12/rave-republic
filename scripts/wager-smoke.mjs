@@ -25,13 +25,13 @@ try {
       document.body.append(mount);
       createRoot(mount).render(React.createElement(WagerEntry, { room: {
         id: "FIXTURE", status: "open", wager: { entryUsd: "$10.00", startingBalanceUsd: "$1500.00", network: "mainnet-beta",
-          tokens: ["RR", "PP", "USDT"].map((symbol, i) => ({ network: "mainnet-beta", mint: "1".repeat(31) + String(i + 2), version: "test-only", symbol, decimals: 6, token_program: "test-only" })), deposit: null },
+          tokens: ["USDT", "USDC"].map((symbol, i) => ({ network: "mainnet-beta", mint: "1".repeat(31) + String(i + 2), version: "test-only", symbol, decimals: 6, token_program: "test-only", house: false })), deposit: null },
       } }));
     });
     const entry = page.getByRole("region", { name: "USD wager entry" });
     await entry.getByRole("heading", { name: "Entry $10.00 per player", exact: true }).waitFor();
-    assert.equal(await entry.getByRole("combobox", { name: "Approved entry token" }).isDisabled(), true);
-    assert.deepEqual(await entry.locator("select option").allTextContents(), ["RR", "PP", "USDT"]);
+    assert.equal(await entry.getByRole("combobox", { name: "Accepted entry token" }).isDisabled(), true);
+    assert.deepEqual(await entry.locator("select option").allTextContents(), ["House token — not yet issued", "USDT", "USDC"]);
     assert.equal(await entry.getByRole("button", { name: "Review $10.00 entry" }).isDisabled(), true);
     assert.match(await entry.innerText(), /\$1500\.00 in virtual Monopoly money/);
     assert.match(await entry.innerText(), /Real entry deposits are disabled/);
@@ -39,7 +39,7 @@ try {
     assert.equal(await entry.evaluate(node => node.scrollWidth > node.clientWidth), false);
     await page.screenshot({ path: new URL(`../screenshots/wager-entry-${width}.png`, import.meta.url).pathname, fullPage: false });
     assert.deepEqual(errors, []);
-    console.log(`PASS ${width}px: USD entry, approved token picker, equal $1500 balance, wallet reuse, disabled financial controls, no overflow/errors`);
+    console.log(`PASS ${width}px: USD entry, house→USDT→USDC picker, equal $1500 balance, wallet reuse, disabled financial controls, no overflow/errors`);
     await page.close();
   }
 } finally { await browser.close(); }

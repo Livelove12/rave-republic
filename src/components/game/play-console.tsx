@@ -1,9 +1,12 @@
 import type { GameState } from "@/lib/game/types.ts";
+import { legalActions } from "@/lib/game/engine.ts";
+import { matchNotice } from "@/lib/game/match-insights.ts";
 import { money } from "@/lib/utils.ts";
 import { useEffect, useState } from "react";
 import { DicePair } from "./dice.tsx";
 import { ClassicLogo } from "./classic/classic-chrome.tsx";
 import { PlayerName } from "./player-name.tsx";
+import { SoundToggle } from "./sound-toggle.tsx";
 import { TokenGlyph } from "./token-glyph.tsx";
 
 function elapsed(from: number, to: number): string {
@@ -30,6 +33,8 @@ export function PlayConsole({
   onMenu,
   onRoll,
   onEnd,
+  onJailPay,
+  onJailCard,
   onBuild,
   onMortgage,
   onTrade,
@@ -51,6 +56,8 @@ export function PlayConsole({
   onMenu: () => void;
   onRoll: () => void;
   onEnd: () => void;
+  onJailPay: () => void;
+  onJailCard: () => void;
   onBuild: () => void;
   onMortgage: () => void;
   onTrade: () => void;
@@ -65,8 +72,11 @@ export function PlayConsole({
 
   const turn = state.players[state.currentPlayerIndex];
   const mine = turn?.id === acting;
-  const line = state.log[state.log.length - 1]?.text ?? "The table is open.";
-  const recent = state.log.slice(-4).reverse();
+  const legal = legalActions(state, acting);
+  const jailPay = legal.some((a) => a.type === "jail_pay");
+  const jailCard = legal.some((a) => a.type === "jail_use_card");
+  const line = matchNotice(state, acting) ?? state.log[0]?.text ?? "The table is open.";
+  const recent = state.log.slice(0, 4);
 
   if (slot === "head") {
     return (
@@ -78,6 +88,7 @@ export function PlayConsole({
             {turn?.inJail ? " · Jail" : ""}
           </span>
           <span className="classic-mobile-clock">{elapsed(state.startedAt, now)}</span>
+          <SoundToggle compact />
           <button type="button" className="classic-btn classic-btn--tiny classic-mobile-menu" onClick={onMenu}>
             Menu
           </button>
@@ -89,6 +100,7 @@ export function PlayConsole({
             return (
               <article
                 key={p.id}
+                data-cash-player={p.id}
                 className={`classic-mobile-player ${active ? "is-active" : ""} ${p.bankrupt ? "is-bankrupt" : ""}`}
               >
                 <div className="classic-mobile-player-top">
@@ -107,7 +119,7 @@ export function PlayConsole({
         </div>
 
         <div className="classic-mobile-ticker">
-          <span>{line}</span>
+          <span role="status">{line}</span>
           {state.lastDice ? <DicePair values={state.lastDice} total={state.lastDiceTotal} shaking={shaking} compact /> : null}
         </div>
       </div>
@@ -129,6 +141,16 @@ export function PlayConsole({
                 End Turn
               </button>
             ) : null}
+            {turn?.inJail && jailPay ? (
+              <button type="button" className="classic-btn" onClick={onJailPay}>
+                Pay $50
+              </button>
+            ) : null}
+            {turn?.inJail && jailCard ? (
+              <button type="button" className="classic-btn" onClick={onJailCard}>
+                Use Card
+              </button>
+            ) : null}
           </div>
         ) : (
           <div className="classic-mobile-action-row">
@@ -148,7 +170,7 @@ export function PlayConsole({
           <button type="button" className="classic-btn" disabled={!canTrade} onClick={onTrade}>
             Trade
           </button>
-          <button type="button" className={`classic-btn ${showLog ? "is-on" : ""}`} onClick={onToggleLog}>
+          <button type="button" className={`classic-btn ${showLog ? "is-on" : ""}`} aria-expanded={showLog} onClick={onToggleLog}>
             History
           </button>
         </div>
@@ -174,7 +196,7 @@ export function PlayConsole({
         )}
 
         <div className="classic-mobile-foot">
-          <span>
+          <span data-cash-bank aria-label="Bank building supply">
             {state.housesBank} houses · {state.hotelsBank} hotels
           </span>
           <span>{money(state.pot || 0)} free parking</span>

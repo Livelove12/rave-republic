@@ -1,4 +1,5 @@
 import type { GameState } from "@/lib/game/types.ts";
+import { matchNotice } from "@/lib/game/match-insights.ts";
 import { useEffect, useRef, useState } from "react";
 
 function clock(from: number, to: number): string {
@@ -9,7 +10,7 @@ function clock(from: number, to: number): string {
   return `${hh}:${mm}:${ss}`;
 }
 
-export function History({ state }: { state: GameState }) {
+export function History({ state, selfId }: { state: GameState; selfId?: string }) {
   const scroller = useRef<HTMLDivElement>(null);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -34,6 +35,7 @@ export function History({ state }: { state: GameState }) {
       </header>
       <div className="classic-history-body">
         <div ref={scroller} className="classic-history-scroll">
+          {selfId && matchNotice(state, selfId) ? <p className="classic-history-row" role="status">{matchNotice(state, selfId)}</p> : null}
           {[...state.log].reverse().map((row) => (
             <p key={row.id} className="classic-history-row">
               <span className="classic-history-time">{clock(state.startedAt, row.at)}</span>

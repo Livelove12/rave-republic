@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
 import { buyEconomyFeature, getEconomyAccount, withdrawEconomyFunds } from "@/lib/economy/account-api.ts";
 import { SolanaWallet } from "./solana-wallet.tsx";
+import { BasketAccount } from "./basket-account.tsx";
 
 type Account = Awaited<ReturnType<typeof getEconomyAccount>>;
 
@@ -67,12 +68,14 @@ export function EconomyAccount() {
         <p>Sign in to view your winnings account and verify a payout wallet. No token balance is created by signing in.</p>
       ) : account ? (
         <>
+          <BasketAccount account={account.basket} verifiedWallet={account.verifiedWallet} enabled={account.payments.enabled} onRefresh={() => setRefresh(n => n + 1)} />
+          <h3>Legacy single-mint account</h3>
           <dl className="economy-policy-split">
             <div><dt>Available token base units</dt><dd>{account.available}</dd></div>
-            <div><dt>Net winnings eligible for features</dt><dd>{account.eligibleWinnings}</dd></div>
+            <div><dt>Played-through funds eligible for features</dt><dd>{account.eligibleWinnings}</dd></div>
             <div><dt>Reserved for pending withdrawals</dt><dd>{account.reserved}</dd></div>
           </dl>
-          <p className="economy-note">Eligible winnings are a restriction within available funds, not extra money. Collected card rewards do not automatically become purchase-eligible winnings.</p>
+          <p className="economy-note">Eligible funds are a restriction within available funds, not extra money: only money that has passed through a settled match — returned stake included — can buy cards, Banker tiers or staking positions. A fresh deposit, a cancelled-room refund or a practice credit does not qualify.</p>
           <p className="economy-note">Funded rewards are collected by the scheduled worker after five-hour checkpoints. No new revenue means no new reward. Withdrawal processing is separate.</p>
           <p className="economy-preview-banner">{account.payments.reason}</p>
           <h3>Use verified winnings</h3>
@@ -89,13 +92,14 @@ export function EconomyAccount() {
           <button type="button" className="classic-btn" disabled={busy || !account.payments.enabled || !account.verifiedWallet || !/^[1-9]\d{0,77}$/.test(amount)} onClick={() => void withdraw()}>{busy ? "Requesting…" : "Request withdrawal"}</button>
           <button type="button" className="classic-btn classic-btn--tiny" onClick={() => setRefresh((n) => n + 1)}>Refresh account</button>
           <h3>Withdrawal history</h3>
+          <p className="economy-note">No additional platform withdrawal fee. Network transaction costs are separate. This account is not the Monopoly cash balance or a combined multi-token pool.</p>
           {!account.withdrawals.length ? <p>No withdrawals. No payment has been submitted.</p> : (
             <ul>{account.withdrawals.map((item) => <li key={item.id}><strong>{item.amount} base units · {item.status}</strong><p className="economy-note">{item.destination}</p>{item.signature ? <p className="economy-note">Transaction: {item.signature}</p> : null}</li>)}</ul>
           )}
         </>
       ) : <p role="status">Loading winnings account…</p>}
       {error ? <p className="economy-error" role="alert">{error}</p> : null}
-      <SolanaWallet />
+      <SolanaWallet wagerAsset={account?.basket.assets[0]} />
     </section>
   );
 }

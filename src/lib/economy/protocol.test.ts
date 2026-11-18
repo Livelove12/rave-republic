@@ -1,10 +1,18 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { ECONOMY_POLICY } from "./policy.ts";
+import { ECONOMY_POLICY, cardEarningBps } from "./policy.ts";
 import { acquireCard, createCardRegistry } from "./cards.ts";
-import { accrueEpoch, allocateBankRewards, approveBankExpense, assignClaim, claimReward, createLedger, eligibleWinnings, receiveBankCapital, receiveRevenue, reserveForSupply, settleWinnerTakeAll } from "./ledger.ts";
+import { accrueEpoch, allocateBankRewards, approveBankExpense, assignClaim, claimReward, createLedger, seasonedFunds, receiveBankCapital, receiveRevenue, reserveForSupply, settleWinnerTakeAll } from "./ledger.ts";
 
 describe("approved economy integration (no custody or token transfers)", () => {
+  it("counts card penalties per active pool group with no cumulative extra-card penalty", () => {
+    for (const count of [1, 2, 3, 4, 5, 200]) {
+      const rates = Array.from({ length: count }, (_, index) => cardEarningBps(index, count));
+      assert.deepEqual(rates, Array.from({ length: count }, (_, index) => count < 3 ? 10000 : index < 3 ? 9500 : 9800));
+    }
+    assert.throws(() => cardEarningBps(3, 3), /Invalid/);
+    assert.throws(() => cardEarningBps(0, 0), /Invalid/);
+  });
   it("keeps supply capital, winner profit, expenses and each reward pool separate", () => {
     const match = settleWinnerTakeAll(["a", "b", "c", "d"].map((playerId) => ({ playerId, amount: 10_000n })), "a", 500);
     assert.deepEqual(match, { gross: 40_000n, fee: 2_000n, payout: 38_000n, netProfit: 28_000n });
@@ -21,12 +29,12 @@ describe("approved economy integration (no custody or token transfers)", () => {
     assert.equal(ledger.rewardVault + ledger.bankExpenseVault, match.fee);
 
     const acquired = acquireCard(createCardRegistry(), "a", { owner: "a", kind: "apex", serial: 1 }, {
-      owner: "a", provenance: "verified-settled-winnings", eligibleEarnings: eligibleWinnings(match.payout, 0n, match.netProfit),
+      owner: "a", provenance: "verified-settled-winnings", eligibleEarnings: seasonedFunds(match.payout, 0n, match.payout),
       deposits: 0n, principal: 0n, reserve,
     }, 10_000n);
     assert.equal(acquired.ok, true);
     if (!acquired.ok) return;
-    assert.equal(acquired.balance.eligibleEarnings, 18_000n);
+    assert.equal(acquired.balance.eligibleEarnings, 28_000n);
     assert.equal(acquired.balance.reserve, reserve);
     assert.equal(ledger.bankCapital, reserve);
     // Claim assignment still requires a trusted entitlement calculation.
