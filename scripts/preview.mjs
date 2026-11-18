@@ -5,11 +5,11 @@
  * `vite preview` is strictPort, so a preview left over from an earlier turn
  * both fails the next start and keeps serving the previous build's output.
  * Every restart therefore kills the current port owner first, whoever started
- * it. Owners come from /proc, so this runs only inside the Linux sandbox.
+ * it. Owners come from /proc on Linux and from lsof on macOS.
  *
  *   node scripts/preview.mjs stop|restart
  */
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -158,6 +158,17 @@ export function stopOutcome({ signalled, stubborn, after }) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+const HAS_PROC = existsSync("/proc/self");
+
+function hasLsof() {
+  try {
+    execFileSync("lsof", ["-v"], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function isAlive(pid) {
   try {
     process.kill(pid, 0);
@@ -168,6 +179,17 @@ function isAlive(pid) {
 }
 
 function pgidOf(pid) {
+  if (!HAS_PROC) {
+    try {
+      const out = execFileSync("ps", ["-o", "pgid=", "-p", String(pid)], {
+        encoding: "utf8",
+      });
+      const pgid = Number.parseInt(out.trim(), 10);
+      return Number.isInteger(pgid) && pgid > 0 ? pgid : null;
+    } catch {
+      return null;
+    }
+  }
   try {
     return parsePgid(readFileSync(`/proc/${pid}/stat`, "utf8"));
   } catch {
@@ -195,6 +217,15 @@ function killPid(pid, signal) {
 }
 
 function cmdlineOf(pid) {
+  if (!HAS_PROC) {
+    try {
+      return execFileSync("ps", ["-o", "command=", "-p", String(pid)], {
+        encoding: "utf8",
+      });
+    } catch {
+      return "";
+    }
+  }
   try {
     return readFileSync(`/proc/${pid}/cmdline`, "utf8");
   } catch {
@@ -243,6 +274,7 @@ function pidsForSocketInodes(inodes) {
  * whose owning pid could not be resolved (an fd dir we may not read).
  */
 function portOwners() {
+  if (!HAS_PROC) return portOwnersFromLsof();
   const inodes = new Set();
   for (const file of ["/proc/net/tcp", "/proc/net/tcp6"]) {
     let dump;
@@ -256,6 +288,31 @@ function portOwners() {
   }
   const pids = inodes.size > 0 ? pidsForSocketInodes(inodes) : [];
   return { pids, unattributed: inodes.size > 0 && pids.length === 0 };
+}
+
+/** macOS: `lsof -t` names the listener pids directly. */
+function portOwnersFromLsof() {
+  let out;
+  try {
+    out = execFileSync(
+      "lsof",
+      ["-nP", `-iTCP:${PREVIEW_PORT}`, "-sTCP:LISTEN", "-t"],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+    );
+  } catch (err) {
+    // lsof exits 1 when nothing matches — including a free port.
+    if (err?.status === 1) return { pids: [], unattributed: false };
+    return { pids: [], unattributed: true };
+  }
+  const pids = [
+    ...new Set(
+      out
+        .split("\n")
+        .map(parsePid)
+        .filter((pid) => pid !== null && pid !== process.pid),
+    ),
+  ];
+  return { pids, unattributed: false };
 }
 
 async function stop(announce = true) {
@@ -335,8 +392,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.error(`[preview] ${args.error}`);
     process.exit(1);
   }
-  if (!existsSync("/proc/self")) {
-    console.error("[preview] no /proc — this script only runs inside the sandbox");
+  if (!HAS_PROC && !hasLsof()) {
+    console.error("[preview] needs /proc or lsof to find the port owner");
     process.exit(1);
   }
   process.exitCode = args.action === "stop" ? ((await stop()) ? 0 : 1) : await restart();
