@@ -9,6 +9,8 @@ import { assertEqualUsd, displayUsd, exactTokenAtoms, fraction, positive } from 
 type Database = Pick<Sql, "query">;
 export interface ApprovedWagerToken {
   network: SolanaNetwork; mint: string; version: string; symbol: string; decimals: number; token_program: string;
+  /** House slot rows sort first; an unissued house token has no row at all. */
+  house: boolean;
 }
 export interface WagerTerms {
   room_id: string; network: SolanaNetwork; escrow_program: string; entry_usd_micros: string; version: string;
@@ -57,10 +59,14 @@ export async function wagerTerms(sql: Database, roomId: string): Promise<WagerTe
   return terms ?? null;
 }
 export async function supportedWagerTokens(sql: Database, network?: SolanaNetwork): Promise<ApprovedWagerToken[]> {
-  return sql.query<ApprovedWagerToken>("SELECT network,mint,version,symbol,decimals,token_program FROM wager_supported_tokens WHERE approved=true AND ($1::text IS NULL OR network=$1) ORDER BY symbol,mint,version", [network ?? null]);
+  // House token first, then the explicit stablecoin order (USDT before USDC).
+  return sql.query<ApprovedWagerToken>(
+    "SELECT network,mint,version,symbol,decimals,token_program,house FROM wager_supported_tokens WHERE approved=true AND ($1::text IS NULL OR network=$1) ORDER BY house DESC,sort_order,symbol,mint,version",
+    [network ?? null],
+  );
 }
 async function approved(sql: Database, token: ApprovedWagerToken): Promise<void> {
-  const [row] = await sql.query<ApprovedWagerToken>("SELECT network,mint,version,symbol,decimals,token_program FROM wager_supported_tokens WHERE network=$1 AND mint=$2 AND version=$3 AND approved=true FOR SHARE", [token.network, token.mint, token.version]);
+  const [row] = await sql.query<ApprovedWagerToken>("SELECT network,mint,version,symbol,decimals,token_program,house FROM wager_supported_tokens WHERE network=$1 AND mint=$2 AND version=$3 AND approved=true FOR SHARE", [token.network, token.mint, token.version]);
   if (!row || (Object.keys(token) as Array<keyof ApprovedWagerToken>).some(key => row[key] !== token[key]) || row.token_program !== SPL_TOKEN_PROGRAM || !isSolanaAddress(row.mint)
     || !/^[A-Za-z0-9$._-]{1,12}$/.test(row.symbol) || !Number.isInteger(row.decimals) || row.decimals < 0 || row.decimals > 18) throw new Error("Token is not approved with these terms");
 }

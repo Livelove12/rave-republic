@@ -20,6 +20,7 @@ export function WagerEntry({ room }: { room: RoomView }) {
     return () => { live = false; };
   }, []);
   if (!wager) return null;
+  const house = wager.tokens.find(t => t.house);
   const token = wager.tokens.find(t => `${t.mint}:${t.version}` === selected) ?? wager.tokens[0];
   async function requestQuote() {
     if (!token || !enabled) return;
@@ -43,12 +44,14 @@ export function WagerEntry({ room }: { room: RoomView }) {
     <h2 className="text-lg font-bold">Entry {wager.entryUsd} per player</h2>
     <p className="mt-2 text-sm">Every player starts with {wager.startingBalanceUsd} in virtual Monopoly money, regardless of the token used. Game money is not withdrawable USD.</p>
     {wager.deposit ? <p className="mt-3 text-sm" role="status">Verified entry: {wager.deposit.entryUsd}. Accepted conversion rate permanently recorded.</p> : <>
-      <label className="mt-3 block text-sm">Approved entry token
-        <select className="sunken-recess mt-1 min-h-11 w-full rounded-md px-2" aria-label="Approved entry token" value={token ? `${token.mint}:${token.version}` : ""}
+      <label className="mt-3 block text-sm">Pay with
+        <select className="sunken-recess mt-1 min-h-11 w-full rounded-md px-2" aria-label="Accepted entry token" value={token ? `${token.mint}:${token.version}` : ""}
           disabled={busy || !enabled || !wager.tokens.length} onChange={e => { setSelected(e.target.value); setQuote(null); setSignature(""); }}>
-          {!wager.tokens.length ? <option value="">No approved tokens configured</option> : wager.tokens.map(t => <option key={`${t.mint}:${t.version}`} value={`${t.mint}:${t.version}`}>{t.symbol}</option>)}
+          {!house ? <option value="" disabled>House token — not yet issued</option> : null}
+          {!wager.tokens.length ? <option value="">No approved tokens configured</option> : wager.tokens.map(t => <option key={`${t.mint}:${t.version}`} value={`${t.mint}:${t.version}`}>{t.house ? `${t.symbol} · house` : t.symbol}</option>)}
         </select>
       </label>
+      <p className="mt-2 text-xs opacity-80">House token first by design, then USDT and USDC. Until the house token is issued the slot is shown but cannot be selected; deposits never accept any other asset.</p>
       <button type="button" className="classic-btn mt-3" disabled={!enabled || busy || !token || room.status !== "open"} onClick={() => void requestQuote()}>Review {wager.entryUsd} entry</button>
       {quote ? <div className="mt-3 text-sm">
         <p>{formatUnits(BigInt(quote.tokenAtoms), quote.token.decimals)} {quote.token.symbol} covers the fixed {wager.entryUsd} entry. Quote expires {new Date(quote.expiresAt).toLocaleTimeString()}.</p>

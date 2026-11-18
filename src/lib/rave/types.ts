@@ -62,7 +62,7 @@ export interface RoomView {
   youAccepted: boolean;
   wager?: {
     entryUsd: string; network: "devnet" | "mainnet-beta"; startingBalanceUsd: string;
-    tokens: Array<{ network: "devnet" | "mainnet-beta"; mint: string; version: string; symbol: string; decimals: number; token_program: string }>;
+    tokens: Array<{ network: "devnet" | "mainnet-beta"; mint: string; version: string; symbol: string; decimals: number; token_program: string; house: boolean }>;
     deposit: { symbol: string; quantity: string; entryUsd: string; signature: string; acceptedAt: number } | null;
   } | null;
 }

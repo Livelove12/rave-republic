@@ -61,6 +61,12 @@ Only stablecoins are approved until the project token exists
 (`migrations/0014_stablecoin_wager_tokens.sql`). Payments stay disabled until the
 reviewed escrow adapter lands; this list only controls what a room may offer.
 
+The entry dropdown has a fixed order: **house token first, then USDT, then USDC**
+(`migrations/0015_wager_token_display_order.sql`). Until the project token is
+issued there is no house row, so the first slot renders as a disabled "not yet
+issued" placeholder — it is never a selectable asset. When the token exists,
+insert it with `house = true` and `sort_order = 0`.
+
 | Cluster | Symbol | Mint | Notes |
 | --- | --- | --- | --- |
 | mainnet-beta | USDC | `EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v` | Circle, 6 decimals |
@@ -92,6 +98,10 @@ requested from Circle's faucet — we cannot mint it.
 - [x] Jupiter key stored (server key, Price-capable; devnet has no priced token, so `readWagerPrice` still refuses non-mainnet by design)
 - [x] `VITE_` vars set locally and on Vercel (redeploy `A5aYLXqne`, bundle verified: `devnet` + mint `BbNd…EVyV` + symbol `RR`)
 - [x] Wager allowlist limited to USDC/USDT (`0014`), no project token
+- [x] Entry dropdown ordered house → USDT → USDC (`0015`); house slot disabled until issued
+- [x] Escrow program builds and passes its local-validator lifecycle suite (`anchor test`)
+- [x] Production hotfix shipped on `testing` (`f7eabad` = `a66cb57` + genesis fix + `0014`), gameplay untouched
+- [ ] `main` is still ahead of `testing` by the deed/currency work; merge when you want those live
 - [ ] Default browser token still points at the devnet RR mint — switch once the stablecoin UI choice is decided
 - [ ] Phantom devnet wallet funded for manual testing
 - [ ] Escrow program written, reviewed and deployed to devnet
