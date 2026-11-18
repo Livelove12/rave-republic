@@ -1,6 +1,7 @@
 import { legalActions } from "@/lib/game/engine.ts";
 import type { GameState } from "@/lib/game/types.ts";
 import { ClassicLogo } from "./classic/classic-chrome.tsx";
+import { SoundToggle } from "./sound-toggle.tsx";
 
 export function ActionBar({
   state,
@@ -14,6 +15,8 @@ export function ActionBar({
   onHoldings,
   onRoll,
   onEnd,
+  onJailPay,
+  onJailCard,
 }: {
   state: GameState;
   selfId: string;
@@ -26,6 +29,8 @@ export function ActionBar({
   onHoldings: () => void;
   onRoll: () => void;
   onEnd: () => void;
+  onJailPay: () => void;
+  onJailCard: () => void;
 }) {
   const legal = legalActions(state, selfId);
   const canBuild = legal.some((a) => a.type === "build");
@@ -37,6 +42,8 @@ export function ActionBar({
   const inJail = state.players[state.currentPlayerIndex]?.inJail ?? false;
   const canRoll = legal.some((a) => a.type === "roll" || a.type === "jail_roll");
   const canEnd = legal.some((a) => a.type === "end_turn");
+  const jailPay = legal.some((a) => a.type === "jail_pay");
+  const jailCard = legal.some((a) => a.type === "jail_use_card");
   const playing = mine && (canRoll || canEnd);
 
   const btn = "classic-btn classic-btn--chrome classic-btn--bar";
@@ -62,6 +69,7 @@ export function ActionBar({
         <button type="button" className={btn} onClick={onTrade} disabled={!mine || !canTrade}>
           <span>Trade</span>
         </button>
+        <SoundToggle />
       </div>
 
       {/* The middle of the bar mirrors the turn prompt: Roll and End Turn take
@@ -77,6 +85,16 @@ export function ActionBar({
             {canEnd ? (
               <button type="button" className="classic-btn classic-btn--chrome classic-btn--bar classic-btn--green" onClick={onEnd}>
                 <span>End Turn</span>
+              </button>
+            ) : null}
+            {inJail && jailPay ? (
+              <button type="button" className="classic-btn classic-btn--chrome classic-btn--bar" onClick={onJailPay}>
+                <span>Pay $50</span>
+              </button>
+            ) : null}
+            {inJail && jailCard ? (
+              <button type="button" className="classic-btn classic-btn--chrome classic-btn--bar" onClick={onJailCard}>
+                <span>Use Card</span>
               </button>
             ) : null}
           </>

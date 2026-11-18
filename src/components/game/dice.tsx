@@ -1,3 +1,5 @@
+import { useId } from "react";
+
 function Pip({ x, y }: { x: number; y: number }) {
   return <circle cx={x} cy={y} r="6.5" fill="#1a1a2e" />;
 }
@@ -37,6 +39,7 @@ const PIPS: Record<number, [number, number][]> = {
 };
 
 export function Die({ value, shaking, compact }: { value: number; shaking?: boolean; compact?: boolean }) {
+  const faceId = useId();
   const pips = PIPS[Math.min(6, Math.max(1, value))] ?? PIPS[1]!;
   return (
     <svg
@@ -44,12 +47,12 @@ export function Die({ value, shaking, compact }: { value: number; shaking?: bool
       className={`${compact ? "h-7 w-7" : "h-10 w-10 sm:h-12 sm:w-12"} drop-shadow-md ${shaking ? "dice-shake" : ""}`}
     >
       <defs>
-        <linearGradient id="dieFace" x1="0" y1="0" x2="1" y2="1">
+        <linearGradient id={faceId} x1="0" y1="0" x2="1" y2="1">
           <stop offset="0%" stopColor="#ffffff" />
           <stop offset="100%" stopColor="#d8d8e0" />
         </linearGradient>
       </defs>
-      <rect x="2" y="2" width="60" height="60" rx="10" fill="url(#dieFace)" stroke="#c8c8d0" strokeWidth="2" />
+      <rect x="2" y="2" width="60" height="60" rx="10" fill={`url(#${faceId})`} stroke="#c8c8d0" strokeWidth="2" />
       {pips.map(([x, y], i) => (
         <Pip key={i} x={x} y={y} />
       ))}

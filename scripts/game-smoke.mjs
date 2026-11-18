@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { chromium } from "playwright";
+import { pathToFileURL } from "node:url";
+import { resolve } from "node:path";
 
 // No wallet signatures or real transactions. All gameplay uses practice mode.
 const base = process.env.SMOKE_URL || "http://localhost:8080";
-const out = new URL("../screenshots/", import.meta.url);
+const out = process.env.SMOKE_OUT ? pathToFileURL(`${resolve(process.env.SMOKE_OUT)}/`) : new URL("../screenshots/", import.meta.url);
 await mkdir(out, { recursive: true });
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 try {
@@ -39,7 +41,7 @@ try {
       const box = await view.boundingBox();
       const cdp = await page.context().newCDPSession(page);
       const before = await view.evaluate((el) => ({ x: el.scrollLeft, y: el.scrollTop }));
-      const selectedBefore = await page.locator('.classic-cell[aria-pressed="true"]').getAttribute("data-space-id");
+      const selectedBefore = await page.locator('.classic-cell[aria-pressed="true"]').evaluateAll((cells) => cells.map((cell) => cell.getAttribute("data-space-id")));
       const cashBefore = await page.locator(".classic-mobile-player-cash").allTextContents();
       const x = box.x + Math.min(120, box.width / 2);
       const y = box.y + 25; // Begin on a tile, not the empty board center.
@@ -55,7 +57,7 @@ try {
         const el = document.querySelector(".classic-board-viewport");
         return el && (Math.abs(el.scrollLeft - x) > 10 || Math.abs(el.scrollTop - y) > 10);
       }, before);
-      assert.equal(await page.locator('.classic-cell[aria-pressed="true"]').getAttribute("data-space-id"), selectedBefore, `Dragging cannot select at ${width}`);
+      assert.deepEqual(await page.locator('.classic-cell[aria-pressed="true"]').evaluateAll((cells) => cells.map((cell) => cell.getAttribute("data-space-id"))), selectedBefore, `Dragging cannot select at ${width}`);
       assert.deepEqual(await page.locator(".classic-mobile-player-cash").allTextContents(), cashBefore, `Dragging cannot transact at ${width}`);
       await page.getByRole("button", { name: "Fit board", exact: true }).tap();
       await page.getByRole("combobox", { name: "Inspect a board space" }).selectOption("39");

@@ -1,4 +1,4 @@
-import { SPACES, mortgageValue, unmortgageCost } from "@/lib/game/board.ts";
+import { SPACES, mortgageValue, unmortgageCost, COLOR_HEX } from "@/lib/game/board.ts";
 import { legalActions, minAuctionBid } from "@/lib/game/engine.ts";
 import { ownedSpaceIds, playerById } from "@/lib/game/rules.ts";
 import type { GameState } from "@/lib/game/types.ts";
@@ -52,6 +52,8 @@ export function BuildSheet({
   onBuild,
   onSell,
   onClose,
+  onSelect,
+  selected,
   embedded,
   focus,
 }: {
@@ -60,23 +62,31 @@ export function BuildSheet({
   onBuild: (spaceId: number) => void;
   onSell: (spaceId: number) => void;
   onClose: () => void;
+  onSelect?: (spaceId: number) => void;
+  selected?: number | null;
   embedded?: boolean;
   focus?: "build" | "sell";
 }) {
   const legal = legalActions(state, selfId);
   const buildable = focus === "sell" ? [] : legal.filter((a) => a.type === "build");
   const sellable = focus === "build" ? [] : legal.filter((a) => a.type === "sell_building");
+  const [confirm, setConfirm] = useState<{ spaceId: number; refund: number } | null>(null);
   return (
     <Overlay title={focus === "sell" ? "Sell" : "Build"} onClose={onClose} embedded={embedded}>
-      <ul className="space-y-2">
+      <ul className="classic-build-list">
         {buildable.map((a) =>
           a.type === "build" ? (
-            <li key={`b${a.spaceId}`} className="flex items-center justify-between rounded-lg bg-felt-3 px-3 py-2">
-              <span>
-                {SPACES[a.spaceId]!.name}
-                <span className="ml-2 text-xs text-muted">{money(SPACES[a.spaceId]!.houseCost ?? 0)}</span>
-              </span>
-              <button type="button" className="buy-btn min-h-11 rounded-md px-3 py-1.5 text-xs" onClick={() => onBuild(a.spaceId)}>
+            <li key={`b${a.spaceId}`} className={`classic-build-row ${selected === a.spaceId ? "is-active" : ""}`}>
+              <button type="button" className="classic-build-pick" onClick={() => onSelect?.(a.spaceId)} aria-label={`Show ${SPACES[a.spaceId]!.name} deed`}>
+                <span
+                  className="classic-build-swatch"
+                  style={{ background: SPACES[a.spaceId]!.color ? COLOR_HEX[SPACES[a.spaceId]!.color!] : "#3d4a45" }}
+                  aria-hidden="true"
+                />
+                <span className="classic-build-name">{SPACES[a.spaceId]!.name}</span>
+                <span className="classic-build-price">{money(SPACES[a.spaceId]!.houseCost ?? 0)}</span>
+              </button>
+              <button type="button" className="classic-btn classic-btn--tiny" onClick={() => onBuild(a.spaceId)}>
                 Build
               </button>
             </li>
@@ -84,18 +94,65 @@ export function BuildSheet({
         )}
         {sellable.map((a) =>
           a.type === "sell_building" ? (
-            <li key={`s${a.spaceId}`} className="flex items-center justify-between rounded-lg bg-felt-3 px-3 py-2">
-              <span>{SPACES[a.spaceId]!.name}</span>
-              <button type="button" className="bar-btn min-h-11 rounded-md px-3 py-1.5 text-xs" onClick={() => onSell(a.spaceId)}>
+            <li key={`s${a.spaceId}`} className={`classic-build-row ${selected === a.spaceId ? "is-active" : ""}`}>
+              <button type="button" className="classic-build-pick" onClick={() => onSelect?.(a.spaceId)} aria-label={`Show ${SPACES[a.spaceId]!.name} deed`}>
+                <span
+                  className="classic-build-swatch"
+                  style={{ background: SPACES[a.spaceId]!.color ? COLOR_HEX[SPACES[a.spaceId]!.color!] : "#3d4a45" }}
+                  aria-hidden="true"
+                />
+                <span className="classic-build-name">{SPACES[a.spaceId]!.name}</span>
+                <span className="classic-build-price is-tag">{state.lots[a.spaceId]?.houses === 5 ? "Hotel" : "House"}</span>
+              </button>
+              <button
+                type="button"
+                className="classic-btn classic-btn--tiny classic-btn--green"
+                onClick={() => {
+                  if (state.lots[a.spaceId]?.houses === 5) {
+                    setConfirm({
+                      spaceId: a.spaceId,
+                      refund: Math.floor((SPACES[a.spaceId]!.houseCost ?? 0) / 2),
+                    });
+                    return;
+                  }
+                  onSell(a.spaceId);
+                }}
+              >
                 Sell
               </button>
             </li>
           ) : null,
         )}
         {buildable.length === 0 && sellable.length === 0 && (
-          <p className="text-sm text-muted">Own a full color set, then develop evenly across the group.</p>
+          <p className="classic-build-empty">Own a full color set, then develop evenly across the group.</p>
         )}
       </ul>
+      {confirm && (
+        <div className="classic-sell-confirm" role="dialog" aria-modal="true" aria-labelledby="sell-hotel-title">
+          <div className="classic-sell-confirm-card">
+            <h3 id="sell-hotel-title">Sell hotel</h3>
+            <p className="classic-sell-confirm-property">{SPACES[confirm.spaceId]!.name}</p>
+            <p>
+              Return the hotel to the Bank for <strong>{money(confirm.refund)}</strong>? Four houses stay on the lot.
+            </p>
+            <div className="classic-sell-confirm-actions">
+              <button type="button" className="classic-btn" onClick={() => setConfirm(null)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="classic-btn classic-btn--green"
+                onClick={() => {
+                  onSell(confirm.spaceId);
+                  setConfirm(null);
+                }}
+              >
+                Sell
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </Overlay>
   );
 }
@@ -184,83 +241,174 @@ export function TradeSheet({
   const theirs = ownedSpaceIds(state, toId);
   const myCards = playerById(state, selfId)?.jailFreeCards ?? 0;
   const theirCards = playerById(state, toId)?.jailFreeCards ?? 0;
+  const [peek, setPeek] = useState<number | null>(null);
 
   function toggle(list: number[], id: number, set: (v: number[]) => void) {
     set(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
   }
 
+  const peekSpace = peek != null ? SPACES[peek] : null;
+  const peekLot = peek != null ? state.lots[peek] : null;
+
+  function deedButton(id: number, side: "mine" | "theirs") {
+    const space = SPACES[id]!;
+    const selected = side === "mine" ? offerProps.includes(id) : requestProps.includes(id);
+    const lot = state.lots[id];
+    const houses = lot?.houses ?? 0;
+    return (
+      <button
+        key={`${side}-${id}`}
+        type="button"
+        className={`classic-trade-deed ${selected ? "is-picked" : ""} ${lot?.mortgaged ? "is-mortgaged" : ""}`}
+        aria-pressed={selected}
+        aria-label={`${space.name}${space.color ? `, ${space.color} group` : ""}${lot?.mortgaged ? ", mortgaged" : ""}`}
+        onMouseEnter={() => setPeek(id)}
+        onFocus={() => setPeek(id)}
+        onClick={() => {
+          setPeek(id);
+          if (side === "mine") toggle(offerProps, id, setOffer);
+          else toggle(requestProps, id, setReq);
+        }}
+      >
+        <span
+          className="classic-trade-deed-band"
+          style={{ background: space.color ? COLOR_HEX[space.color] : "#3d4a45" }}
+          aria-hidden="true"
+        />
+        <span className="classic-trade-deed-name">{space.name}</span>
+        {houses > 0 ? (
+          <span className="classic-trade-deed-build" aria-hidden="true">
+            {houses >= 5 ? "Hotel" : `${houses} house${houses === 1 ? "" : "s"}`}
+          </span>
+        ) : null}
+        <span className="classic-trade-deed-check" aria-hidden="true" />
+      </button>
+    );
+  }
+
   return (
     <Overlay title="Trade" onClose={onClose} embedded={embedded}>
-      <label className="block text-xs tracking-wide text-muted uppercase">
-        Partner
-        <select
-          className="mt-1 min-h-11 w-full rounded-md bg-felt-3 px-3 py-2 text-ink"
-          value={toId}
-          onChange={(e) => {
-            setToId(e.target.value);
-            setReq([]);
-            setRequestJailCards(0);
-          }}
+      <div className="classic-trade">
+        <label className="classic-trade-partner">
+          <span>Partner</span>
+          <select
+            className="classic-trade-select"
+            value={toId}
+            onChange={(e) => {
+              setToId(e.target.value);
+              setReq([]);
+              setRequestJailCards(0);
+              setPeek(null);
+            }}
+          >
+            {others.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <div className="classic-trade-board">
+          <section className="classic-trade-side" aria-label="What you offer">
+            <header className="classic-trade-side-head">
+              <span>You offer</span>
+              <span className="classic-trade-count">{offerProps.length} deeds</span>
+            </header>
+            <label className="classic-trade-cash">
+              <span aria-hidden="true">$</span>
+              <input
+                type="number"
+                min={0}
+                aria-label="Cash you offer"
+                value={offerCash}
+                onChange={(e) => setOfferCash(Number(e.target.value) || 0)}
+              />
+            </label>
+            <div className="classic-trade-deeds" role="group" aria-label="Deeds you offer">
+              {mine.length ? mine.map((id) => deedButton(id, "mine")) : <p className="classic-trade-empty">No deeds to offer.</p>}
+            </div>
+            <label className="classic-trade-jail">
+              <span>Get Out of Jail Free</span>
+              <select
+                aria-label="Jail-free cards you offer"
+                className="classic-trade-select"
+                value={offerJailCards}
+                onChange={(e) => setOfferJailCards(Number(e.target.value))}
+              >
+                {Array.from({ length: Math.min(2, myCards) + 1 }, (_, n) => (
+                  <option key={n} value={n}>
+                    {n} of {myCards} held
+                  </option>
+                ))}
+              </select>
+            </label>
+          </section>
+
+          <div className="classic-trade-flow" aria-hidden="true">
+            <span className="classic-trade-arrow is-out">→</span>
+            <span className="classic-trade-arrow is-in">←</span>
+          </div>
+
+          <section className="classic-trade-side" aria-label="What you want">
+            <header className="classic-trade-side-head">
+              <span>You want</span>
+              <span className="classic-trade-count">{requestProps.length} deeds</span>
+            </header>
+            <label className="classic-trade-cash">
+              <span aria-hidden="true">$</span>
+              <input
+                type="number"
+                min={0}
+                aria-label="Cash you request"
+                value={requestCash}
+                onChange={(e) => setRequestCash(Number(e.target.value) || 0)}
+              />
+            </label>
+            <div className="classic-trade-deeds" role="group" aria-label="Deeds you want">
+              {theirs.length ? theirs.map((id) => deedButton(id, "theirs")) : <p className="classic-trade-empty">No deeds to request.</p>}
+            </div>
+            <label className="classic-trade-jail">
+              <span>Get Out of Jail Free</span>
+              <select
+                aria-label="Jail-free cards you request"
+                className="classic-trade-select"
+                value={requestJailCards}
+                onChange={(e) => setRequestJailCards(Number(e.target.value))}
+              >
+                {Array.from({ length: Math.min(2, theirCards) + 1 }, (_, n) => (
+                  <option key={n} value={n}>
+                    {n} of {theirCards} held
+                  </option>
+                ))}
+              </select>
+            </label>
+          </section>
+        </div>
+
+        <p className="classic-trade-detail" aria-live="polite">
+          {peekSpace ? (
+            <>
+              <strong>{peekSpace.name}</strong>
+              {peekSpace.color ? <span className="classic-trade-swatch" style={{ background: COLOR_HEX[peekSpace.color] }} aria-hidden="true" /> : null}
+              <span>Rent {money(peekSpace.rents?.[0] ?? 0)}</span>
+              <span>{peekLot?.mortgaged ? "Mortgaged" : peekLot && peekLot.houses >= 5 ? "Hotel" : peekLot?.houses ? `${peekLot.houses} houses` : "Unimproved"}</span>
+              <span>Mortgage {money(mortgageValue(peekSpace))}</span>
+            </>
+          ) : (
+            <span>Tap a deed to add it. Colors match the board.</span>
+          )}
+        </p>
+
+        <button
+          type="button"
+          className="classic-btn classic-btn--green classic-trade-send"
+          disabled={!toId}
+          onClick={() => onPropose({ toId, offerCash, offerProps, requestCash, requestProps, offerJailCards, requestJailCards })}
         >
-          {others.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <div className="mt-4 grid grid-cols-2 gap-3 text-sm">
-        <div>
-          <p className="mb-2 text-xs tracking-wide text-gold uppercase">You offer</p>
-          <input
-            type="number"
-            min={0}
-            className="mb-2 min-h-11 w-full rounded-md bg-felt-3 px-2 py-2"
-            value={offerCash}
-            onChange={(e) => setOfferCash(Number(e.target.value) || 0)}
-          />
-          {mine.map((id) => (
-            <label key={id} className="flex min-h-11 items-center gap-2 py-1">
-              <input type="checkbox" checked={offerProps.includes(id)} onChange={() => toggle(offerProps, id, setOffer)} />
-              {SPACES[id]!.name}
-            </label>
-          ))}
-          <label className="mt-3 block text-xs">Get Out of Jail Free cards
-            <select aria-label="Jail-free cards you offer" className="mt-1 min-h-11 w-full rounded-md bg-felt-3 px-2 py-2" value={offerJailCards} onChange={(e) => setOfferJailCards(Number(e.target.value))}>
-              {Array.from({ length: Math.min(2, myCards) + 1 }, (_, n) => <option key={n} value={n}>{n} of {myCards} held</option>)}
-            </select>
-          </label>
-        </div>
-        <div>
-          <p className="mb-2 text-xs tracking-wide text-gold uppercase">You want</p>
-          <input
-            type="number"
-            min={0}
-            className="mb-2 min-h-11 w-full rounded-md bg-felt-3 px-2 py-2"
-            value={requestCash}
-            onChange={(e) => setRequestCash(Number(e.target.value) || 0)}
-          />
-          {theirs.map((id) => (
-            <label key={id} className="flex min-h-11 items-center gap-2 py-1">
-              <input type="checkbox" checked={requestProps.includes(id)} onChange={() => toggle(requestProps, id, setReq)} />
-              {SPACES[id]!.name}
-            </label>
-          ))}
-          <label className="mt-3 block text-xs">Get Out of Jail Free cards
-            <select aria-label="Jail-free cards you request" className="mt-1 min-h-11 w-full rounded-md bg-felt-3 px-2 py-2" value={requestJailCards} onChange={(e) => setRequestJailCards(Number(e.target.value))}>
-              {Array.from({ length: Math.min(2, theirCards) + 1 }, (_, n) => <option key={n} value={n}>{n} of {theirCards} held</option>)}
-            </select>
-          </label>
-        </div>
+          Send Offer
+        </button>
       </div>
-      <button
-        type="button"
-        className="buy-btn mt-4 min-h-11 w-full rounded-lg py-3"
-        disabled={!toId}
-        onClick={() => onPropose({ toId, offerCash, offerProps, requestCash, requestProps, offerJailCards, requestJailCards })}
-      >
-        Send offer
-      </button>
     </Overlay>
   );
 }
@@ -289,29 +437,31 @@ export function AuctionPanel({
   if (!a || !space) return null;
   const price = space.price ?? 0;
   return (
-    <div className="flex h-full min-h-0 flex-col gap-2">
-      <div className="grid min-h-0 flex-1 grid-cols-2 gap-2">
-        <div className="flex min-h-0 flex-col overflow-hidden rounded-sm bg-cream text-zinc-900">
-          <p className="bg-gold px-2 py-1 text-center font-display text-[10px] tracking-[0.16em] text-felt uppercase">Highest bidder</p>
-          <div className="flex flex-1 flex-col items-center justify-center px-2 py-3 text-center">
-            <p className="font-display text-sm leading-tight uppercase">{space.name}</p>
-            <p className="mt-3 font-mono text-lg">{high ? high.name : "—"}</p>
-            <p className="font-mono text-2xl text-zinc-800">{money(a.highBid)}</p>
+    <div className="classic-auction">
+      <h2 className="classic-stage-title">Auction</h2>
+      <div className="classic-auction-main">
+        <div className="classic-auction-summary">
+          <p className="classic-auction-label">Highest bidder</p>
+          <div className="classic-auction-well">
+            {high ? <span className="classic-token-plate"><TokenGlyph token={high.token} className="classic-token-plate-glyph" /></span> : null}
+            <p className="classic-auction-name">{high ? high.name : "—"}</p>
+            <p className="classic-transfer-amount">{money(a.highBid)}</p>
           </div>
-          <p className="border-t border-zinc-300 py-2 text-center font-mono text-xs">Price {money(price)}</p>
+          <p className="classic-auction-property">{space.name}</p>
+          <p className="classic-auction-price">Price {money(price)}</p>
         </div>
-        <Deed state={state} spaceId={a.spaceId} dense />
+        <Deed state={state} spaceId={a.spaceId} />
       </div>
-      <div className="flex flex-wrap items-center gap-2 rounded-sm bg-felt-3 px-2 py-2">
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-felt">
-          <TokenGlyph token={waiting?.token ?? "hat"} className="h-6 w-6" />
+      <div className="classic-auction-turn">
+        <span className="classic-token-plate">
+          <TokenGlyph token={waiting?.token ?? "hat"} className="classic-token-plate-glyph" />
         </span>
         <div className="min-w-0 flex-1">
           <p className="truncate font-display text-xs tracking-wide uppercase">{waiting?.name}</p>
           <p className="text-[10px] tracking-[0.14em] text-gold uppercase">Turn to bid</p>
         </div>
         {mine ? (
-          <div className="flex w-full items-center justify-between gap-1" aria-label="Bid controls">
+          <div className="classic-auction-controls" aria-label="Bid controls">
             <button type="button" aria-label="Decrease bid by 5" className="bar-btn min-h-11 min-w-11 rounded-md px-2" disabled={amt <= a.highBid} onClick={() => setAmt(Math.max(a.highBid, amt - 5))}>−</button>
             <input
               type="number"
@@ -393,11 +543,15 @@ export function DebtBanner({
   selfId,
   onPay,
   onBankrupt,
+  onMortgage,
+  onSell,
 }: {
   state: GameState;
   selfId: string;
   onPay: () => void;
   onBankrupt: () => void;
+  onMortgage: () => void;
+  onSell: () => void;
 }) {
   const d = state.pendingDebt;
   if (!d || d.playerId !== selfId) return null;
@@ -408,7 +562,7 @@ export function DebtBanner({
     <div className="w-full rounded-xl border border-danger/60 bg-danger/15 p-4">
       <p className="font-display tracking-wide text-ink uppercase">You owe {money(d.amount)}</p>
       <p className="mt-1 text-xs text-muted">
-        {canBankrupt ? "You cannot raise this. Leaving the table hands everything over." : "Mortgage or sell buildings, then pay."}
+        {canBankrupt ? "You cannot raise this. Leaving the table hands everything over." : "Choose assets to mortgage or sell. The bill is paid as soon as your action raises enough cash."}
       </p>
       <div className="mt-3 flex gap-2">
         <button type="button" className="buy-btn min-h-11 flex-1 rounded-md py-2" disabled={!canPay} onClick={onPay}>
@@ -420,6 +574,10 @@ export function DebtBanner({
           </button>
         )}
       </div>
+      {!canPay && <div className="mt-3 flex gap-2">
+        <button type="button" className="classic-btn" disabled={!legalActions(state, selfId).some(a => a.type === "mortgage")} onClick={onMortgage}>Mortgage</button>
+        <button type="button" className="classic-btn" disabled={!legalActions(state, selfId).some(a => a.type === "sell_building")} onClick={onSell}>Sell buildings</button>
+      </div>}
     </div>
   );
 }

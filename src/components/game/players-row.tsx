@@ -1,6 +1,7 @@
 import { COLOR_HEX, SPACES } from "@/lib/game/board.ts";
 import type { GameState, Player } from "@/lib/game/types.ts";
 import { money } from "@/lib/utils.ts";
+import { useState } from "react";
 import { DicePair } from "./dice.tsx";
 import { PlayerName } from "./player-name.tsx";
 import { TokenGlyph, TOKEN_LABEL } from "./token-glyph.tsx";
@@ -121,6 +122,7 @@ export function PlayersRow({
   onRename: (playerId: string, name: string) => void;
 }) {
   const activeId = state.players[state.currentPlayerIndex]?.id;
+  const [openId, setOpenId] = useState<string | null>(null);
 
   return (
     <div className="classic-players">
@@ -130,7 +132,7 @@ export function PlayersRow({
         const { houses, hotels } = counts(state, p.id);
         if (active) {
           return (
-            <article key={p.id} className={`classic-player-active ${p.bankrupt ? "is-bankrupt" : ""}`}>
+            <article key={p.id} data-cash-player={p.id} className={`classic-player-active ${p.bankrupt ? "is-bankrupt" : ""} ${p.inJail ? "is-jailed" : ""}`}>
               <div className="classic-player-top">
                 <TokenPlate player={p} />
                 <div className="classic-player-id">
@@ -168,16 +170,55 @@ export function PlayersRow({
           );
         }
 
+        const open = openId === p.id;
         return (
-          <article key={p.id} className={`classic-player-compact ${p.bankrupt ? "is-bankrupt" : ""}`}>
-            <TokenPlate player={p} />
-            <p className="classic-compact-name">
-              <PlayerName name={p.name} editable={mine} onRename={(next) => onRename(p.id, next)} />
-              {mine ? <span className="classic-you">(You)</span> : null}
-              {p.inJail ? <span className="classic-jail-chip">In Jail</span> : null}
-            </p>
-            <p className="classic-compact-cash">{p.bankrupt ? "Out" : money(p.cash)}</p>
-            <span className="classic-compact-arrow" aria-hidden="true" />
+          <article
+            key={p.id}
+            data-cash-player={p.id}
+            className={`classic-player-compact ${p.bankrupt ? "is-bankrupt" : ""} ${p.inJail ? "is-jailed" : ""} ${open ? "is-open" : ""}`}
+          >
+            <div
+              className="classic-compact-head"
+              onClick={(event) => {
+                if ((event.target as HTMLElement).closest("button, input")) return;
+                setOpenId(open ? null : p.id);
+              }}
+            >
+              <TokenPlate player={p} />
+              <p className="classic-compact-name">
+                <PlayerName name={p.name} editable={mine} onRename={(next) => onRename(p.id, next)} />
+                {mine ? <span className="classic-you">(You)</span> : null}
+                {p.inJail ? <span className="classic-jail-chip">In Jail</span> : null}
+              </p>
+              <p className="classic-compact-cash">{p.bankrupt ? "Out" : money(p.cash)}</p>
+              <button
+                type="button"
+                className="classic-compact-toggle"
+                aria-expanded={open}
+                aria-controls={`compact-${p.id}`}
+                aria-label={`${open ? "Collapse" : "Expand"} ${p.name}`}
+                onClick={() => setOpenId(open ? null : p.id)}
+              />
+            </div>
+            {open ? (
+              <div className="classic-compact-body" id={`compact-${p.id}`}>
+                <Mosaic state={state} ownerId={p.id} />
+                <div className="classic-buildings">
+                  <span className="classic-buildings-item">
+                    <span className="classic-house-icon" aria-hidden="true" />
+                    <span>{houses}</span>
+                  </span>
+                  <span className="classic-buildings-item">
+                    <span className="classic-hotel-icon" aria-hidden="true" />
+                    <span>{hotels}</span>
+                  </span>
+                  <span className="classic-player-worth">
+                    {p.isBot ? "Computer" : mine ? "Your seat" : "Player"}
+                    {p.bankrupt ? " · Out" : p.inJail ? " · Jail" : ""}
+                  </span>
+                </div>
+              </div>
+            ) : null}
           </article>
         );
       })}

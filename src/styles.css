@@ -3308,6 +3308,15 @@
   font-size: 10px !important;
 }
 
+@media (max-width: 560px) {
+  .classic-mobile-head {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
+  }
+  .classic-mobile-head .classic-logo { justify-self: start; }
+  .classic-mobile-turn { grid-column: 1 / -1; grid-row: 2; }
+}
+
 .classic-mobile-players {
   display: flex;
   gap: 5px;
@@ -4437,4 +4446,1217 @@
   .classic-holdings-card-name {
     font-size: 9px;
   }
+}
+
+/* ------------------- design elevation: March reference set ------------------ */
+/* Metallic decks, accordion seats, rent theatre, jail bars and deal sparks.
+   Everything below extends the existing mint/teal system; no palette drift. */
+
+.classic-sound-btn {
+  display: inline-flex;
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  margin-left: 6px;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid #082f2c;
+  border-radius: 7px;
+  background: linear-gradient(180deg, #d9efff 0%, #8fb8cf 46%, #4c7c94 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.7),
+    0 2px 3px rgba(0, 0, 0, 0.3);
+  color: #08312e;
+  cursor: pointer;
+}
+
+.classic-sound-btn svg {
+  width: 20px;
+  height: 20px;
+}
+
+.classic-sound-btn[aria-pressed="false"] {
+  color: #7c2a16;
+  filter: saturate(0.72);
+}
+
+.classic-sound-btn.is-compact {
+  width: 30px;
+  height: 30px;
+  margin-left: 2px;
+}
+
+.classic-sound-btn:focus-visible {
+  outline: 2px solid #8ff06d;
+  outline-offset: 2px;
+}
+
+/* Every seat is an accordion, like the reference rail. */
+.classic-player-compact {
+  display: block;
+  padding: 0;
+}
+
+.classic-compact-head {
+  position: relative;
+  display: flex;
+  min-height: 50px;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 32px 5px 7px;
+  border-radius: inherit;
+  cursor: pointer;
+}
+
+.classic-compact-head:hover {
+  background: rgba(143, 224, 217, 0.08);
+}
+
+.classic-compact-head:focus-within {
+  outline: 2px solid #8fe0d9;
+  outline-offset: -2px;
+  border-radius: 6px;
+}
+
+.classic-compact-toggle {
+  position: absolute;
+  right: 2px;
+  top: 0;
+  bottom: 0;
+  display: grid;
+  width: 28px;
+  place-items: center;
+  border: 0;
+  background: none;
+  color: #8fe0d9;
+  cursor: pointer;
+}
+
+.classic-compact-toggle::before {
+  content: "";
+  width: 0;
+  height: 0;
+  border-left: 7px solid transparent;
+  border-right: 7px solid transparent;
+  border-top: 8px solid currentColor;
+  filter: drop-shadow(0 1px 0 #062e2b);
+  transition: transform 0.18s ease;
+}
+
+.classic-player-compact.is-open .classic-compact-toggle::before {
+  transform: rotate(180deg);
+}
+
+.classic-compact-body {
+  padding: 0 9px 9px;
+  border-top: 1px solid rgba(143, 224, 217, 0.22);
+  animation: classic-expand 0.18s ease-out;
+}
+
+.classic-compact-body .classic-buildings {
+  margin-top: 5px;
+}
+
+@keyframes classic-expand {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Detained: bars across the token plate, as in the GO TO JAIL frame. */
+.classic-player-active.is-jailed .classic-token-plate::after,
+.classic-player-compact.is-jailed .classic-token-plate::after,
+.classic-mobile-player.is-jailed .classic-token-plate::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background:
+    repeating-linear-gradient(90deg, transparent 0 7px, rgba(8, 26, 25, 0.78) 7px 9px),
+    repeating-linear-gradient(0deg, transparent 0 12px, rgba(8, 26, 25, 0.55) 12px 14px);
+  box-shadow: inset 0 0 0 2px rgba(8, 26, 25, 0.6);
+}
+
+/* Rent theatre: two pieces, an arrow and banknotes in flight. */
+.classic-transfer-scene {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  display: grid;
+  place-items: center;
+  padding: 10px;
+  pointer-events: none;
+}
+
+.classic-transfer-card {
+  position: relative;
+  width: min(400px, 88%);
+  overflow: hidden;
+  padding: 11px 16px 14px;
+  border: 3px solid #08322f;
+  border-radius: 11px;
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(255, 255, 255, 0.18), transparent 55%),
+    linear-gradient(180deg, #1d625c 0%, #0b3f3c 100%);
+  box-shadow:
+    0 0 0 2px #8fe0d9,
+    0 12px 26px rgba(0, 0, 0, 0.4);
+  color: #eafff9;
+  text-align: center;
+  pointer-events: auto;
+  animation: classic-transfer-in 0.22s ease-out;
+}
+
+.classic-transfer-kicker {
+  margin: 0;
+  color: #a8f0e7;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+}
+
+.classic-transfer-amount {
+  margin: 1px 0 6px;
+  color: #8ff06d;
+  font-family: var(--font-display);
+  font-size: clamp(26px, 4vw, 38px);
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  text-shadow: 0 1px 0 #143a12, 0 2px 5px rgba(0, 0, 0, 0.4);
+}
+
+.classic-transfer-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(8px, 2vw, 20px);
+}
+
+.classic-transfer-token {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 62px;
+}
+
+.classic-transfer-token small {
+  overflow: hidden;
+  max-width: 92px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.classic-transfer-arrow {
+  width: clamp(44px, 8vw, 66px);
+  height: 22px;
+  background: linear-gradient(180deg, #c8f2fa 0%, #68c2d2 52%, #2f7f92 100%);
+  clip-path: polygon(0 33%, 66% 33%, 66% 6%, 100% 50%, 66% 94%, 66% 67%, 0 67%);
+  filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.35));
+  animation: classic-arrow-pulse 1.5s ease-in-out infinite;
+}
+
+.classic-transfer-notes {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.classic-transfer-notes span {
+  position: absolute;
+  left: 20%;
+  top: 58%;
+  width: 26px;
+  height: 13px;
+  border: 1px solid #3f6b26;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #eaffb4 0%, #a5e06e 100%);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+  opacity: 0;
+  animation: classic-note-fly 1.5s ease-in forwards;
+}
+
+.classic-transfer-notes span::after {
+  content: "$";
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #2f5318;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.classic-transfer-card .classic-btn {
+  margin-top: 8px;
+}
+
+@keyframes classic-transfer-in {
+  from { opacity: 0; transform: translateY(8px) scale(0.97); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes classic-arrow-pulse {
+  0%, 100% { opacity: 0.85; transform: translateX(0); }
+  50% { opacity: 1; transform: translateX(4px); }
+}
+
+@keyframes classic-note-fly {
+  0% { opacity: 0; transform: translate(0, 0) rotate(-10deg) scale(0.8); }
+  18% { opacity: 1; }
+  80% { opacity: 0.9; }
+  100% { opacity: 0; transform: translate(calc(min(38vw, 180px)), -22px) rotate(16deg) scale(1); }
+}
+
+/* Victory sparks around the winner summary. */
+.classic-victory-sparks {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.classic-victory-sparks span {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  background: #ffe15c;
+  clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 94%, 50% 72%, 21% 94%, 32% 57%, 2% 35%, 39% 35%);
+  opacity: 0;
+  animation-name: classic-spark;
+  animation-iteration-count: infinite;
+  animation-timing-function: ease-out;
+}
+
+.classic-stage-window > *:not(.classic-victory-sparks) {
+  position: relative;
+  z-index: 1;
+}
+
+@keyframes classic-spark {
+  0% { opacity: 0; transform: scale(0.4) rotate(0deg); }
+  25% { opacity: 1; }
+  100% { opacity: 0; transform: scale(1.15) translateY(-16px) rotate(80deg); }
+}
+
+/* The rent tier that is live on this deed reads as a lit strip. */
+.classic-deed-row.is-current {
+  border-radius: 3px;
+  background: linear-gradient(90deg, #e6f8a6 0%, #c9ed64 100%);
+  color: #22330f;
+  font-weight: 700;
+  box-shadow: inset 0 0 0 1px rgba(90, 130, 30, 0.35);
+}
+
+.classic-deed-row.is-current .is-money {
+  color: #22330f;
+}
+
+/* Hotel sale confirmation — the reference's "sell for half" dialog. */
+.classic-sell-confirm {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  place-items: center;
+  padding: 14px;
+  background: rgba(4, 20, 18, 0.58);
+  backdrop-filter: blur(2px);
+}
+
+.classic-sell-confirm-card {
+  width: min(368px, 92vw);
+  padding: 14px 16px 15px;
+  border: 3px solid #0a3a37;
+  border-radius: 12px;
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(255, 255, 255, 0.5), transparent 60%),
+    linear-gradient(180deg, #e4f1d7 0%, #c0d6b0 100%);
+  box-shadow:
+    0 0 0 2px #8fd8d1,
+    0 16px 34px rgba(0, 0, 0, 0.45);
+  color: #173329;
+  text-align: center;
+  animation: classic-transfer-in 0.18s ease-out;
+}
+
+.classic-sell-confirm-card h3 {
+  margin: 0;
+  color: #123f39;
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.classic-sell-confirm-property {
+  margin: 6px 0 4px;
+  font-size: 16px;
+  font-weight: 800;
+}
+
+.classic-sell-confirm-card p {
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.classic-sell-confirm-actions {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+/* Five-seat setup keeps every card on one row until the room runs out. */
+.classic-setup-grid[data-seats="5"] {
+  grid-template-columns: repeat(5, minmax(0, 226px));
+  gap: 10px;
+}
+
+@media (max-width: 1500px) {
+  .classic-setup-grid[data-seats="5"] {
+    grid-template-columns: repeat(3, minmax(0, 250px));
+  }
+}
+
+@media (max-width: 900px) {
+  .classic-setup-grid[data-seats="5"] {
+    grid-template-columns: repeat(2, minmax(0, 250px));
+  }
+}
+
+@media (max-width: 560px) {
+  .classic-setup-grid[data-seats="5"] {
+    grid-template-columns: minmax(0, 330px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .classic-transfer-card,
+  .classic-compact-body,
+  .classic-sell-confirm-card {
+    animation: none;
+  }
+  .classic-transfer-arrow {
+    animation: none;
+  }
+  .classic-transfer-notes span {
+    display: none;
+  }
+  .classic-victory-sparks {
+    display: none;
+  }
+}
+
+/* ------------------- reference pass 2: centre, dice, cards --------------- */
+/* The board centre stays visible during normal turns. It carries the brand
+   scene, the dice throw and the drawn card; everything else lives on the rail. */
+
+.classic-center-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.classic-center-stage > * {
+  pointer-events: auto;
+}
+
+/* Two oversized dice tumble onto the felt, then clear. */
+.classic-board-dice {
+  position: absolute;
+  inset: 0;
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4%;
+  pointer-events: none;
+}
+
+.classic-board-die {
+  display: block;
+  width: clamp(52px, 14.5cqw, 108px);
+  aspect-ratio: 1;
+  filter: drop-shadow(0 10px 10px rgba(0, 0, 0, 0.32));
+  animation: classic-dice-toss 0.52s cubic-bezier(0.2, 1.35, 0.4, 1) both;
+}
+
+.classic-board-die:nth-child(2) {
+  animation-delay: 0.07s;
+}
+
+.classic-board-die svg {
+  width: 100% !important;
+  height: 100% !important;
+}
+
+@keyframes classic-dice-toss {
+  0% {
+    opacity: 0;
+    transform: translateY(-64%) rotate(-46deg) scale(0.55);
+  }
+  62% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) rotate(var(--tilt, 0deg)) scale(1);
+  }
+}
+
+/* Chance / Community Chest: white card seated in the teal window, over the board. */
+.classic-card-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2%;
+  background: none;
+  backdrop-filter: none;
+}
+
+.classic-card-frame {
+  width: min(88%, 336px);
+  max-height: 100%;
+  overflow: auto;
+  padding: 7px 7px 8px;
+  border: 3px solid #08322f;
+  border-radius: 10px;
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(255, 255, 255, 0.16), transparent 42%),
+    linear-gradient(180deg, #2a6b65 0%, #15534f 34%, #0d4642 100%);
+  box-shadow:
+    0 0 0 2px #8fe0d9,
+    inset 0 0 0 1px rgba(255, 255, 255, 0.16),
+    0 14px 28px rgba(0, 0, 0, 0.42);
+  animation: classic-transfer-in 0.2s ease-out;
+}
+
+.classic-card-player {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 1px 3px 7px;
+}
+
+.classic-card-player .classic-token-plate {
+  width: 34px;
+  border-width: 2px;
+}
+
+.classic-card-player-name {
+  overflow: hidden;
+  color: #f2fffb;
+  font-size: 16px;
+  line-height: 1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-shadow: 0 1px 0 #123430, 0 2px 3px rgba(0, 0, 0, 0.35);
+}
+
+.classic-card-frame .classic-card {
+  width: 100%;
+  max-height: none;
+  border-width: 2px;
+  border-radius: 4px;
+}
+
+.classic-card-frame .classic-card-art {
+  padding: 8px 14px 2px;
+}
+
+.classic-card-frame .classic-card-art-badge {
+  width: 78px;
+  height: 78px;
+}
+
+.classic-card-frame .classic-card-head {
+  min-height: 34px;
+  font-size: 18px;
+}
+
+.classic-card-frame .classic-card-title {
+  padding-top: 2px;
+  font-size: 16px;
+}
+
+.classic-card-frame .classic-card-copy {
+  padding: 5px 16px 2px;
+  font-size: 11.5px;
+}
+
+.classic-card-frame .classic-card-actions {
+  padding: 8px 16px 12px;
+}
+
+.classic-card-frame .classic-card-actions .classic-btn {
+  min-height: 34px;
+  font-size: 13px;
+}
+
+/* Active seat: legible light-on-mint name, like the reference rail. */
+.classic-player-active .classic-player-name {
+  color: #fdfffa;
+  -webkit-text-stroke: 0.9px #375a3d;
+  paint-order: stroke fill;
+  text-shadow: 0 2px 2px rgba(26, 51, 36, 0.3);
+}
+
+.classic-player-active .classic-you {
+  color: #f4ffe9;
+  -webkit-text-stroke: 0.6px #3c5f43;
+}
+
+/* Dice ride below the cash line, overlapping the mosaic as in the frame. */
+.classic-player-dice {
+  top: 47px;
+  right: 2px;
+  opacity: 0.96;
+  pointer-events: none;
+}
+
+.classic-player-dice svg {
+  width: 30px !important;
+  height: 30px !important;
+}
+
+/* Deed cards keep trading-card proportions instead of stretching to fill. */
+.classic-sale-deed > .classic-deed,
+.classic-stage-window--sheet .classic-deed {
+  width: min(100%, 292px);
+  height: auto;
+  aspect-ratio: 5 / 7;
+  margin-inline: auto;
+  align-self: center;
+}
+
+.classic-sale-deed {
+  align-items: center;
+  padding: 10px;
+}
+
+/* The board is set into a deep-green table band, as in the reference. */
+.classic-board {
+  box-shadow:
+    0 0 0 7px #2f6b5c,
+    0 0 0 9px #123530,
+    0 14px 28px rgba(0, 0, 0, 0.32);
+}
+
+/* Deep green action strip behind the chrome buttons. */
+.classic-actionbar {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.3), transparent 8%),
+    linear-gradient(180deg, #3d7d6b 0%, #205a50 22%, #143f39 62%, #0c2d2a 100%);
+  box-shadow:
+    inset 0 2px 0 rgba(210, 255, 245, 0.35),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.35);
+}
+
+/* Five seats sit in one row on wide desks, mirroring the reference setup. */
+@media (min-width: 1100px) {
+  .classic-setup-grid[data-seats="5"] {
+    width: min(100%, 1370px);
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 10px;
+  }
+}
+
+@media (min-width: 900px) and (max-width: 1099px) {
+  .classic-setup-grid[data-seats="5"] {
+    grid-template-columns: repeat(3, minmax(0, 250px));
+    row-gap: 54px;
+  }
+}
+
+@media (min-width: 561px) and (max-width: 899px) {
+  .classic-setup-grid[data-seats="5"] {
+    grid-template-columns: repeat(2, minmax(0, 250px));
+    row-gap: 54px;
+  }
+}
+
+@media (max-width: 560px) {
+  .classic-setup-grid[data-seats="5"] {
+    grid-template-columns: minmax(0, 330px);
+    row-gap: 50px;
+  }
+}
+
+/* Victory: brighter sparks so the win reads from across the table. */
+.classic-victory-sparks span {
+  width: 10px;
+  height: 10px;
+  background: radial-gradient(circle at 50% 45%, #fffbe0 0%, #ffe15c 45%, #f2a900 100%);
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .classic-board-die {
+    animation: none;
+  }
+  .classic-card-frame {
+    animation: none;
+  }
+}
+
+/* On phones the card sits inside a ~276px board centre: trim the artwork and
+   spacing so the OK button stays visible instead of scrolling a tiny dialog. */
+@media (max-width: 560px) {
+  .classic-card-frame {
+    width: 94%;
+    padding: 5px 5px 6px;
+  }
+  .classic-card-player {
+    padding: 0 2px 4px;
+  }
+  .classic-card-player .classic-token-plate {
+    width: 28px;
+  }
+  .classic-card-player-name {
+    font-size: 13px;
+  }
+  .classic-card-frame .classic-card-art {
+    padding: 4px 10px 0;
+  }
+  .classic-card-frame .classic-card-art-badge {
+    width: 54px;
+    height: 54px;
+  }
+  .classic-card-frame .classic-card-head {
+    min-height: 28px;
+    font-size: 15px;
+  }
+  .classic-card-frame .classic-card-title {
+    font-size: 14px;
+  }
+  .classic-card-frame .classic-card-copy {
+    padding: 3px 12px 0;
+    font-size: 10.5px;
+  }
+  .classic-card-frame .classic-card-actions {
+    padding: 6px 12px 8px;
+  }
+  .classic-card-frame .classic-card-actions .classic-btn {
+    min-height: 30px;
+  }
+}
+
+/* ------------------------------- trade sheet ---------------------------- */
+/* Two deed boards with the exact board colour bands, cash arrows between them. */
+
+.classic-trade {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+  min-height: 0;
+  color: #1c332c;
+}
+
+.classic-trade-partner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 2px;
+}
+
+.classic-trade-partner > span {
+  flex: 0 0 auto;
+  color: #2c4a3f;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.classic-trade-select {
+  width: 100%;
+  min-height: 34px;
+  border: 1px solid #1d453c;
+  border-radius: 4px;
+  background: #f5f8ea;
+  padding: 4px 8px;
+  color: #18322b;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.classic-trade-board {
+  display: grid;
+  flex: 1 1 auto;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr) 44px minmax(0, 1fr);
+  gap: 8px;
+}
+
+.classic-trade-side {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 2px solid #0d4542;
+  border-radius: 7px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.5), transparent 24%),
+    linear-gradient(180deg, #dcebd1 0%, #c9dfbc 100%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.55);
+}
+
+.classic-trade-side-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  color: #234237;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.classic-trade-count {
+  color: #4b6b58;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: none;
+}
+
+.classic-trade-cash {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border: 2px solid #0d4542;
+  border-radius: 5px;
+  background: linear-gradient(180deg, #f6fbef, #dbeacd);
+  padding: 0 8px;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.16);
+}
+
+.classic-trade-cash span {
+  color: #2a5c2a;
+  font-size: 16px;
+  font-weight: 800;
+}
+
+.classic-trade-cash input {
+  width: 100%;
+  min-height: 34px;
+  border: 0;
+  background: none;
+  color: #1d451f;
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.classic-trade-cash input:focus-visible {
+  outline: 2px solid #1a6a5e;
+  outline-offset: 2px;
+}
+
+.classic-trade-deeds {
+  display: grid;
+  flex: 1 1 auto;
+  min-height: 0;
+  grid-template-columns: repeat(auto-fill, minmax(86px, 1fr));
+  align-content: start;
+  gap: 5px;
+  overflow-y: auto;
+  padding: 1px;
+  scrollbar-width: thin;
+}
+
+.classic-trade-empty {
+  grid-column: 1 / -1;
+  margin: 6px 0;
+  color: #4a6453;
+  font-size: 11px;
+  font-style: italic;
+}
+
+.classic-trade-deed {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+  overflow: hidden;
+  border: 1.5px solid #183025;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #fffdf3 0%, #f4f1e2 100%);
+  padding: 0 0 4px;
+  color: #1d2b23;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+
+.classic-trade-deed:hover,
+.classic-trade-deed:focus-visible {
+  outline: 2px solid #1f7a6a;
+  outline-offset: 1px;
+}
+
+.classic-trade-deed.is-picked {
+  outline: 2px solid #b8860b;
+  outline-offset: 1px;
+  box-shadow: 0 0 0 2px rgba(255, 225, 92, 0.5), 0 1px 2px rgba(0, 0, 0, 0.3);
+}
+
+.classic-trade-deed.is-mortgaged {
+  text-decoration: line-through;
+}
+
+.classic-trade-deed-band {
+  display: block;
+  height: 11px;
+  border-bottom: 1px solid #1b1b1b;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+}
+
+.classic-trade-deed-name {
+  overflow: hidden;
+  padding: 0 4px;
+  font-size: 7.5px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: 0.01em;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.classic-trade-deed-build {
+  padding: 0 4px;
+  color: #4c3a14;
+  font-size: 6.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.classic-trade-deed-check {
+  position: absolute;
+  right: 3px;
+  top: 13px;
+  display: grid;
+  width: 12px;
+  height: 12px;
+  place-items: center;
+  border-radius: 50%;
+  background: #f6f2cd;
+  color: #2b3c0d;
+  font-size: 9px;
+  font-weight: 900;
+  opacity: 0;
+}
+
+.classic-trade-deed.is-picked .classic-trade-deed-check {
+  opacity: 1;
+}
+
+.classic-trade-deed.is-picked .classic-trade-deed-check::before {
+  content: "✓";
+}
+
+.classic-trade-flow {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 26px;
+  color: #1c5b50;
+}
+
+.classic-trade-arrow {
+  font-size: 30px;
+  font-weight: 700;
+  line-height: 1;
+  filter: drop-shadow(0 1px 0 #c9e6d8);
+  animation: classic-trade-pulse 1.8s ease-in-out infinite;
+}
+
+.classic-trade-arrow.is-out {
+  color: #1f6b54;
+}
+
+.classic-trade-arrow.is-in {
+  color: #8a6210;
+  animation-delay: 0.9s;
+}
+
+@keyframes classic-trade-pulse {
+  0%, 100% { opacity: 0.55; transform: translateX(-2px); }
+  50% { opacity: 1; transform: translateX(2px); }
+}
+
+.classic-trade-jail {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: #2c4a3f;
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.classic-trade-detail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-height: 24px;
+  margin: 0;
+  border: 1px solid rgba(16, 59, 49, 0.35);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.42);
+  padding: 4px 8px;
+  color: #2a4538;
+  font-size: 10px;
+}
+
+.classic-trade-detail strong {
+  color: #173a2f;
+  font-size: 11px;
+  text-transform: uppercase;
+}
+
+.classic-trade-detail > span:first-child:not(.classic-trade-swatch) {
+  color: #33513f;
+}
+
+.classic-trade-swatch {
+  display: inline-block;
+  width: 14px;
+  height: 10px;
+  border: 1px solid #1b1b1b;
+  border-radius: 1px;
+}
+
+.classic-trade-send {
+  flex: 0 0 auto;
+  min-height: 40px;
+  font-size: 15px;
+  letter-spacing: 0.06em;
+}
+
+/* Build/Sell sizes to its content, so the deed and buttons are not stranded. */
+.classic-stage-window--sheet.classic-stage-window--build {
+  height: auto;
+  max-height: 92%;
+}
+
+.classic-sheet .classic-trade {
+  height: min(520px, 62dvh);
+}
+
+@media (max-width: 640px) {
+  .classic-trade-board {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .classic-trade-flow {
+    flex-direction: row;
+    gap: 30px;
+  }
+  .classic-sheet .classic-trade {
+    height: auto;
+  }
+  .classic-trade-deeds {
+    max-height: 190px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .classic-trade-arrow {
+    animation: none;
+  }
+}
+
+/* Build / Sell list rows read as lit deed strips, not grey list items. */
+.classic-build-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 2px 2px 6px;
+  list-style: none;
+}
+
+.classic-build-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 2px solid #1d4a40;
+  border-radius: 6px;
+  background: linear-gradient(180deg, #f4f9ec 0%, #dce9cf 100%);
+  padding: 4px 6px 4px 4px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+
+.classic-build-row.is-active {
+  border-color: #8a6210;
+  box-shadow: 0 0 0 2px rgba(255, 213, 92, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+
+.classic-build-pick {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 7px;
+  border: 0;
+  background: none;
+  padding: 2px;
+  color: #17342b;
+  text-align: left;
+  cursor: pointer;
+}
+
+.classic-build-swatch {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 34px;
+  border: 1px solid #1a1a1a;
+  border-radius: 1px;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.24);
+}
+
+.classic-build-name {
+  overflow: hidden;
+  flex: 1 1 auto;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.15;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.classic-build-price {
+  flex: 0 0 auto;
+  color: #3a5c33;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
+.classic-build-price.is-tag {
+  border: 1px solid #8a6210;
+  border-radius: 2px;
+  background: #f7e9b6;
+  padding: 1px 4px;
+  color: #5d430a;
+  font-size: 8px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.classic-build-empty {
+  margin: 4px 2px;
+  color: #47624f;
+  font-size: 12px;
+}
+
+/* Hallmark · pre-emit critique: P4 H4 E4 S5 R4 V4
+   Reference continuation: mint table, inset teal wells and original cash motion. */
+:root {
+  --table-well: #0b3b38;
+  --table-rim: #75c7c0;
+  --table-ink: #eafff9;
+  --table-note: #eaffb4;
+  --table-note-shade: #a5e06e;
+  --table-note-ink: #244c30;
+  --table-shadow: rgb(0 0 0 / 35%);
+}
+
+.classic-stage-window--sheet.classic-stage-window--auction {
+  height: auto;
+  max-height: 94%;
+}
+.classic-auction { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+.classic-auction-main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: center; }
+.classic-auction-summary { min-width: 0; color: var(--table-ink); text-align: center; }
+.classic-auction-label { margin: 0 0 10px; font-size: 13px; letter-spacing: .12em; text-transform: uppercase; }
+.classic-auction-well {
+  display: flex; flex-direction: column; align-items: center; gap: 12px;
+  padding: 24px 12px; border: 2px solid var(--table-rim); border-radius: 7px;
+  background: var(--table-well); box-shadow: inset 0 3px 12px var(--table-shadow);
+}
+.classic-auction-name { max-width: 100%; overflow-wrap: anywhere; font-size: 22px; }
+.classic-auction-property { margin: 18px 0 5px; font-family: var(--font-display); font-size: 18px; }
+.classic-auction-price { font-size: 13px; }
+.classic-auction-turn { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px; border-radius: 6px; background: var(--table-well); color: var(--table-ink); }
+.classic-auction-turn > .classic-token-plate { width: 40px; }
+.classic-auction-controls { display: grid; grid-template-columns: 44px minmax(64px, 1fr) 44px minmax(48px, .6fr) minmax(48px, .6fr); width: 100%; gap: 8px; }
+.classic-auction-controls input { width: 100%; text-align: center; }
+.classic-auction-controls button { white-space: nowrap; }
+
+.classic-bank-flight { position: fixed; z-index: 60; width: 0; height: 0; pointer-events: none; }
+.classic-bank-flight-label {
+  position: absolute; left: 0; top: -22px; transform: translateX(-50%);
+  padding: 4px 8px; border: 1px solid var(--table-rim); border-radius: 4px;
+  background: var(--table-well); color: var(--table-ink); white-space: nowrap; font-size: 12px;
+  animation: classic-cash-label 2.1s ease-out both;
+}
+.classic-banknote {
+  position: absolute; left: -36px; top: -16px; display: flex; align-items: center; justify-content: center; gap: 5px;
+  width: 72px; height: 32px; border: 3px double var(--table-note-ink); border-radius: 2px;
+  background: linear-gradient(135deg, var(--table-note), var(--table-note-shade)); color: var(--table-note-ink);
+  box-shadow: 0 3px 6px var(--table-shadow); opacity: 0; animation: classic-cash-to-bank 1.5s ease-in-out both;
+}
+.classic-banknote b { font-size: 19px; }
+.classic-banknote small { width: 29px; font-size: 6px; line-height: 1.2; text-align: center; }
+@keyframes classic-cash-to-bank {
+  0% { opacity: 0; transform: translate(0, 0) rotate(-12deg) scale(.75); }
+  15% { opacity: 1; }
+  50% { opacity: 1; transform: translate(calc(var(--cash-dx) * .5 - 55px), calc(var(--cash-dy) * .5)) rotate(18deg) scale(1); }
+  90% { opacity: 1; }
+  100% { opacity: 0; transform: translate(var(--cash-dx), var(--cash-dy)) rotate(-8deg) scale(.5); }
+}
+@keyframes classic-cash-label { 0%, 85% { opacity: 1; } 100% { opacity: 0; } }
+@media (max-width: 640px) {
+  .classic-stage-window--sheet.classic-stage-window--auction {
+    height: min(560px, 74dvh);
+    max-height: 74dvh;
+  }
+  .classic-auction-main { display: contents; }
+  .classic-auction {
+    display: grid;
+    grid-template-rows: auto auto auto minmax(0, 1fr);
+    height: 100%;
+    gap: 8px;
+  }
+  .classic-auction-summary { order: 1; }
+  .classic-auction-turn { order: 2; padding: 8px; }
+  .classic-auction .classic-deed { order: 3; min-height: 0; overflow-y: auto; }
+  .classic-auction-well { flex-direction: row; justify-content: center; gap: 10px; padding: 8px 10px; }
+  .classic-auction-label { margin: 0 0 4px; font-size: 11px; }
+  .classic-auction-property { margin: 8px 0 2px; font-size: 15px; }
+  .classic-auction .classic-transfer-amount { margin: 0; font-size: 24px; }
+  .classic-auction-controls { gap: 4px; grid-template-columns: 40px minmax(56px, 1fr) 40px minmax(44px, 0.7fr) minmax(44px, 0.7fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .classic-banknote { display: none; }
+  .classic-bank-flight-label { animation: none; }
 }
