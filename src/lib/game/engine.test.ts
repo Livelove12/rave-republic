@@ -455,8 +455,7 @@ describe("tycoon engine", () => {
     const refused = reduce(g, { type: "declare_bankruptcy" }, ctx("a"));
     assert.equal(refused.ok, false);
     g = act(g, { type: "mortgage", spaceId: 1 }, "a");
-    assert.ok(g.players[0]!.cash >= 200);
-    g = act(g, { type: "pay_debt" }, "a");
+    assert.equal(g.players[0]!.cash, 10); // The explicit mortgage also settles the tax.
     assert.notEqual(g.phase, "awaiting_debt");
     assert.equal(g.players[0]!.bankrupt, false);
   });
@@ -768,7 +767,6 @@ describe("ownership, controlled events and obligation recovery", () => {
     g = act(g, { type: "mortgage_keep" }, "a");
     assert.equal(g.pendingDebt?.playerId, "c");
     g = act(g, { type: "mortgage", spaceId: 3 }, "c");
-    g = act(g, { type: "pay_debt" }, "c");
     assert.equal(g.players[0]!.cash, 1520); // +3 recovered, -3 interest, +10 C.
     assert.equal(g.players[2]!.cash, 20);
     assert.equal(g.players[1]!.cash, 0);

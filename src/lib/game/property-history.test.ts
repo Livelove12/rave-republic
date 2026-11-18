@@ -66,8 +66,7 @@ test("unpaid rent is not earned; liquidation followed by full payment records on
   assert.equal(stats(g, 3).rentCollected, 0);
   g = JSON.parse(JSON.stringify(g));
   g = act(g, { type: "mortgage", spaceId: 5 });
-  assert.equal(stats(g, 3).rentCollected, 0);
-  g = act(g, { type: "pay_debt" });
+  assert.equal(g.pendingDebt, null); // Explicit liquidation settles affordable debt atomically.
   assert.equal(stats(g, 3).rentCollected, 4);
   assert.equal(stats(g, 3).paymentCount, 1);
   const replay = reduce(g, { type: "pay_debt" }, { actorId: "a", now: NOW + 2000 });

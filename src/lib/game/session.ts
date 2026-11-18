@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { isOlderSnapshot } from "../multiplayer/match-protocol.ts";
 import { reduce } from "./engine.ts";
 import { clearGame, loadGame, saveGame } from "./save.ts";
 import { TOKENS, type Action, type BotSkill, type GameMode, type GameState, type HouseRules, type TokenId } from "./types.ts";
@@ -73,7 +74,10 @@ function applyState(prevDisplayed: Record<string, number>, state: GameState) {
   for (const p of state.players) {
     if (displayed[p.id] == null) displayed[p.id] = p.position;
   }
-  return { displayed, selectedSpace: state.landedSpaceId as number | null };
+  // Keep whatever deed the player opened. Landing auto-opened a panel that
+  // covered the board centre on every move; seating it behind an explicit
+  // click matches the reference table and keeps the centre scene visible.
+  return { displayed };
 }
 
 export const useSession = create<Session>((set, get) => ({
@@ -93,10 +97,13 @@ export const useSession = create<Session>((set, get) => ({
       void transport
         .push(action)
         .then((next) => {
+          if (get().transport !== transport) return;
+          if (isOlderSnapshot(get().state, next)) { set({ pending: false }); return; }
           const patch = applyState(get().displayed, next);
           set({ state: next, pending: false, lastError: null, ...patch });
         })
         .catch((err: unknown) => {
+          if (get().transport !== transport) return;
           set({ pending: false, lastError: err instanceof Error ? err.message : "Rejected" });
         });
       return true;
@@ -199,7 +206,7 @@ export const useSession = create<Session>((set, get) => ({
       state: dummy.state,
       selfId: opts.selfId,
       displayed,
-      selectedSpace: 0,
+      selectedSpace: null,
       lastError: dummy.ok ? null : dummy.error ?? null,
       animating: false,
       pending: false,
@@ -208,14 +215,20 @@ export const useSession = create<Session>((set, get) => ({
     if (dummy.ok) saveGame(dummy.state);
   },
   hydrate: (state, selfId) => {
+    if (isOlderSnapshot(get().state, state)) return;
+    const current = get().state;
+    if (current?.roomCode === state.roomCode && current.startedAt === state.startedAt && current.seq === state.seq) {
+      set({ state, selfId });
+      return;
+    }
     const displayed: Record<string, number> = {};
     for (const p of state.players) displayed[p.id] = p.position;
-    set({ state, selfId, displayed, selectedSpace: state.landedSpaceId, animating: false });
+    set({ state, selfId, displayed, selectedSpace: null, animating: false });
   },
   setSelected: (id) => set({ selectedSpace: id }),
   setDisplayed: (id, pos) => set((s) => ({ displayed: { ...s.displayed, [id]: pos } })),
   setAnimating: (v) => set({ animating: v }),
-  setTransport: (t) => set({ transport: t }),
+  setTransport: (t) => set({ transport: t, pending: false }),
   tickRemote: () => {
     const { transport, pending, animating } = get();
     if (!transport || pending || animating) return;
@@ -223,10 +236,13 @@ export const useSession = create<Session>((set, get) => ({
     void transport
       .tick()
       .then((next) => {
+        if (get().transport !== transport) return;
+        if (isOlderSnapshot(get().state, next)) { set({ pending: false }); return; }
         const patch = applyState(get().displayed, next);
         set({ state: next, pending: false, lastError: null, ...patch });
       })
       .catch((err: unknown) => {
+        if (get().transport !== transport) return;
         set({ pending: false, lastError: err instanceof Error ? err.message : "Rejected" });
       });
   },

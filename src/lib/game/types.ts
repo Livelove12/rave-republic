@@ -191,6 +191,9 @@ export interface LogEntry {
 }
 
 export interface GameState {
+  /** Monotonic reducer revision, including social actions; older saves start at zero. */
+  revision?: number;
+  insights?: import("./match-insights.ts").MatchInsights;
   version: 1;
   phase: GamePhase;
   players: Player[];
@@ -247,6 +250,7 @@ export interface GameState {
 }
 
 export type Action =
+  | { type: "react"; reaction: import("./match-insights.ts").Reaction }
   | {
       type: "start";
       players: Array<

@@ -9,6 +9,7 @@
 import { usePracticeRelay } from "@/lib/multiplayer/use-practice-relay.ts";
 import { publishPracticeRoom, touchPracticeRoom } from "@/lib/multiplayer/practice-rooms.ts";
 import { reduce } from "@/lib/game/engine.ts";
+import { applyPracticeRequest, isOlderSnapshot, practiceRequest, type PracticeReceipts, type PracticeRequest } from "@/lib/multiplayer/match-protocol.ts";
 import { DEMO_RULES, toEngineRules } from "@/lib/game/house-rules.ts";
 import { localSelfId, roomCode, useSession } from "@/lib/game/session.ts";
 import { TOKENS, type Action, type BotSkill, type GameState, type TokenId } from "@/lib/game/types.ts";
@@ -39,7 +40,8 @@ interface LobbyMsg {
 
 type Wire =
   | { t: "state"; state: GameState }
-  | { t: "action"; action: Action; actorId: string }
+  | { t: "action"; request: PracticeRequest }
+  | { t: "receipt"; actionId: string; ok: boolean; error?: string; state: GameState }
   | { t: "hello"; name: string; token: TokenId }
   | { t: "pick"; token: TokenId }
   | { t: "lobby"; lobby: LobbyMsg }
@@ -92,6 +94,31 @@ export function P2PTable({
   const [joinError, setJoinError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const startedRef = useRef(false);
+  const authority = useRef<string | null>(null);
+  const receipts = useRef<PracticeReceipts>({});
+  const snapshotKey = `practice-host:${code}:${selfId}`;
+
+  useEffect(() => {
+    if (!host) return;
+    const saved = sessionStorage.getItem(snapshotKey);
+    if (saved) {
+      try {
+        const checkpoint = JSON.parse(saved) as { state: GameState; lobby: LobbyMsg; receipts: PracticeReceipts };
+        if (checkpoint.state.hostId === selfId && checkpoint.state.roomCode === code) {
+          receipts.current = checkpoint.receipts;
+          startedRef.current = true;
+          lobbyRef.current = checkpoint.lobby;
+          setLobby(checkpoint.lobby);
+          hydrate(checkpoint.state, selfId);
+        }
+      } catch { setJoinError("Saved host state could not be restored."); }
+    }
+    return useSession.subscribe((s) => {
+      if (s.state?.roomCode === code && s.state.hostId === selfId) {
+        sessionStorage.setItem(snapshotKey, JSON.stringify({ state: s.state, receipts: receipts.current, lobby: { ...lobbyRef.current, started: true } }));
+      }
+    });
+  }, [host, code, selfId, snapshotKey, hydrate]);
 
   const joinLink = typeof window === "undefined" ? `/demo/${lobby.code}` : `${window.location.origin}/demo/${lobby.code}`;
   const humans = seats.filter((s) => !s.isBot).length;
@@ -138,60 +165,75 @@ export function P2PTable({
   // broadcast resolves the transport promise.
   useEffect(() => {
     if (host) return;
-    let last = stateRef.current;
-    let waits: Array<(s: GameState) => void> = [];
-
-    const nextBroadcast = (): Promise<GameState> =>
-      new Promise<GameState>((resolve, reject) => {
-        let done = false;
-        waits.push((s) => {
-          if (!done) {
-            done = true;
-            resolve(s);
-          }
-        });
-        window.setTimeout(() => {
-          if (!done) {
-            done = true;
-            reject(new Error("The table did not respond"));
-          }
-        }, 8000);
-      });
-
+    const pendingKey = `practice-action:${code}:${selfId}`;
+    let waiting: { id: string; resolve: (s: GameState) => void; reject: (e: Error) => void; timer: number } | null = null;
+    const transmit = (request: PracticeRequest) => new Promise<GameState>((resolve, reject) => {
+      if (!authority.current) { reject(new Error("Waiting for host reconnection")); return; }
+      const timer = window.setTimeout(() => {
+        waiting = null;
+        reject(new Error("Connection interrupted; your original request will be recovered on reconnect."));
+      }, 8000);
+      waiting = { id: request.actionId, resolve, reject, timer };
+      send({ t: "action", request }, authority.current);
+    });
     setTransport({
       push: async (action: Action) => {
-        send({ t: "action", action, actorId: selfId });
-        return await nextBroadcast();
-      },
-      // Bots are played by the host; guests just await the next broadcast.
-      tick: async () => {
+        const attempt = (request: PracticeRequest) => {
+          sessionStorage.setItem(pendingKey, JSON.stringify(request));
+          return transmit(request);
+        };
+        const stored = sessionStorage.getItem(pendingKey);
+        const request = practiceRequest.parse(stored ? JSON.parse(stored) : { actionId: crypto.randomUUID(), expectedRevision: useSession.getState().state?.revision ?? 0, action });
+        if (stored && JSON.stringify(request.action) !== JSON.stringify(action)) throw new Error("Recovering the previous move; wait for host confirmation.");
         try {
-          return await Promise.race([
-            nextBroadcast(),
-            new Promise<GameState>((resolve) => window.setTimeout(() => resolve(last ?? stateRef.current!), 900)),
-          ]);
-        } catch {
-          return last ?? stateRef.current!;
+          return await attempt(request);
+        } catch (err) {
+          // Reactions are match-only and rate-limited per player, so a stale
+          // revision can be retried once with the host's newest revision.
+          if (action.type !== "react" || !(err instanceof Error) || !/stale|revision/i.test(err.message)) throw err;
+          sessionStorage.removeItem(pendingKey);
+          return attempt({ actionId: crypto.randomUUID(), expectedRevision: useSession.getState().state?.revision ?? 0, action });
         }
       },
+      tick: async () => useSession.getState().state!,
     });
-
-    return onMessage((_from, data) => {
+    const unsubscribe = onMessage((from, data) => {
       const msg = data as Wire;
       if (!msg || typeof msg !== "object") return;
+      // Pin the authority from the original host seat. Practice remains a
+      // no-account host-trusted room, never a token-settlement authority.
+      if (!authority.current && msg.t === "lobby" && msg.lobby.seats[0]?.id === from) authority.current = from;
+      if (!authority.current && msg.t === "state" && msg.state.hostId === from) authority.current = from;
+      if (from !== authority.current) return;
       if (msg.t === "state") {
-        last = msg.state;
-        hydrate(msg.state, selfId);
-        const flush = waits;
-        waits = [];
-        for (const fn of flush) fn(msg.state);
+        if (!isOlderSnapshot(useSession.getState().state, msg.state)) hydrate(msg.state, selfId);
+        const stored = sessionStorage.getItem(pendingKey);
+        if (stored && !waiting) send({ t: "action", request: practiceRequest.parse(JSON.parse(stored)) }, from);
+        return;
+      }
+      if (msg.t === "receipt") {
+        if (!isOlderSnapshot(useSession.getState().state, msg.state)) hydrate(msg.state, selfId);
+        const stored = sessionStorage.getItem(pendingKey);
+        if (stored && JSON.parse(stored).actionId === msg.actionId) sessionStorage.removeItem(pendingKey);
+        if (waiting?.id === msg.actionId) {
+          window.clearTimeout(waiting.timer);
+          if (msg.ok) waiting.resolve(useSession.getState().state!);
+          else waiting.reject(new Error(msg.error ?? "Move rejected"));
+          waiting = null;
+        } else if (!msg.ok) useSession.setState({ lastError: msg.error ?? "Move rejected" });
         return;
       }
       if (msg.t === "lobby") setLobby(msg.lobby);
       if (msg.t === "rejected") setJoinError(msg.reason);
       if (msg.t === "ended") setHostGone(true);
     });
-  }, [host, send, onMessage, selfId, hydrate, setTransport]);
+    // Recovery polling only requests a snapshot; it never plays a turn.
+    const reconnect = window.setInterval(() => send({ t: "hello", name: profile.username, token: profile.token }, authority.current ?? undefined), 4000);
+    return () => {
+      unsubscribe(); window.clearInterval(reconnect); setTransport(null);
+      if (waiting) { window.clearTimeout(waiting.timer); waiting.reject(new Error("Left room")); }
+    };
+  }, [host, code, send, onMessage, selfId, hydrate, setTransport]);
 
   // Host role: seat the expected guests, answer their hellos, apply actions.
   useEffect(() => {
@@ -235,17 +277,17 @@ export function P2PTable({
         return;
       }
       if (msg.t === "action") {
-        const cur = stateRef.current;
+        const cur = useSession.getState().state;
         if (!cur) return;
         // Never let a guest claim another seat via a client-supplied actor ID.
         const actorId = from;
-        const r = reduce(cur, msg.action, { actorId, now: Date.now() });
+        const r = applyPracticeRequest(cur, actorId, msg.request, receipts.current, Date.now());
+        sessionStorage.setItem(snapshotKey, JSON.stringify({ state: r.state, receipts: receipts.current, lobby: lobbyRef.current }));
         if (r.ok) hydrate(r.state, selfId);
-        // Rebroadcast either way: an unchanged state acks the guest's waiters.
+        send({ t: "receipt", actionId: msg.request?.actionId, ok: r.ok, error: r.error, state: r.state }, from);
         send({ t: "state", state: r.ok ? r.state : cur });
         return;
       }
-      if (msg.t === "ended") setHostGone(true);
     });
   }, [host, send, onMessage, selfId, hydrate]);
 
@@ -329,12 +371,8 @@ export function P2PTable({
     }
   }, [host, lobby.started, lobby.seats, peers]);
 
-  // If the host vanishes from the roster mid-match, the table is closed.
-  useEffect(() => {
-    if (!host && joined && lobby.started && peers.length === 0) {
-      setHostGone(true);
-    }
-  }, [host, joined, peers.length, lobby.started]);
+  // A disconnected host is not an explicit close. Keep the last snapshot and
+  // rejoin the same authority; never elect competing hosts or roll locally.
 
   function setBots(count: number) {
     setLobby((l) => ({ ...l, bots: Math.max(0, Math.min(l.limit - l.seats.filter((s) => !s.isBot).length, count)) }));
@@ -399,6 +437,7 @@ export function P2PTable({
   }, [host, lobby.started, NEEDLE_FULL]);
 
   function leave() {
+    if (host) sessionStorage.removeItem(snapshotKey);
     if (host) void publishPracticeRoom(code, 0, "closed").catch(() => {});
     if (host) send({ t: "ended" });
     setTransport(null);
@@ -437,7 +476,7 @@ export function P2PTable({
     return (
       <div className="relative">
         <p className="classic-room-chip">
-          Room {lobby.code} · {peers.length + 1} linked{host ? " · host" : ""}
+          Room {lobby.code} · {peers.length + 1} linked{host ? " · host" : !joined || !peers.some((p) => p.id === authority.current) ? " · reconnecting to host" : ""}
         </p>
         <Table onQuit={leave} />
       </div>

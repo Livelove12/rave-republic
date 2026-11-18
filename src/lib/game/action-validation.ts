@@ -8,6 +8,7 @@ const simple = ["roll", "buy", "decline_buy", "auction_pass", "acknowledge_card"
 
 // Never strip unknown fields: injected dice, actor identities, and state must fail closed.
 export const actionSchema = z.union([
+  z.object({ type: z.literal("react"), reaction: z.enum(["applause", "surprise", "respect", "unlucky"]) }).strict(),
   ...simple.map((type) => z.object({ type: z.literal(type) }).strict()),
   z.object({ type: z.literal("auction_bid"), amount: money.positive() }).strict(),
   ...(["build", "sell_building", "mortgage", "unmortgage"] as const).map((type) =>

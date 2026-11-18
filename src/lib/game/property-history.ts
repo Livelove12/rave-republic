@@ -1,5 +1,6 @@
 import { isOwnable, SPACES } from "./board.ts";
 import type { Action, GameState, PropertyActivity, PropertyHistory } from "./types.ts";
+import { counters, propertyActivity } from "./match-insights.ts";
 
 /** Only recent receipts live in the room snapshot; cumulative match totals are
  * independent of this cap. Authenticated action history remains append-only. */
@@ -33,6 +34,7 @@ export function recordRentReceipt(g: GameState, spaceId: number | undefined, fro
   property.rentCollected = total;
   property.paymentCount += 1;
   append(h, spaceId, { kind: "rent", at: now, amount, fromId, toId, fromName: from.name, toName: to.name, recovered });
+  propertyActivity(g, spaceId, property.activity[0]!);
 }
 
 export function recordPropertyChanges(before: GameState, after: GameState, action: Action["type"], now: number) {
@@ -43,8 +45,21 @@ export function recordPropertyChanges(before: GameState, after: GameState, actio
     const next = after.lots[space.id];
     if (!next) continue;
     const fromId = old?.ownerId ?? null, toId = next.ownerId;
+    const previousId = h.nextId;
     if (fromId !== toId) append(h, space.id, { kind: "owner", at: now, fromId, toId, fromName: name(before, fromId), toName: name(after, toId), via: action });
     if ((old?.houses ?? 0) !== next.houses) append(h, space.id, { kind: "buildings", at: now, before: old?.houses ?? 0, after: next.houses });
     if ((old?.mortgaged ?? false) !== next.mortgaged) append(h, space.id, { kind: "mortgage", at: now, mortgaged: next.mortgaged });
+    for (const entry of [...h.spaces[space.id]!.activity].reverse()) if (entry.id > previousId) propertyActivity(after, space.id, entry);
+    if (fromId !== toId && toId) {
+      if (before.phase === "awaiting_buy" && action === "buy") counters(after, toId, now).purchased++;
+      if (before.phase === "auction" && before.auction?.spaceId === space.id) {
+        counters(after, toId, now).auctionWins++;
+        counters(after, toId, now).purchased++;
+      }
+    }
+    if (fromId !== toId && before.trade && !after.trade && (action === "respond_trade") && fromId && toId) {
+      counters(after, fromId, now).traded++;
+      counters(after, toId, now).traded++;
+    }
   }
 }

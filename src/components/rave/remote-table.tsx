@@ -25,6 +25,7 @@ export function RemoteTable({
   const [houseCut, setHouseCut] = useState<number | undefined>();
   const [pot, setPot] = useState<number | undefined>();
   const [error, setError] = useState<string | null>(null);
+  const [reconnecting, setReconnecting] = useState(false);
   const [wagerEntry, setWagerEntry] = useState<string | null>(null);
   const [gameWallet, setGameWallet] = useState<MatchView["gameWallet"]>(null);
   const ready = useRef(false);
@@ -55,10 +56,11 @@ export function RemoteTable({
         : tickBots({ data: matchRequestSchema.parse(request) });
       // Transport errors are safe to retry with this same persisted identity.
       const res = await invoke().catch(() => invoke());
+      if (cancelled) throw new Error("Left match");
       sessionStorage.removeItem(key);
       if (!res.ok) {
         const fresh = await getMatch({ data: { roomId } });
-        if (!cancelled && fresh.ok) {
+        if (!cancelled && fresh.ok && fresh.match.actionRevision >= revision.current) {
           revision.current = fresh.match.actionRevision;
           setGameWallet(fresh.match.gameWallet);
           hydrate(fresh.match.state, selfId);
@@ -72,6 +74,8 @@ export function RemoteTable({
       if (res.actionRevision < revision.current) {
         const fresh = await getMatch({ data: { roomId } });
         if (!fresh.ok) throw new Error(fresh.error);
+        if (cancelled) throw new Error("Left match");
+        if (fresh.match.actionRevision < revision.current) return useSession.getState().state!;
         revision.current = fresh.match.actionRevision;
         setGameWallet(fresh.match.gameWallet);
         return fresh.match.state;
@@ -84,12 +88,28 @@ export function RemoteTable({
       push: (action) => send("play", action),
       tick: () => send("tick"),
     });
+    const recover = async () => {
+      if (cancelled || !ready.current || useSession.getState().pending) return;
+      for (const kind of ["play", "tick"] as const) {
+        const raw = sessionStorage.getItem(`rave-action:${selfId}:${roomId}:${kind}`);
+        if (!raw) continue;
+        useSession.setState({ pending: true });
+        try {
+          const stored = kind === "play" ? playActionSchema.parse(JSON.parse(raw)) : matchRequestSchema.parse(JSON.parse(raw));
+          const next = await send(kind, "action" in stored ? (stored.action as Action) : undefined);
+          if (!cancelled) hydrate(next, selfId);
+        } catch (err) {
+          if (!cancelled) useSession.setState({ lastError: err instanceof Error ? err.message : "Recovery interrupted" });
+        } finally { if (!cancelled) useSession.setState({ pending: false }); }
+      }
+    };
     void getMatch({ data: { roomId } }).then((res) => {
       if (cancelled) return;
       if (!res.ok) {
         setError(res.error);
         return;
       }
+      if (res.match.actionRevision < revision.current) return;
       revision.current = res.match.actionRevision;
       setWagerEntry(res.match.room.wager?.entryUsd ?? null);
       setGameWallet(res.match.gameWallet);
@@ -99,12 +119,14 @@ export function RemoteTable({
       if (typeof res.match.pot === "number") setPot(res.match.pot);
       ready.current = true;
       setError(null);
+      void recover();
     }).catch((err: unknown) => {
       if (!cancelled) setError(err instanceof Error ? err.message : "Could not load match");
     });
     const t = window.setInterval(() => {
       void getMatch({ data: { roomId } }).then((res) => {
-        if (cancelled || !res.ok) return;
+         if (cancelled) return;
+         if (!res.ok) { setReconnecting(true); return; }
         const cur = useSession.getState();
         if (cur.pending || cur.animating) return;
         if (res.match.actionRevision < revision.current) return;
@@ -112,11 +134,13 @@ export function RemoteTable({
         revision.current = res.match.actionRevision;
         setGameWallet(res.match.gameWallet);
         ready.current = true;
-        setError(null);
+         setError(null);
+         setReconnecting(false);
+         void recover();
         if (res.match.payouts) setPayouts(res.match.payouts);
         if (typeof res.match.house === "number") setHouseCut(res.match.house);
         if (typeof res.match.pot === "number") setPot(res.match.pot);
-      }).catch(() => { /* Keep the last verified state; retry on the next poll. */ });
+       }).catch(() => { if (!cancelled) setReconnecting(true); });
     }, 1200);
     return () => {
       cancelled = true;
@@ -145,6 +169,7 @@ export function RemoteTable({
 
   return (
     <>
+      {reconnecting ? <p role="status">Reconnecting… showing the last confirmed match state.</p> : null}
       {wagerEntry ? <p className="px-3 py-2 text-sm" role="status">Verified entry {wagerEntry} each · all players start with $1,500 virtual game money. Final token settlement requires independent escrow verification.</p> : null}
       {gameWallet ? <GameWallet wallet={gameWallet} selfId={selfId} /> : null}
       <Table

@@ -2,6 +2,7 @@ import { COLOR_HEX, groupIds, isOwnable, mortgageValue, RAILROADS, SPACES, unmor
 import { CARD_BY_ID, deckIds } from "./cards.ts";
 import { nextDie, shuffleInPlace } from "./rng.ts";
 import { newPropertyHistory, recordPropertyChanges, recordRentReceipt } from "./property-history.ts";
+import { activity, insights, REACTIONS } from "./match-insights.ts";
 import {
   activePlayers,
   assetValue,
@@ -179,6 +180,7 @@ function startGame(g: GameState, action: Extract<Action, { type: "start" }>, now
   g.roomCode = action.roomCode;
   g.lots = SPACES.map((s) => (isOwnable(s) ? { ownerId: null, houses: 0, mortgaged: false } : null));
   g.propertyHistory = newPropertyHistory(now);
+  insights(g, now, true);
   dealOpening(g);
   g.rng = action.seed ?? g.rng ?? 1;
   const chance = deckIds("chance");
@@ -1599,17 +1601,48 @@ function reduceInner(state: GameState, action: Action, ctx: ReduceCtx): ReduceRe
 }
 
 export function reduce(state: GameState, action: Action, ctx: ReduceCtx): ReduceResult {
+  // Social actions never reclaim automatic turns, move tokens or reset clocks.
+  if (action.type === "react") {
+    const p = playerById(state, ctx.actorId);
+    if (!p || p.bankrupt || state.phase === "lobby" || state.phase === "game_over" || !Object.hasOwn(REACTIONS, action.reaction)) return fail(state, "Reaction unavailable");
+    const last = state.insights?.reactions[p.id];
+    if (last != null && ctx.now - last < 3000) return fail(state, "Wait a moment before reacting again");
+    const g = clone(state);
+    insights(g, ctx.now).reactions[p.id] = ctx.now;
+    activity(g, ctx.now, `${p.name}: ${REACTIONS[action.reaction]}`, g.players.map(player => player.id));
+    g.revision = (state.revision ?? 0) + 1;
+    return { state: g, ok: true };
+  }
   // A valid gameplay action reclaims control, but resets the streak only when
   // the turn actually ends. Failed actions cannot change the saved sequence.
   const manualReturn = action.type !== "shot_clock" && action.type !== "rename" && action.type !== "replace_slot"
     && state.automaticTurn?.playerId === ctx.actorId;
   const input = manualReturn ? { ...state, automaticTurn: null } : state;
-  const result = reduceInner(input, action, ctx);
+  let result = reduceInner(input, action, ctx);
   if (!result.ok) return { ...result, state };
+  // Complete the existing obligation within the player's explicit liquidation
+  // action. No autonomous asset selection, roll or turn advancement is added.
+  const debt = result.state.pendingDebt;
+  if ((action.type === "mortgage" || action.type === "sell_building") && debt?.playerId === ctx.actorId && result.state.phase === "awaiting_debt" && (playerById(result.state, ctx.actorId)?.cash ?? 0) >= debt.amount) {
+    const paid = reduceInner(result.state, { type: "pay_debt" }, ctx);
+    if (!paid.ok) return { ...paid, state };
+    result = paid;
+  }
+  result.state.revision = (state.revision ?? 0) + 1;
   // A rename is a social action, not a turn action: it must not buy extra
   // time on the shot clock.
   if (action.type === "rename") return result;
   recordPropertyChanges(state, result.state, action.type, ctx.now);
+  if (action.type === "replace_slot") {
+    const old = state.players.find((p) => p.isBot && !p.bankrupt);
+    if (old && result.state.insights?.players[old.id]) {
+      result.state.insights.players[action.playerId] = result.state.insights.players[old.id]!;
+      delete result.state.insights.players[old.id];
+    }
+  }
+  if (!state.trade && result.state.trade) activity(result.state, ctx.now, `${playerById(result.state, result.state.trade.fromId)?.name} offered a trade to ${playerById(result.state, result.state.trade.toId)?.name}.`, [result.state.trade.fromId, result.state.trade.toId]);
+  if (state.trade && !result.state.trade) activity(result.state, ctx.now, action.type === "respond_trade" && action.accept ? "Trade accepted." : "Trade closed without acceptance.", [state.trade.fromId, state.trade.toId]);
+  if (!state.auction && result.state.auction) activity(result.state, ctx.now, `Auction opened: ${SPACES[result.state.auction.spaceId]!.name}.`, result.state.auction.remaining, result.state.auction.spaceId);
   if (action.type !== "replace_slot") {
     // Ownership remains derived from deeds, not a competing cache. This covers
     // purchases, auctions, trades and bankruptcy transfers alike.
