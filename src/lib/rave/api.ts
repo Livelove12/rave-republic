@@ -128,7 +128,7 @@ function advanceBps(): { maxBps: number; feeBps: number } {
   const raw = PROTOCOL_ADVANCE as { maxBps?: number; feeBps?: number };
   return {
     maxBps: Number(raw.maxBps ?? 2000),
-    feeBps: Number(raw.feeBps ?? 800),
+    feeBps: Number(raw.feeBps ?? 200),
   };
 }
 
@@ -155,7 +155,7 @@ function viewWallet(row: WalletRow): WalletView {
     treasury: TREASURY_PDA,
     advancePrincipal: Number(row.advance_principal ?? 0),
     advanceFee: Number(row.advance_fee ?? 0),
-    advanceUnlockAt: UNLOCKS.borrow,
+    advanceUnlockAt: 0,
     advanceMaxBps: bps.maxBps,
     advanceFeeBps: bps.feeBps,
   };

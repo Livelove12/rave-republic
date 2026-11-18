@@ -52,11 +52,11 @@ async function setup(changeFinal?: (state: GameState) => void) {
     CREATE TABLE matches(id text PRIMARY KEY,room_id text,state jsonb,status text);
     CREATE TABLE room_seats(room_id text,user_id text,is_bot boolean,seat integer,token text,name text,PRIMARY KEY(room_id,user_id));
     CREATE TABLE verified_wallets(user_id text PRIMARY KEY,pubkey text UNIQUE);`);
-  for (const file of ["0007_match_integrity.sql", "0011_multi_token_wagers.sql", "0012_game_currency_ledger.sql", "0013_basket_settlement.sql", "0013_basket_settlement.sql"]) await db.exec(await readFile(new URL(`../../../migrations/${file}`, import.meta.url), "utf8"));
+  for (const file of ["0007_match_integrity.sql", "0011_multi_token_wagers.sql", "0012_game_currency_ledger.sql", "0013_basket_settlement.sql", "0013_basket_settlement.sql", "0015_wager_token_display_order.sql"]) await db.exec(await readFile(new URL(`../../../migrations/${file}`, import.meta.url), "utf8"));
   const sql = sqlFor(db), tx = <T>(work: (s: Sql) => Promise<T>) => db.transaction(connection => work(sqlFor(connection)));
   await sql.query("INSERT INTO rooms(id,creator_id,status,expiry_at,player_limit) VALUES ('ROOM','alice','open',$1,3)", [new Date(NOW + 300_000).toISOString()]);
   for (const [i, token] of tokens.entries()) {
-    await sql.query("INSERT INTO wager_supported_tokens VALUES ($1,$2,$3,$4,$5,$6,true)", [token.network, token.mint, token.version, token.symbol, token.decimals, token.token_program]);
+    await sql.query("INSERT INTO wager_supported_tokens(network,mint,version,symbol,decimals,token_program,approved) VALUES ($1,$2,$3,$4,$5,$6,true)", [token.network, token.mint, token.version, token.symbol, token.decimals, token.token_program]);
     await sql.query("INSERT INTO verified_wallets VALUES ($1,$2)", [users[i], address(10 + i)]);
   }
   const transactions = new Map<string, any>(), quotes: WagerQuote[] = [];

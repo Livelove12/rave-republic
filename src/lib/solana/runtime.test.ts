@@ -58,10 +58,10 @@ describe("program runtime", () => {
     assert.equal(take.ok, true);
     if (!take.ok) return;
     assert.equal(take.principal, 1000);
-    assert.equal(take.fee, 80);
+    assert.equal(take.fee, 20);
     assert.equal(take.extraMm, 1000);
     assert.equal(take.player.gc, 5000);
-    assert.equal(take.player.locked, 1080);
+    assert.equal(take.player.locked, 1020);
     assert.equal(take.player.borrowed, 1000);
     assert.equal(take.chain.ix, "TakeAdvance");
     assert.equal(take.chain.gcDelta, 0);
@@ -75,18 +75,18 @@ describe("program runtime", () => {
     const settle = applySettleAdvance(take.player, take.principal, take.fee, 9, "ROOM01");
     assert.equal(settle.ok, true);
     if (!settle.ok) return;
-    assert.equal(settle.player.gc, 3920);
+    assert.equal(settle.player.gc, 3980);
     assert.equal(settle.player.locked, 0);
     assert.equal(settle.player.borrowed, 0);
     assert.equal(settle.chain.ix, "SettleAdvance");
-    assert.equal(settle.chain.gcDelta, -1080);
+    assert.equal(settle.chain.gcDelta, -1020);
     assert.ok(settle.player.gc <= p.gc);
   });
 
-  it("take advance stays gated at 1,000 GC", () => {
+  it("practice advance has no 1,000-GC unlock", () => {
     const p = { userId: "u1", pubkey: playerPda("u1"), gc: 999, locked: 0, borrowed: 0 };
     const r = applyTakeAdvance(p, 1, "ROOM01");
-    assert.equal(r.ok, false);
+    assert.equal(r.ok, true);
   });
 });
 

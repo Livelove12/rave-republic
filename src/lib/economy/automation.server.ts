@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { Sql } from "../db.ts";
 import { allocateRevenue, allocateBankRewards, settleWinnerTakeAll } from "./ledger.ts";
-import { ECONOMY_POLICY } from "./policy.ts";
+import { ECONOMY_POLICY, cardEarningBps } from "./policy.ts";
+import { repayGameOverdrafts } from "./overdraft.server.ts";
+import { processOverdraftFunding, type OverdraftFundingAdapter } from "./overdraft-funding.server.ts";
 import type { CardRegistry } from "./cards.ts";
 import { isSolanaAddress } from "../solana/network.ts";
 import { processFeaturePurchases, type FeaturePurchaseOperation } from "./feature-purchases.server.ts";
@@ -43,6 +45,7 @@ export interface AutomationAdapters {
   asset: EconomyAsset | null;
   wagering?: WagerAdapters;
   baskets?: BasketAdapters;
+  overdrafts?: OverdraftFundingAdapter;
   verifySettlement(proof: unknown): Promise<VerifiedMatchSettlement>;
   /** Must enforce operationId uniqueness ON CHAIN, not only in process memory. */
   submitWithdrawal(request: WithdrawalOperation): Promise<{ signature: string }>;
@@ -220,8 +223,12 @@ export async function ingestVerifiedSettlement(
     if (!same.length) throw new Error("Settlement receipt conflict");
     return { matchId: result.matchId, credited: false };
   }
+  await repayGameOverdrafts(sql, result.matchId, result.entries.map((entry) => entry.playerId), now);
   await account(sql, result.winnerId);
-  await sql`update economy_accounts set available=available+${settlement.payout.toString()}::numeric, eligible_winnings=eligible_winnings+${settlement.netProfit.toString()}::numeric where user_id=${result.winnerId}`;
+  // Every atom the winner receives here — their own returned stake included —
+  // has just passed through a settled game, so the full payout becomes seasoned.
+  // Fresh deposits, cancelled-room refunds and practice credits never do.
+  await sql`update economy_accounts set available=available+${settlement.payout.toString()}::numeric, eligible_winnings=eligible_winnings+${settlement.payout.toString()}::numeric where user_id=${result.winnerId}`;
   return { matchId: result.matchId, credited: true };
 }
 
@@ -265,7 +272,6 @@ export async function snapshotRewardEntitlements(
   text(input.configurationVersion);
   if (input.epochStart % EPOCH || input.epochStart <= now)
     throw new Error("Future epoch boundary required");
-  const totals: Record<string, number> = {};
   const seen = new Set<string>();
   for (const stake of input.stakes) {
     const card = registry.cards.find((c) => c.id === stake.cardId);
@@ -277,21 +283,15 @@ export async function snapshotRewardEntitlements(
       : ECONOMY_POLICY.bank[card.kind]?.supply;
     if (!supply || !Number.isSafeInteger(card.serial) || card.serial < 1 || card.serial > supply || card.id !== `${card.kind}:${card.serial}`) throw new Error("Invalid canonical card identity");
     seen.add(card.id);
-    if (card.kind !== "community") {
-      if (stake.shareBps !== undefined && stake.shareBps !== 0) throw new Error("Bank and Mayor rewards use fixed lifetime supply shares");
-      continue;
-    }
-    if (!Number.isInteger(stake.shareBps) || stake.shareBps! <= 0 || stake.shareBps! > 10000)
-      throw new Error("Explicit Community share required");
-    totals[card.kind] = (totals[card.kind] ?? 0) + stake.shareBps!;
-    if (totals[card.kind]! > 10000) throw new Error("Overallocated category");
+    if (stake.shareBps !== undefined && stake.shareBps !== 0)
+      throw new Error("All pools use equal actively staked card shares");
   }
   // Immutable epoch snapshot, including an empty snapshot via advisory serialization.
   await sql`select pg_advisory_xact_lock(8008)`;
   const existing =
     await sql`select 1 from economy_reward_snapshots where epoch_start=${input.epochStart}`;
   if (existing.length) throw new Error("Epoch already snapshotted");
-  await sql`insert into economy_reward_snapshots(epoch_start,configuration_version,snapshotted_at) values (${input.epochStart},${input.configurationVersion},${now})`;
+  await sql`insert into economy_reward_snapshots(epoch_start,configuration_version,snapshotted_at,reward_basis) values (${input.epochStart},${input.configurationVersion},${now},'active-equal-v1')`;
   for (const stake of input.stakes) {
     const card = registry.cards.find((c) => c.id === stake.cardId)!;
     await sql`insert into economy_reward_entitlements(epoch_start,card_id,user_id,category,share_bps,configuration_version,snapshotted_at) values (${input.epochStart},${card.id},${card.owner},${card.kind},${stake.shareBps ?? 0},${input.configurationVersion},${now})`;
@@ -346,16 +346,33 @@ async function accrueAndCollect(sql: Sql, now: number): Promise<number> {
       user_id: string;
       category: keyof typeof budgets;
       share_bps: number;
-    }>`select card_id,user_id,category,share_bps from economy_reward_entitlements where epoch_start=${start} order by card_id`;
+      reward_basis: string;
+    }>`select e.card_id,e.user_id,e.category,e.share_bps,s.reward_basis from economy_reward_entitlements e join economy_reward_snapshots s on s.epoch_start=e.epoch_start where e.epoch_start=${start} order by e.card_id`;
     const totals: Record<string, number> = {};
+    const activeCounts: Record<string, number> = {};
+    // Multi-card pricing counts per player and per pool. Snapshot rows are read
+    // in card_id order so each index is stable across replays.
+    const groups = new Map<string, { index: number; cards: number }>();
+    for (const e of entitlements) {
+      activeCounts[e.category] = (activeCounts[e.category] ?? 0) + 1;
+      const key = `${e.user_id}\u0000${e.category}`;
+      const group = groups.get(key) ?? { index: 0, cards: 0 };
+      groups.set(key, { index: group.index, cards: group.cards + 1 });
+    }
     for (const e of entitlements) {
       totals[e.category] = (totals[e.category] ?? 0) + e.share_bps;
       if (totals[e.category]! > 10000) throw new Error("Overallocated snapshot");
-      const amount = e.category === "community"
-        ? (budgets.community * BigInt(e.share_bps)) / 10000n
+      const group = groups.get(`${e.user_id}\u0000${e.category}`)!;
+      const earningBps = e.reward_basis === "active-equal-v1"
+        ? BigInt(cardEarningBps(group.index++, group.cards)) : 10_000n;
+      const amount = e.reward_basis === "active-equal-v1"
+        ? budgets[e.category] * earningBps / (BigInt(activeCounts[e.category]!) * 10_000n)
+        : e.category === "community"
+        ? (budgets.community * BigInt(e.share_bps) * earningBps) / 100_000_000n
         : e.category === "mayor"
-          ? budgets.mayor / BigInt(ECONOMY_POLICY.mayorSupply)
-          : budgets[e.category] / BigInt(ECONOMY_POLICY.bank[e.category].supply);
+          ? (budgets.mayor * earningBps) / (BigInt(ECONOMY_POLICY.mayorSupply) * 10_000n)
+          : (budgets[e.category] * earningBps) /
+            (BigInt(ECONOMY_POLICY.bank[e.category].supply) * 10_000n);
       if (!amount) continue;
       const pool = ["apex", "executive", "department"].includes(e.category) ? "bank" : e.category;
       await sql`update economy_pools set amount=amount-${amount.toString()}::numeric where pool=${pool}`;
@@ -395,6 +412,7 @@ export async function runEconomyAutomation(
   await requireAsset(sql, adapters.asset);
   const tx = adapters.transaction;
   if (!tx) throw new Error("Worker transaction adapter required");
+  if (adapters.overdrafts) await processOverdraftFunding(sql, adapters.overdrafts, now);
   if (adapters.discoverSettlements) {
     const proofs = await adapters.discoverSettlements();
     if (!Array.isArray(proofs) || proofs.length > 100) throw new Error("Invalid settlement discovery batch");

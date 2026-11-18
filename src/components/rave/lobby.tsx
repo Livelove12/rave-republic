@@ -209,7 +209,7 @@ export function Lobby({ wallet, onWallet }: { wallet: WalletView; onWallet: (w: 
             <span className="min-w-0">
               <span className="block font-display text-sm tracking-[0.18em] uppercase">GC Advance</span>
               <span className="mt-1 block text-xs leading-relaxed text-slate-300">
-                Draw 20% of your GC as extra match cash. 8% fee. Settled after the night. Your own money, pulled forward.
+                Practice advance: up to 20% of spendable GC as match cash, with 2% interest. Principal and interest stay reserved until settlement. Practice GC cannot back a real-token overdraft.
               </span>
             </span>
             <span className={`relative h-7 w-12 shrink-0 rounded-full ${advance ? "bg-gold" : "bg-felt-3"}`}>

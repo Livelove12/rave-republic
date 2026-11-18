@@ -10,9 +10,9 @@ export type WalletAdvance = WalletView & {
   advanceFeeBps?: number;
 };
 
-const DEFAULT_UNLOCK = 1000;
+const DEFAULT_UNLOCK = 0;
 const DEFAULT_MAX_BPS = 2000; // 20%
-const DEFAULT_FEE_BPS = 800; // 8%
+const DEFAULT_FEE_BPS = 200; // 2%
 
 export function asAdvance(wallet: WalletView): WalletAdvance {
   return wallet as WalletAdvance;
@@ -23,7 +23,7 @@ export function advanceUnlockAt(wallet: WalletView): number {
 }
 
 export function canDrawAdvance(wallet: WalletView): boolean {
-  return wallet.gc >= advanceUnlockAt(wallet);
+  return quoteAdvance(wallet.gc, wallet.locked, wallet.borrowed).ok;
 }
 
 export function spendableGc(wallet: WalletView): number {

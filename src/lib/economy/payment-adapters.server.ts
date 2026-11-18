@@ -17,6 +17,14 @@ export function paymentAdapters(): AutomationAdapters {
     submitWithdrawal: blocked,
     confirmWithdrawal: blocked,
     discoverSettlements: blocked,
+    overdrafts: {
+      enabled: false, asset: null, onchainIdempotency: false,
+      submit: blocked, confirm: blocked,
+      transaction: async work => {
+        const { withSqlTransaction } = await import("../db.ts");
+        return withSqlTransaction(work);
+      },
+    },
     baskets: {
       enabled: false, network: null, escrowProgram: null, onchainIdempotency: false,
       rpc: blocked, verifySettlement: blocked, submitWithdrawal: blocked, confirmWithdrawal: blocked,

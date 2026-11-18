@@ -6,7 +6,6 @@ export const UNLOCKS = {
   warehouse: 200,
   mainstage: 500,
   customHost: 400,
-  borrow: 1000,
   banker1: 2500,
   banker2: 5000,
   banker3: 10000,
@@ -25,10 +24,6 @@ export function canEnterTier(gc: number, minGc: number): boolean {
 
 export function canHostCustom(gc: number): boolean {
   return gc >= UNLOCKS.customHost;
-}
-
-export function canBorrow(gc: number): boolean {
-  return gc >= UNLOCKS.borrow;
 }
 
 export function reputationDelta(rank: number, win: boolean): number {

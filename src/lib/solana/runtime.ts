@@ -194,7 +194,7 @@ export function applySettleMatch(
 export function applyBorrowDenied(slot: number, signer: string): ApplyErr {
   void slot;
   void signer;
-  return { ok: false, error: "Borrowing unlocks at 1,000 GC and is not live in this protocol version." };
+  return { ok: false, error: "Real-token overdrafts require eligible game-wallet funds and reviewed custody; they are not live." };
 }
 
 export function applyTakeAdvance(

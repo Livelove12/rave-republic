@@ -118,6 +118,26 @@ test("Chairman bankruptcy journals only recoverable match cash to the creditor, 
   assert.equal(postings.reduce((sum, p) => sum + BigInt(p.usd.numeratorMicros), 0n), 0n);
 });
 
+test("explicit liquidation and affordable rent payment form one balanced journal transition", () => {
+  const initial = game(), before = structuredClone(initial);
+  before.players[0]!.cash = 1;
+  before.lots[5]!.ownerId = "alice";
+  before.lots[3]!.ownerId = "bob";
+  before.phase = "awaiting_debt";
+  before.pendingDebt = { playerId: "alice", creditorId: "bob", amount: 4, spaceId: 3, reason: "rent" };
+  const balances = nextGameBalances(openingGameBalances(initial), initial, before);
+  const paid = reduce(before, { type: "mortgage", spaceId: 5 }, { actorId: "alice", now: NOW + 1 });
+  assert.equal(paid.ok, true);
+  assert.equal(paid.state.pendingDebt, null);
+  assert.deepEqual(paid.state.players.map(p => p.cash), [97, 1504]);
+  assert.equal(paid.state.insights!.players.alice!.rentPaid, 4);
+  const next = nextGameBalances(balances, before, paid.state);
+  const postings = gameMoneyPostings(balances, next, "10000000");
+  assert.deepEqual(postings.map(p => [p.account, p.units]), [["bank", "-100"], ["player:alice", "96"], ["player:bob", "4"]]);
+  assert.equal(postings.reduce((sum, p) => sum + BigInt(p.units), 0n), 0n);
+  assert.equal(reduce(paid.state, { type: "pay_debt" }, { actorId: "alice", now: NOW + 2 }).ok, false);
+});
+
 test("one roll can journal GO funding and cross-token rent atomically without manufacturing bank backing", async () => {
   const state = game(); state.players[0]!.position = 39;
   state.lots[1]!.ownerId = "bob";

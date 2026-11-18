@@ -72,10 +72,10 @@ export function EconomyAccount() {
           <h3>Legacy single-mint account</h3>
           <dl className="economy-policy-split">
             <div><dt>Available token base units</dt><dd>{account.available}</dd></div>
-            <div><dt>Net winnings eligible for features</dt><dd>{account.eligibleWinnings}</dd></div>
+            <div><dt>Played-through funds eligible for features</dt><dd>{account.eligibleWinnings}</dd></div>
             <div><dt>Reserved for pending withdrawals</dt><dd>{account.reserved}</dd></div>
           </dl>
-          <p className="economy-note">Eligible winnings are a restriction within available funds, not extra money. Collected card rewards do not automatically become purchase-eligible winnings.</p>
+          <p className="economy-note">Eligible funds are a restriction within available funds, not extra money: only money that has passed through a settled match — returned stake included — can buy cards, Banker tiers or staking positions. A fresh deposit, a cancelled-room refund or a practice credit does not qualify.</p>
           <p className="economy-note">Funded rewards are collected by the scheduled worker after five-hour checkpoints. No new revenue means no new reward. Withdrawal processing is separate.</p>
           <p className="economy-preview-banner">{account.payments.reason}</p>
           <h3>Use verified winnings</h3>

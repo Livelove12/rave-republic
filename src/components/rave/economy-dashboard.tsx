@@ -188,10 +188,11 @@ export function EconomyDashboard() {
         <div className="economy-three-columns">
           <article><h3>Bank · 100 identities</h3><ul>{bankClasses.map((name) => <li key={name}><strong>{classLabels[name]}</strong>: {policy.bank[name].supply} identities · {percent(policy.bank[name].rewardBps)} of net Bank holder allocation</li>)}</ul><p>Bank role cards are game assets—not bank accounts, deposit insurance or claims to regulated banking status.</p></article>
           <article><h3>Mayor · {policy.mayorSupply} identities</h3><p>Mayor cards participate in the designated Mayor pool under configured eligibility rules. The role does not confer public office or governmental authority.</p></article>
-          <article><h3>Community · {policy.communityLifetimeSupply} lifetime identities</h3><p>Achievement-based tiers upgrade the same identity without burning or minting a replacement. Upgrades never reset the lifetime cap. Higher-tier share and Mayor prerequisites must be configured before activation.</p></article>
+          <article><h3>Community · {policy.communityLifetimeSupply} lifetime identities</h3><p>Achievement-based tiers upgrade the same identity without burning or minting a replacement. Upgrades never reset the lifetime cap. Each actively staked Community card has the same base pool share.</p></article>
         </div>
         <div className="economy-empty-state"><h3>No owned on-chain cards shown yet</h3><p>This public preview does not read a connected wallet or verify ownership. Acquisition, staking, upgrades and reward claims are unavailable until the required configuration and contracts exist.</p></div>
-        <p><strong>Acquisition uses settled net winnings only.</strong> Deposits, returned stake, borrowed funds, pending prizes, MM and practice GC do not qualify. Card purchase is optional—not a condition of withdrawing settled winnings.</p>
+        <p><strong>Cards and staking use settled game-wallet proceeds only.</strong> Returned stake within a settled payout qualifies. Normal-wallet deposits, borrowed funds, pending prizes, collected rewards, MM and practice GC do not qualify.</p>
+        <p>Each pool is divided equally among its actively staked cards. Per player, per pool: 1–2 cards earn 100% each; at 3+, the first three earn 95% each and every additional card earns 98%. Withheld amounts stay reserved.</p>
       </section>
 
       <Checkpoint />
@@ -200,6 +201,7 @@ export function EconomyDashboard() {
       <footer className="economy-panel economy-safety">
         <h2>Player funds come first</h2>
         <p>Match prizes belong to the disclosed match pool after disclosed fees. Holder rewards must come from realized eligible revenue—not new participant deposits or new card-sale proceeds recycled as yield. No guaranteed returns, token appreciation or fixed yield is promised.</p>
+        <p>Overdraft policy: up to 20% of unreserved eligible game-wallet funds, with one-time 2% interest and no unlock threshold. Principal plus interest stays reserved until repayment from the game wallet at game end, independently of that match’s payout. Borrowed funds are for gameplay only.</p>
         <p>Loans are not live. There is no daily bonus and no automatic daily payout. This preview makes no audit or security-review claim.</p>
       </footer>
     </main>
