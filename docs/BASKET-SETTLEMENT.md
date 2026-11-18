@@ -55,7 +55,7 @@ Inspection found no 0.5% conversion-fee implementation. The user corrected that 
 
 ## Withdrawal flow
 
-The existing authenticated economy account now includes a separate mixed-token wallet. It displays available SPL quantities, entry-rate USD attribution, optional current marks, reserved/withdrawn quantities and status history. Returned stake may be included in payouts; it is not automatically net profit eligible for features.
+The existing authenticated economy account now includes a separate mixed-token wallet. It displays available SPL quantities, entry-rate USD attribution, optional current marks, reserved/withdrawn quantities and status history. Returned stake from a settled match is seasoned together with the profit; a deposit that never entered a settled match stays unseasoned.
 
 The user selects a supported token and exact decimal quantity. The server requires the real authenticated user, launch gate, currently approved classic SPL metadata and linked verified destination. A transaction takes a stable per-user lock, enforces request-ID payload consistency, locks eligible claims and reserves exact source-lot amounts. Concurrent requests cannot spend the same claim. A partial reserve rolls back if any later insert fails. Assets spanning incompatible escrow deployments require separately reviewed routing rather than an invented swap or signer.
 
