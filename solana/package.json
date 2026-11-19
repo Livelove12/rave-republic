@@ -3,7 +3,9 @@
   "private": true,
   "version": "0.1.0",
   "scripts": {
-    "test": "ts-mocha -p ./tsconfig.json -t 1000000 tests/**/*.ts"
+    "test": "ts-mocha -p ./tsconfig.json -t 1000000 tests/**/*.ts",
+    "house:mint": "node scripts/create-house-mint.mjs",
+    "devnet:e2e": "node scripts/devnet-e2e.mjs"
   },
   "dependencies": {
     "@coral-xyz/anchor": "0.32.1",

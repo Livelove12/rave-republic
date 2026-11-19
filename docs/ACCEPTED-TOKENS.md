@@ -37,6 +37,24 @@ the reviewed escrow integration is switched on.
 6. Reviewed escrow custody, exact-asset refund and multi-asset settlement support
    for the new mint.
 
+## Creating the house mint
+
+`solana/scripts/create-house-mint.mjs` creates the classic SPL mint once the
+decision is recorded. It is a dry run unless `CONFIRM=yes`, refuses an existing
+keypair and needs `CONFIRM_MAINNET=yes` for mainnet.
+
+```bash
+cd solana
+HOUSE_SYMBOL=RR HOUSE_NAME="Rave Republic" HOUSE_DECIMALS=6 HOUSE_SUPPLY=1000000 \
+  node scripts/create-house-mint.mjs            # plan only
+HOUSE_SYMBOL=RR ... CONFIRM=yes node scripts/create-house-mint.mjs
+```
+
+Defaults: mint authority stays on the deploy wallet, freeze authority is
+dropped, and the keypair is written to the gitignored `.keys/`. The script
+prints the reviewed registry row but never writes it. Token metadata
+(name/symbol/logo) is attached separately before review.
+
 ## Onboarding a token
 
 Registry writes are a privileged administrative/database operation. There is no
