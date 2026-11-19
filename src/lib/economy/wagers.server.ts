@@ -59,7 +59,7 @@ export async function wagerTerms(sql: Database, roomId: string): Promise<WagerTe
   return terms ?? null;
 }
 export async function supportedWagerTokens(sql: Database, network?: SolanaNetwork): Promise<ApprovedWagerToken[]> {
-  // House token first, then the explicit stablecoin order (USDT before USDC).
+  // House token first, then the explicit stablecoin order, then any later token by symbol.
   return sql.query<ApprovedWagerToken>(
     "SELECT network,mint,version,symbol,decimals,token_program,house FROM wager_supported_tokens WHERE approved=true AND ($1::text IS NULL OR network=$1) ORDER BY house DESC,sort_order,symbol,mint,version",
     [network ?? null],
@@ -97,11 +97,14 @@ export async function issueWagerQuote(sql: Database, adapters: WagerAdapters, in
   const [recent] = await sql.query<{ count: string }>("SELECT count(*)::text AS count FROM wager_entry_quotes WHERE user_id=$1 AND issued_at>$2", [input.userId, now - 60_000]);
   if (Number(recent?.count ?? 0) >= 5) throw new Error("Too many entry quotes; wait a minute");
   const price = await adapters.readPrice(token, now);
-  validateWagerPrice(price, token.mint, now);
+  const pricedAt = Math.max(now, (adapters.now ?? Date.now)());
+  time(pricedAt);
+  validateWagerPrice(price, token.mint, pricedAt);
   const quote: WagerQuote = {
     id: randomUUID(), roomId: input.roomId, userId: input.userId, wallet: wallet.pubkey, token, terms,
     tokenAtoms: exactTokenAtoms(terms.entry_usd_micros, price.price, token.decimals), price,
-    issuedAt: now, expiresAt: Math.min(now + MAX_WAGER_PRICE_AGE_MS, price.publishedAt + MAX_WAGER_PRICE_AGE_MS),
+    // Record completion time but keep the original request's expiry cap.
+    issuedAt: pricedAt, expiresAt: Math.min(now + MAX_WAGER_PRICE_AGE_MS, price.publishedAt + MAX_WAGER_PRICE_AGE_MS),
   };
   return adapters.transaction(async tx => {
     const persistedAt = Math.max(now, (adapters.now ?? Date.now)());

@@ -126,6 +126,30 @@ test("accepted rates and full deposit metadata are permanent and retries do not 
   } finally { await f.db.close(); }
 });
 
+test("prices published during a quote request use completion time without extending expiry", async () => {
+  const f = await setup();
+  try {
+    let clock = NOW;
+    f.adapters.now = () => clock;
+    const original = f.adapters.readPrice;
+    f.adapters.readPrice = async (token, now) => {
+      const price = await original(token, now);
+      clock = NOW + 4000;
+      return { ...price, publishedAt: NOW + 2000 };
+    };
+    const quote = await f.quote();
+    assert.equal(quote.issuedAt, NOW + 4000);
+    assert.equal(quote.expiresAt, NOW + 30_000);
+    const [stored] = await f.sql.query<{ payload: WagerQuote }>("SELECT payload FROM wager_entry_quotes WHERE id=$1", [quote.id]);
+    assert.deepEqual(stored!.payload, quote);
+    f.adapters.readPrice = async token => ({ ...await original(token, NOW), publishedAt: clock + 1 });
+    await assert.rejects(f.quote(), /future/);
+    f.adapters.readPrice = async token => ({ ...await original(token, NOW), publishedAt: clock - 30_001 });
+    await assert.rejects(f.quote(), /Stale/);
+    assert.equal((await f.sql.query("SELECT id FROM wager_entry_quotes")).length, 1);
+  } finally { await f.db.close(); }
+});
+
 test("unfunded, unapproved, wrong-version and shared-account entries fail closed", async () => {
   const f = await setup();
   try {
@@ -265,6 +289,15 @@ test("Jupiter pricing preserves exact decimal bytes and Helius corroborates mint
   const value = await readWagerPrice(token, rpc, NOW, { apiKey: "test-only", fetcher: (async () => response()) as typeof fetch });
   assert.deepEqual(value.price, { numerator: "20000000000000001", denominator: "100000000000000000" });
   assert.equal(value.source, "jupiter-v3");
+  // A fresh block can be published after the request starts. Read the injected
+  // clock after I/O, while still rejecting genuinely future and stale prices.
+  let clock = NOW;
+  const freshRpc = (async (method: string, params: unknown[]) => method === "getBlockTime" ? (NOW + 2000) / 1000 : rpc(method, params)) as WagerRpc;
+  const delayedFetch = (async () => { clock = NOW + 4000; return response(); }) as typeof fetch;
+  const fresh = await readWagerPrice(token, freshRpc, () => clock, { apiKey: "test-only", fetcher: delayedFetch });
+  assert.equal(fresh.publishedAt, NOW + 2000);
+  await assert.rejects(readWagerPrice(token, freshRpc, () => NOW + 1000, { apiKey: "test-only", fetcher: delayedFetch }), /future/);
+  await assert.rejects(readWagerPrice(token, freshRpc, () => NOW + 32_001, { apiKey: "test-only", fetcher: delayedFetch }), /Stale/);
   await assert.rejects(readWagerPrice(token, rpc, NOW, { apiKey: "test-only", fetcher: (async () => new Response("{}")) as typeof fetch }), /no reliable/);
   await assert.rejects(readWagerPrice(token, (async (method: string, params: unknown[]) => method === "getBlockTime" ? (NOW - 31_000) / 1000 : rpc(method, params)) as WagerRpc, NOW,
     { apiKey: "test-only", fetcher: (async () => response()) as typeof fetch }), /Stale/);

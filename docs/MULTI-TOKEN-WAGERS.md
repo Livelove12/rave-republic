@@ -4,7 +4,7 @@
 
 Multi-token entry extends the existing authenticated `rooms`, `room_seats`, verified-wallet proof, game-start reducer, payment-adapter boundary and economy worker. It is not a conversion from practice GC. Public host-run practice rooms remain unfunded practice games.
 
-**Live deposits remain disabled** by `readiness.ts`, the existing wallet wager gate and the shared payment adapter. No RR, PP or USDT mint has been approved or seeded. Example symbols in tests are synthetic fixtures, not production token approvals. A supplied wallet address or API-project address is not assumed to be a mint.
+**Live deposits remain disabled** by `readiness.ts`, the existing wallet wager gate and the shared payment adapter. Only canonical USDC/USDT are seeded today (`0014`) plus their devnet test mints; no house, RR or PP mint is approved. Example symbols in tests are synthetic fixtures, not production token approvals. The data-driven onboarding path for the house token and later assets is in [ACCEPTED-TOKENS.md](./ACCEPTED-TOKENS.md). A supplied wallet address or API-project address is not assumed to be a mint.
 
 The next activation inputs are approved mainnet SPL mints and decimals, a reviewed deployed escrow ABI and custody policy, quote authorization/expiry enforcement, exact-asset refund and multi-asset settlement support, production auth, and server-side provider credentials. The wallet panel does not construct or request an unknown escrow transaction. The entry panel can review a locked quote and verify the reviewed escrow transaction signature once that integration is supplied; it must not be presented as a complete live signing flow today.
 

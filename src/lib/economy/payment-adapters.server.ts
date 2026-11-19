@@ -28,7 +28,7 @@ export function paymentAdapters(): AutomationAdapters {
     baskets: {
       enabled: false, network: null, escrowProgram: null, onchainIdempotency: false,
       rpc: blocked, verifySettlement: blocked, submitWithdrawal: blocked, confirmWithdrawal: blocked,
-      readPrice: (token, now) => readWagerPrice(token, heliusWagerRpc(token.network), now),
+      readPrice: token => readWagerPrice(token, heliusWagerRpc(token.network)),
       transaction: async work => {
         const { withSqlTransaction } = await import("../db.ts");
         return withSqlTransaction(work);
@@ -43,7 +43,7 @@ export function paymentAdapters(): AutomationAdapters {
       onchainIdempotency: false,
       submitRefund: blocked,
       confirmRefund: blocked,
-      readPrice: (token, now) => readWagerPrice(token, heliusWagerRpc(token.network), now),
+      readPrice: token => readWagerPrice(token, heliusWagerRpc(token.network)),
       verifyDeposit: blocked,
       transaction: async (work) => {
         const { withSqlTransaction } = await import("../db.ts");
