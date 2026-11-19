@@ -1,0 +1,21 @@
+---
+description: Inspect changes and run relevant checks after every user task
+alwaysApply: true
+---
+
+# Verify each task
+
+- After each user prompt, inspect the changes and run the relevant tests before
+  moving on to the next task or reporting completion.
+- Review the diff for correctness, unintended changes, and accidental secrets;
+  run `git diff --check` (or the equivalent committed-diff check).
+- Choose checks for the affected behavior. Code changes require typechecking;
+  application changes also require a build and appropriate browser verification.
+  Documentation-only changes need content and diff checks.
+- Fix failures introduced by the task and rerun affected checks. Clearly report
+  any unrelated pre-existing failures or blocked checks.
+- When asked to commit current work first, create a scoped local checkpoint
+  before further implementation, then verify it. Do not treat a commit as proof
+  that tests passed or as authorization to push or deploy.
+- Report the commit ID when applicable and the actual verification results.
+- Never commit secrets, `.keys/`, `.grok/`, `.env*`, scratch scripts, or screenshots.
