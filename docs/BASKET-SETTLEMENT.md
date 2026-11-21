@@ -65,8 +65,10 @@ and the retained atoms stay in escrow until a reviewed sweep moves them to the
 split destinations. A different rate is a new version recorded before the game,
 never a retroactive deduction.
 
-The single-mint economy withdrawal path is not yet migrated to this fee; it
-remains 0 bps and is disabled with the other payment adapters.
+The single-mint economy withdrawal path uses the same `payout-fee-v1` policy: the
+fee is fixed on the immutable request (`fee_bps`, `fee_atoms`), the wallet
+receives the net, and the request cannot be edited afterwards. It remains
+disabled with the other payment adapters until custody is reviewed.
 
 ## Settlement flow and atomicity
 

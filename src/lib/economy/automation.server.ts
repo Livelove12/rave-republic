@@ -9,6 +9,7 @@ import { isSolanaAddress } from "../solana/network.ts";
 import { processFeaturePurchases, type FeaturePurchaseOperation } from "./feature-purchases.server.ts";
 import { processWagerRefunds, type WagerAdapters } from "./wagers.server.ts";
 import { runBasketAutomation, type BasketAdapters } from "./basket-settlement.server.ts";
+import { PAYOUT_FEE } from "./basket-settlement.ts";
 
 export interface EconomyAsset {
   network: "devnet" | "mainnet-beta";
@@ -37,6 +38,8 @@ export interface WithdrawalOperation {
   operationId: string;
   userId: string;
   amount: string;
+  /** Portion of `amount` retained as the payout fee; the wallet receives amount - feeAtoms. */
+  feeAtoms: string;
   destination: string;
   signature: string | null;
 }
@@ -113,6 +116,8 @@ export async function readEconomyAccount(
   withdrawals: Array<{
     id: string;
     amount: string;
+    feeAtoms: string;
+    netAtoms: string;
     status: string;
     signature: string | null;
     destination: string;
@@ -127,10 +132,12 @@ export async function readEconomyAccount(
   const withdrawals = await sql<{
     id: string;
     amount: string;
+    feeAtoms: string;
+    netAtoms: string;
     status: string;
     signature: string | null;
     destination: string;
-   }>`select id,amount::text,status,signature,destination from economy_withdrawals where user_id=${userId} order by created_at desc,id limit 50`;
+   }>`select id,amount::text,fee_atoms::text as "feeAtoms",(amount-fee_atoms)::text as "netAtoms",status,signature,destination from economy_withdrawals where user_id=${userId} order by created_at desc,id limit 50`;
   return { ...(rows[0] ?? { available: "0", eligibleWinnings: "0", reserved: "0" }), withdrawals };
 }
 
@@ -165,10 +172,14 @@ export async function requestWithdrawal(
     await sql`select pubkey from verified_wallets where user_id=${userId} and pubkey=${input.destination} for update`;
   if (!wallets.length) throw new Error("Verified linked wallet required");
   if (units(balance.available) < amount) throw new Error("Insufficient available balance");
+  // Same versioned payout policy as the mixed-token wallet: entry and the
+  // in-game credit are free; 0.3% is taken only when value leaves to a wallet.
+  const fee = amount * BigInt(PAYOUT_FEE.withdrawalBps) / 10_000n;
+  if (fee >= amount) throw new Error("Withdrawal is too small to cover the payout fee");
   // Conservatively consume eligibility first, never restore on failed withdrawal.
   await sql`update economy_accounts set available=available-${input.amount}::numeric, reserved=reserved+${input.amount}::numeric, eligible_winnings=greatest(0,eligible_winnings-${input.amount}::numeric) where user_id=${userId}`;
   const id = randomUUID();
-  await sql`insert into economy_withdrawals(id,user_id,request_id,amount,destination,status,created_at,updated_at) values (${id},${userId},${input.requestId},${input.amount}::numeric,${input.destination},'queued',${now},${now})`;
+  await sql`insert into economy_withdrawals(id,user_id,request_id,amount,destination,status,created_at,updated_at,fee_bps,fee_atoms) values (${id},${userId},${input.requestId},${input.amount}::numeric,${input.destination},'queued',${now},${now},${PAYOUT_FEE.withdrawalBps},${fee.toString()}::numeric)`;
   return { id, status: "queued" };
 }
 
@@ -435,10 +446,11 @@ export async function runEconomyAutomation(
         id: string;
         user_id: string;
         amount: string;
+        fee_atoms: string;
         destination: string;
         signature: string | null;
         status: string;
-      }>`select id,user_id,amount::text,destination,signature,status from economy_withdrawals where id=${row.id} for update`;
+      }>`select id,user_id,amount::text,fee_atoms::text,destination,signature,status from economy_withdrawals where id=${row.id} for update`;
       const record = records[0]!;
       if (record.status === "confirmed" || record.status === "failed") return null;
       const dispatch = record.status === "queued";
@@ -451,6 +463,7 @@ export async function runEconomyAutomation(
           operationId: record.id,
           userId: record.user_id,
           amount: record.amount,
+          feeAtoms: record.fee_atoms,
           destination: record.destination,
           signature: record.signature,
         },

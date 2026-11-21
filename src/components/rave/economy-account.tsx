@@ -90,11 +90,15 @@ export function EconomyAccount() {
               onChange={(event) => { setAmount(event.target.value); setRequestId(null); }} />
           </div>
           <button type="button" className="classic-btn" disabled={busy || !account.payments.enabled || !account.verifiedWallet || !/^[1-9]\d{0,77}$/.test(amount)} onClick={() => void withdraw()}>{busy ? "Requesting…" : "Request withdrawal"}</button>
+          {/^[1-9]\d{0,77}$/.test(amount) ? (() => {
+            const gross = BigInt(amount), fee = gross * BigInt(account.basket.platformWithdrawalFeeBps) / 10_000n;
+            return <p aria-live="polite">You receive <strong>{(gross - fee).toString()} base units</strong> after the {(account.basket.platformWithdrawalFeeBps / 100).toFixed(2)}% payout fee ({fee.toString()} base units).</p>;
+          })() : null}
           <button type="button" className="classic-btn classic-btn--tiny" onClick={() => setRefresh((n) => n + 1)}>Refresh account</button>
           <h3>Withdrawal history</h3>
-          <p className="economy-note">No additional platform withdrawal fee. Network transaction costs are separate. This account is not the Monopoly cash balance or a combined multi-token pool.</p>
+          <p className="economy-note">Payout fee: {(account.basket.platformWithdrawalFeeBps / 100).toFixed(2)}%, taken only when value leaves for a real-money wallet. Entering a wager is free and a verified win is credited in full. Network transaction costs are separate. This account is not the Monopoly cash balance or a combined multi-token pool.</p>
           {!account.withdrawals.length ? <p>No withdrawals. No payment has been submitted.</p> : (
-            <ul>{account.withdrawals.map((item) => <li key={item.id}><strong>{item.amount} base units · {item.status}</strong><p className="economy-note">{item.destination}</p>{item.signature ? <p className="economy-note">Transaction: {item.signature}</p> : null}</li>)}</ul>
+            <ul>{account.withdrawals.map((item) => <li key={item.id}><strong>{item.amount} base units requested · {item.netAtoms} net · fee {item.feeAtoms} · {item.status}</strong><p className="economy-note">{item.destination}</p>{item.signature ? <p className="economy-note">Transaction: {item.signature}</p> : null}</li>)}</ul>
           )}
         </>
       ) : <p role="status">Loading winnings account…</p>}
