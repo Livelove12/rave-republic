@@ -32,7 +32,7 @@ JUPITER_API_KEY=…
 ## Accounts and keys to create
 
 1. **Devnet SOL for the CLI/upgrade wallet**
-   - Wallet: `BNgpr1sTQ56qK1FUAEkSwuhzQXsZM5WXjSbPc4YZQDdP`
+   - Wallet: `CQjKjnmH3QSg3DVVNExXcpsB3Pphva1Bdx3P3eqaHxFP` (`.keys/deploy.json`)
    - https://faucet.solana.com (paste address, pick 2.5–5 SOL)
    - Needs ~2–3 SOL for program deploy, plus rent for the mint.
 2. **Helius** — https://dashboard.helius.dev → API key → devnet RPC URL.

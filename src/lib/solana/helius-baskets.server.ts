@@ -1,6 +1,6 @@
 import { integer } from "../economy/wager-values.ts";
 import { isSolanaAddress, type SolanaNetwork } from "./network.ts";
-import { isWagerSignature, SPL_TOKEN_PROGRAM, verifyWagerMint, verifyWagerNetwork, type WagerRpc } from "./helius-wagers.server.ts";
+import { isWagerSignature, verifyWagerMint, verifyWagerNetwork, type WagerRpc } from "./helius-wagers.server.ts";
 
 type ChainTx = { slot: number; transaction: { signatures: string[]; message: { accountKeys: Array<{ pubkey: string }> } };
   meta: { err: unknown; preTokenBalances: Balance[]; postTokenBalances: Balance[] } | null };
@@ -27,12 +27,12 @@ export async function verifyBasketCustody(rpc: WagerRpc, request: {
     grouped.set(vault.account, { ...vault, atoms: (BigInt(previous?.atoms ?? "0") + integer(vault.atoms)).toString() });
   }
   for (const vault of grouped.values()) {
-    await verifyWagerMint(rpc, vault.mint, vault.decimals);
+    const tokenProgram = await verifyWagerMint(rpc, vault.mint, vault.decimals);
     const value = await rpc<{ context: { slot: number }; value: { owner: string; data: { parsed: { type: string; info: {
       mint: string; owner: string; state: string; tokenAmount: { amount: string; decimals: number };
     } } } } | null }>("getAccountInfo", [vault.account, { encoding: "jsonParsed", commitment: "finalized", minContextSlot: request.slot }]);
     const account = value.value, info = account?.data.parsed.info;
-    if (!Number.isSafeInteger(value.context.slot) || value.context.slot < request.slot || !account || account.owner !== SPL_TOKEN_PROGRAM || account.data.parsed.type !== "account"
+    if (!Number.isSafeInteger(value.context.slot) || value.context.slot < request.slot || !account || account.owner !== tokenProgram || account.data.parsed.type !== "account"
       || info?.mint !== vault.mint || info.owner !== vault.owner || info.state !== "initialized" || info.tokenAmount.decimals !== vault.decimals || integer(info.tokenAmount.amount) < integer(vault.atoms)) throw new Error("Insufficient finalized escrow backing or wrong vault asset");
   }
 }

@@ -76,6 +76,10 @@ Keys involved (devnet only, gitignored):
 ## Status
 
 - Program deployed to devnet; the recorded deposit/refund/release/close lifecycle passed.
+- Re-proved end to end on real devnet USDT (`scripts/devnet-e2e.mjs`): create room
+  and vault, deposit, reject duplicate/wrong-amount/stranger-refund/post-lock
+  deposit, self-refund, second deposit, lock, release to winner, settle, close and
+  reclaim rent. Every transaction finalized; vault and room closed at zero.
 - `paymentAdapters()` stays `enabled: false`; no UI or gameplay code changed.
 - Mainnet enabling additionally requires the mainnet deploy, an independent
   review, and the mainnet-only guard in `assertWagerAdapters` to be satisfied.

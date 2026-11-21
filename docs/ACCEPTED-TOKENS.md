@@ -25,8 +25,15 @@ the reviewed escrow integration is switched on.
 
 1. `mainnet-beta` cluster. USD pricing requires a real market; the app deliberately
    refuses devnet prices and cannot enable wager deposits on devnet.
-2. Classic SPL Token program (`TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA`).
-   Token-2022 transfer fees/hooks require separate reviewed support.
+2. Classic SPL Token program (`TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA`) **or**
+   Token-2022 (`TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb`). Token-2022 is
+   accepted only for mints whose extensions are inert for transfers
+   (`MetadataPointer`, `TokenMetadata`, `ImmutableOwner`). Transfer fee, transfer
+   hook, permanent delegate, confidential transfer, default-frozen state,
+   interest-bearing, mint close authority, required memo and CPI guard are
+   rejected: they change amounts, freeze accounts, move authority or execute
+   code, which breaks exact-amount escrow accounting. The registry row must
+   record the mint's actual program.
 3. Verified mint metadata: initialized mint, matching decimals (0–18) and token
    program, and a mint/freeze authority policy you accept.
 4. A live Jupiter Price API V3 quote for the mint, corroborated by Helius mint,
@@ -35,7 +42,10 @@ the reviewed escrow integration is switched on.
 5. Liquidity and manipulation review. Jupiter is one market reference, not an
    executable swap guarantee.
 6. Reviewed escrow custody, exact-asset refund and multi-asset settlement support
-   for the new mint.
+   for the new mint. For Token-2022 this also requires the escrow program to
+   CPI through the mint's token program (`token-interface`); until that
+   migration is built and deployed, Token-2022 rows can be registered and priced
+   but cannot take deposits.
 
 ## Creating the house mint
 
@@ -54,6 +64,15 @@ Defaults: mint authority stays on the deploy wallet, freeze authority is
 dropped, and the keypair is written to the gitignored `.keys/`. The script
 prints the reviewed registry row but never writes it. Token metadata
 (name/symbol/logo) is attached separately before review.
+
+## Entry fees
+
+Wager entry is never charged a platform fee. The quoted and accepted deposit is
+the exact USD entry converted at the locked price, so the player is credited the
+full amount they paid in. Fees belong to payouts and other real-money
+transactions, and any such fee needs versioned terms recorded before the game —
+never a retroactive deduction. Live settlement and withdrawal fees are currently
+`0` bps (`no-match-or-withdrawal-fee-v1`).
 
 ## Onboarding a token
 

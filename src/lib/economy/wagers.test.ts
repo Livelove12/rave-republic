@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import type { Sql } from "../db.ts";
 import { emptyLobby, reduce } from "../game/engine.ts";
-import { SPL_TOKEN_PROGRAM, verifyFinalizedSplMovement, type WagerRpc } from "../solana/helius-wagers.server.ts";
+import { SPL_TOKEN_PROGRAM, TOKEN_2022_PROGRAM, isSupportedTokenProgram, verifyFinalizedSplMovement, verifyWagerMint, type WagerRpc } from "../solana/helius-wagers.server.ts";
 import { readWagerPrice, validateWagerPrice } from "../solana/wager-prices.server.ts";
 import { exactTokenAtoms, parseUsd, displayUsd } from "./wager-values.ts";
 import { acceptWagerDeposit, assertWagerRoomFunded, cancelWagerRoom, configureRoomWager, issueWagerQuote, processWagerRefunds, supportedWagerTokens, wagerStartingPlayers,
@@ -325,4 +325,34 @@ test("accepted-token dropdown is house first, then USDT, then USDC", async () =>
     assert.deepEqual((await supportedWagerTokens(sql, "mainnet-beta")).map(t => t.symbol), ["HOUSE", "USDT", "USDC"]);
     assert.equal((await supportedWagerTokens(sql, "mainnet-beta"))[0]!.house, true);
   } finally { await db.close(); }
+});
+
+test("Token-2022 mints verify against their recorded program and never drift", async () => {
+  const owner = (program: string, decimals = 6, type = "mint", initialized = true) => (async () => ({
+    value: { owner: program, data: { parsed: { type, info: { decimals, isInitialized: initialized } } } },
+  })) as WagerRpc;
+  const token2022 = owner(TOKEN_2022_PROGRAM);
+  assert.equal(await verifyWagerMint(token2022, address(1), 6), TOKEN_2022_PROGRAM);
+  assert.equal(await verifyWagerMint(token2022, address(1), 6, TOKEN_2022_PROGRAM), TOKEN_2022_PROGRAM);
+  assert.equal(await verifyWagerMint(owner(SPL_TOKEN_PROGRAM), address(1), 6, SPL_TOKEN_PROGRAM), SPL_TOKEN_PROGRAM);
+  // The recorded program is binding: a classic row may not resolve to a Token-2022 mint.
+  await assert.rejects(verifyWagerMint(token2022, address(1), 6, SPL_TOKEN_PROGRAM), /mint\/program\/decimals mismatch/);
+  await assert.rejects(verifyWagerMint(token2022, address(1), 9, TOKEN_2022_PROGRAM), /mint\/program\/decimals mismatch/);
+  await assert.rejects(verifyWagerMint(owner(TOKEN_2022_PROGRAM, 6, "account"), address(1), 6), /mint\/program\/decimals mismatch/);
+  await assert.rejects(verifyWagerMint(owner(TOKEN_2022_PROGRAM, 6, "mint", false), address(1), 6), /mint\/program\/decimals mismatch/);
+  await assert.rejects(verifyWagerMint(owner("11111111111111111111111111111111"), address(1), 6), /mint\/program\/decimals mismatch/);
+  await assert.rejects(verifyWagerMint(token2022, address(1), 6, "11111111111111111111111111111111"), /Unsupported token program/);
+  assert.equal(isSupportedTokenProgram(SPL_TOKEN_PROGRAM) && isSupportedTokenProgram(TOKEN_2022_PROGRAM), true);
+  assert.equal(isSupportedTokenProgram("11111111111111111111111111111111"), false);
+});
+
+test("entering a wager charges no platform fee; the deposit is the exact USD equivalent", async () => {
+  const f = await setup();
+  try {
+    const q = await f.quote();
+    assert.equal(q.tokenAtoms, exactTokenAtoms(q.terms.entry_usd_micros, q.price.price, q.token.decimals));
+    for (const field of ["fee", "feeAtoms", "entryFee", "platformFee"]) {
+      assert.equal(field in (q as unknown as Record<string, unknown>), false, `quote must not carry ${field}`);
+    }
+  } finally { await f.db.close(); }
 });

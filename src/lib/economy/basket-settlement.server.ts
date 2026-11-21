@@ -5,7 +5,7 @@ import { gameplayBalances, sameBalances } from "./game-currency.ts";
 import { planBasketSettlement, type BasketLot, type BasketPlan } from "./basket-settlement.ts";
 import { integer, positive } from "./wager-values.ts";
 import { isSolanaAddress, type SolanaNetwork } from "../solana/network.ts";
-import { isWagerSignature, SPL_TOKEN_PROGRAM, type WagerRpc } from "../solana/helius-wagers.server.ts";
+import { isWagerSignature, isSupportedTokenProgram, type WagerRpc } from "../solana/helius-wagers.server.ts";
 import { verifyBasketCustody, verifyBasketWithdrawalMovement } from "../solana/helius-baskets.server.ts";
 import type { WagerPrice } from "../solana/wager-prices.server.ts";
 
@@ -123,7 +123,7 @@ export async function reserveBasketWithdrawal(sql: Sql, userId: string, input: {
   const [wallet] = await sql.query("SELECT 1 FROM verified_wallets WHERE user_id=$1 AND pubkey=$2 FOR SHARE", [userId, input.destination]);
   if (!wallet) throw new Error("Verified linked withdrawal wallet required");
   const [supported] = await sql.query<{ decimals: number; token_program: string }>("SELECT decimals,token_program FROM wager_supported_tokens WHERE network=$1 AND mint=$2 AND approved=true FOR SHARE", [input.network, input.mint]);
-  if (!supported || supported.token_program !== SPL_TOKEN_PROGRAM) throw new Error("Unsupported withdrawal asset");
+  if (!supported || !isSupportedTokenProgram(supported.token_program)) throw new Error("Unsupported withdrawal asset");
   const lots = await sql.query<{ deposit_id: string; available: string; decimals: number; escrow_program: string }>(`SELECT e.deposit_id::text,d.decimals,t.escrow_program,
     (e.atoms-coalesce((SELECT sum(i.atoms) FROM basket_withdrawal_items i JOIN basket_withdrawals w ON w.id=i.withdrawal_id
      WHERE i.deposit_id=e.deposit_id AND i.user_id=e.user_id AND w.status<>'failed'),0))::text AS available

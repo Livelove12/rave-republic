@@ -43,6 +43,14 @@ Inspection found no 0.5% conversion-fee implementation. The user corrected that 
 
 `holdings-basket-v1` records an explicit zero match-settlement fee and zero additional platform withdrawal fee. It does not create or change the separate marketplace fee, and performs no conversion/swap/buyback/burn. A later fee change needs versioned terms accepted before the game, not a retroactive deduction. Solana network costs remain distinct from platform fees.
 
+**Entry is never charged a platform fee.** The accepted deposit is the exact
+USD entry converted at the locked price (`exactTokenAtoms`), with no bps
+deduction on the way in. Any fee is a payout-side fee: it may only be taken when
+value leaves the game to a real-money destination, must be recorded in versioned
+terms before the game starts, and is never applied retroactively to a deposit or
+to a historical entitlement. Turning a payout fee on is a terms-version change,
+not a silent constant edit.
+
 ## Settlement flow and atomicity
 
 1. Existing completion commits the final authoritative state and settlement intent with the normal action event/receipt. It does not credit a token balance just because `matches.status` says `settled`.
