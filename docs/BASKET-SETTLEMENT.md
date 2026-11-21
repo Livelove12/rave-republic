@@ -39,17 +39,34 @@ Current market marks are an optional user-initiated read, limited to 20 assets p
 
 ## Fees: user clarification preserved
 
-Inspection found no 0.5% conversion-fee implementation. The user corrected that reference to the previously discussed **0.3%** transaction fee. Its agreed scope remains future marketplace / eligible peer protocol transfers, with 20% Bank, 20% project-token buyback/burn funding and 60% team/business. It is not silently applied to game entry, ordinary Monopoly payments or this settlement.
+Inspection found no 0.5% conversion-fee implementation. The user corrected that reference to the previously discussed **0.3%** transaction fee. Its scope is marketplace / eligible peer protocol transfers and real-money withdrawals, with 20% Bank, 20% project-token buyback/burn funding and 60% team/business. It is never applied to game entry or the automatic in-game win credit, and never to ordinary Monopoly payments.
 
-`holdings-basket-v1` records an explicit zero match-settlement fee and zero additional platform withdrawal fee. It does not create or change the separate marketplace fee, and performs no conversion/swap/buyback/burn. A later fee change needs versioned terms accepted before the game, not a retroactive deduction. Solana network costs remain distinct from platform fees.
+`holdings-basket-v1` records a zero match-settlement fee and a `payout-fee-v1`
+withdrawal fee of 30 bps. Settlement does not create or change the separate
+marketplace fee, and performs no conversion/swap/buyback/burn. A later rate
+change needs versioned terms accepted before the game, not a retroactive
+deduction. Solana network costs remain distinct from platform fees.
 
 **Entry is never charged a platform fee.** The accepted deposit is the exact
 USD entry converted at the locked price (`exactTokenAtoms`), with no bps
-deduction on the way in. Any fee is a payout-side fee: it may only be taken when
-value leaves the game to a real-money destination, must be recorded in versioned
-terms before the game starts, and is never applied retroactively to a deposit or
-to a historical entitlement. Turning a payout fee on is a terms-version change,
-not a silent constant edit.
+deduction on the way in.
+
+**A win is credited to the in-game wallet in full.** Settlement allocations are
+recorded with `settlementBps: 0`; the winner can spend, stake or hold them
+inside the game before any real-money movement.
+
+**Payout fee: 0.3% (30 bps), version `payout-fee-v1`.** It applies to real-money
+exits — withdrawal to a verified wallet now, and marketplace/eligible peer
+protocol transfers when those exist — never to entry or the in-game credit. The
+agreed split is 20% Bank / 20% project-token buyback-burn / 60% team-business.
+The rate is fixed on the immutable withdrawal request (`fee_bps`, `fee_atoms`),
+the destination receives the net (`amount - fee`), the vault debits the gross,
+and the retained atoms stay in escrow until a reviewed sweep moves them to the
+split destinations. A different rate is a new version recorded before the game,
+never a retroactive deduction.
+
+The single-mint economy withdrawal path is not yet migrated to this fee; it
+remains 0 bps and is disabled with the other payment adapters.
 
 ## Settlement flow and atomicity
 

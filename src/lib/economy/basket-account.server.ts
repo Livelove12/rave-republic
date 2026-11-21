@@ -2,14 +2,15 @@ import type { Sql } from "../db.ts";
 import type { SolanaNetwork } from "../solana/network.ts";
 import { validateWagerPrice } from "../solana/wager-prices.server.ts";
 import type { BasketAdapters } from "./basket-settlement.server.ts";
+import { PAYOUT_FEE } from "./basket-settlement.ts";
 import { addUsd, exactUsd, lotUsd, type ExactUsd } from "./basket-values.ts";
 
 export interface BasketAccountView {
   assets: Array<{ network: SolanaNetwork; mint: string; symbol: string; decimals: number;
     allocatedAtoms: string; availableAtoms: string; reservedAtoms: string; withdrawnAtoms: string; availableReferenceUsd: ExactUsd }>;
   availableReferenceUsd: ExactUsd;
-  withdrawals: Array<{ id: string; network: SolanaNetwork; mint: string; decimals: number; amount: string; status: string; signature: string | null; destination: string }>;
-  platformWithdrawalFeeBps: 0;
+  withdrawals: Array<{ id: string; network: SolanaNetwork; mint: string; decimals: number; amount: string; feeAtoms: string; netAtoms: string; status: string; signature: string | null; destination: string }>;
+  platformWithdrawalFeeBps: number;
 }
 export async function reserveBasketMarketRefresh(sql: Pick<Sql, "query">, userId: string, now: number): Promise<void> {
   if (!userId || userId === "dev-user" || !Number.isSafeInteger(now) || now < 0) throw new Error("Invalid private market refresh");
@@ -41,9 +42,10 @@ export async function readBasketAccount(sql: Pick<Sql, "query">, userId: string,
     asset.availableReferenceUsd = addUsd(asset.availableReferenceUsd, lotUsd(available.toString(), row.token_atoms, row.usd_micros));
     assets.set(key, asset);
   }
-  const withdrawals = await sql.query<BasketAccountView["withdrawals"][number]>(`SELECT w.id::text,w.network,w.mint,w.decimals,w.amount::text,w.status,w.signature,w.destination
+  const withdrawals = await sql.query<BasketAccountView["withdrawals"][number]>(`SELECT w.id::text,w.network,w.mint,w.decimals,w.amount::text,w.fee_atoms::text AS "feeAtoms",
+    (w.amount-w.fee_atoms)::text AS "netAtoms",w.status,w.signature,w.destination
     FROM basket_withdrawals w WHERE w.user_id=$1 AND ($2::text IS NULL OR EXISTS(SELECT 1 FROM basket_withdrawal_items i JOIN basket_pool_lots l ON l.deposit_id=i.deposit_id WHERE i.withdrawal_id=w.id AND l.match_id=$2)) ORDER BY w.created_at DESC,w.id LIMIT 50`, [userId, matchId]);
-  return { assets: [...assets.values()], availableReferenceUsd: [...assets.values()].reduce((sum, asset) => addUsd(sum, asset.availableReferenceUsd), exactUsd(0n)), withdrawals, platformWithdrawalFeeBps: 0 };
+  return { assets: [...assets.values()], availableReferenceUsd: [...assets.values()].reduce((sum, asset) => addUsd(sum, asset.availableReferenceUsd), exactUsd(0n)), withdrawals, platformWithdrawalFeeBps: PAYOUT_FEE.withdrawalBps };
 }
 
 /** Current market marks never rewrite historical conversion records, payout

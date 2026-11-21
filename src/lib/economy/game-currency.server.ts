@@ -113,7 +113,7 @@ export async function readGameWallet(sql: Database, matchId: string, userId: str
     players: state.players.map(player => ({ id: player.id, name: player.name, monopolyUnits: balances[playerAccount(player.id)]!, usdReference: gameUsdReference(balances[playerAccount(player.id)]!, terms.entry_usd_micros) })),
     assets, bank: { capitalSupplyBps: ECONOMY_POLICY.bankSupplyReserveBps, netGameUnits: balances.bank!, usdReference: gameUsdReference(balances.bank!, terms.entry_usd_micros), backingStatus: "not-verified" },
     entitlement: { status: verified ? "verified" : settlement ? "awaiting-verifier" : "not-configured", eligibleUsd: basket?.availableReferenceUsd ?? null },
-    withdrawals: { status: "disabled", platformFeeUsd: "$0.00", pending: basket?.withdrawals.filter(w => ["queued", "dispatching", "submitted"].includes(w.status)).length ?? 0,
+    withdrawals: { status: "disabled", platformFeeUsd: "0.30%", pending: basket?.withdrawals.filter(w => ["queued", "dispatching", "submitted"].includes(w.status)).length ?? 0,
       completed: basket?.withdrawals.filter(w => w.status === "confirmed").length ?? 0 },
   };
 }

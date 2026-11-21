@@ -41,7 +41,7 @@ export async function verifyBasketCustody(rpc: WagerRpc, request: {
  * items. Net token evidence alone does not authorize spending an entitlement. */
 export async function verifyBasketWithdrawalMovement(rpc: WagerRpc, request: {
   network: SolanaNetwork; signature: string; slot: number; program: string; mint: string; decimals: number;
-  amount: string; destination: string; vaults: Array<{ account: string; owner: string; atoms: string }>;
+  amount: string; feeAtoms: string; destination: string; vaults: Array<{ account: string; owner: string; atoms: string }>;
 }): Promise<void> {
   const tx = await finalizedBasketTransaction(rpc, request.signature, request.network, request.program);
   if (tx.slot !== request.slot || !isSolanaAddress(request.destination)) throw new Error("Withdrawal finality/identity mismatch");
@@ -76,5 +76,10 @@ export async function verifyBasketWithdrawalMovement(rpc: WagerRpc, request: {
     if (delta !== vault.atoms) throw new Error("Withdrawal escrow debit mismatch");
     debited += delta;
   }
-  if (debited !== integer(request.amount) || destination(tx.meta!.postTokenBalances) - destination(tx.meta!.preTokenBalances) !== integer(request.amount)) throw new Error("Withdrawal must deliver the full reserved amount without a platform fee");
+  // Entry is free; the payout fee is taken only on the way out. The vault must
+  // lose the full reserved amount, the destination must gain exactly the net,
+  // and the difference must equal the recorded fee. No platform fee is inferred.
+  const gross = integer(request.amount), fee = integer(request.feeAtoms), net = gross - fee;
+  if (fee < 0n || net <= 0n) throw new Error("Invalid payout fee");
+  if (debited !== gross || destination(tx.meta!.postTokenBalances) - destination(tx.meta!.preTokenBalances) !== net) throw new Error("Withdrawal must deliver the reserved amount net of the recorded payout fee");
 }

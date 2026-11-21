@@ -89,7 +89,7 @@ test("cross-token $5-equivalent cash trade is 750 equal Monopoly units; token po
     assert.equal(wallet!.bank.netGameUnits, "0");
     assert.equal(wallet!.poolUsd, "$20.00");
     assert.equal(wallet!.entitlement.eligibleUsd, null);
-    assert.equal(wallet!.withdrawals.platformFeeUsd, "$0.00");
+    assert.equal(wallet!.withdrawals.platformFeeUsd, "0.30%");
     assert.deepEqual(wallet!.assets.map(a => a.retainedAtoms), ["50000000", "200000000"]);
     assert.deepEqual(await f.sql.query("SELECT * FROM wager_deposits ORDER BY user_id"), original);
     const [row] = await f.sql.query<any>("SELECT payload FROM match_money_journal WHERE action_revision=2");

@@ -52,7 +52,7 @@ async function setup(changeFinal?: (state: GameState) => void) {
     CREATE TABLE matches(id text PRIMARY KEY,room_id text,state jsonb,status text);
     CREATE TABLE room_seats(room_id text,user_id text,is_bot boolean,seat integer,token text,name text,PRIMARY KEY(room_id,user_id));
     CREATE TABLE verified_wallets(user_id text PRIMARY KEY,pubkey text UNIQUE);`);
-  for (const file of ["0007_match_integrity.sql", "0011_multi_token_wagers.sql", "0012_game_currency_ledger.sql", "0013_basket_settlement.sql", "0013_basket_settlement.sql", "0015_wager_token_display_order.sql"]) await db.exec(await readFile(new URL(`../../../migrations/${file}`, import.meta.url), "utf8"));
+  for (const file of ["0007_match_integrity.sql", "0011_multi_token_wagers.sql", "0012_game_currency_ledger.sql", "0013_basket_settlement.sql", "0013_basket_settlement.sql", "0015_wager_token_display_order.sql", "0019_payout_withdrawal_fee.sql"]) await db.exec(await readFile(new URL(`../../../migrations/${file}`, import.meta.url), "utf8"));
   const sql = sqlFor(db), tx = <T>(work: (s: Sql) => Promise<T>) => db.transaction(connection => work(sqlFor(connection)));
   await sql.query("INSERT INTO rooms(id,creator_id,status,expiry_at,player_limit) VALUES ('ROOM','alice','open',$1,3)", [new Date(NOW + 300_000).toISOString()]);
   for (const [i, token] of tokens.entries()) {
@@ -118,7 +118,7 @@ async function setup(changeFinal?: (state: GameState) => void) {
         const remaining = balances.get(item.vaultTokenAccount)! - BigInt(item.atoms); balances.set(item.vaultTokenAccount, remaining);
         return balance(i + 1, item.vaultOwner, remaining.toString());
       });
-      post.push(balance(accounts.length - 1, op.destination, op.amount));
+      post.push(balance(accounts.length - 1, op.destination, (BigInt(op.amount) - BigInt(op.feeAtoms)).toString()));
       transactions.set(sig, { slot: 201, transaction: { signatures: [sig], message: { accountKeys: accounts } }, meta: { err: null, preTokenBalances: pre, postTokenBalances: post } });
       return { signature: sig };
     },
@@ -136,7 +136,7 @@ test("mixed RR/PP/USDT pool credits proportional final eligible holdings, never 
   try {
     assert.equal(f.plan.acceptedUsd.display, "$30.00");
     assert.equal(f.plan.totalEligibleUnits, "6000");
-    assert.deepEqual(f.plan.feePolicy, { version: "no-match-or-withdrawal-fee-v1", settlementBps: 0, withdrawalBps: 0 });
+    assert.deepEqual(f.plan.feePolicy, { version: "payout-fee-v1", settlementBps: 0, withdrawalBps: 30, splitBps: { bank: 2000, buyback: 2000, team: 6000 } });
     const deposits = await f.sql.query("SELECT * FROM wager_deposits ORDER BY id");
     assert.equal((await readBasketAccount(f.sql, "alice")).assets.length, 0);
     assert.equal(await f.credit(), true);
@@ -265,7 +265,7 @@ test("concurrent withdrawal requests cannot reserve the same entitlement twice",
   } finally { await f.db.close(); }
 });
 
-test("withdrawal worker delivers the exact selected non-original SPL asset with no fee and conserves each lot", async () => {
+test("withdrawal worker delivers the net asset after the 0.3% payout fee and conserves each lot", async () => {
   const f = await setup();
   try {
     await f.credit(); await f.request("10000000");
@@ -274,7 +274,10 @@ test("withdrawal worker delivers the exact selected non-original SPL asset with 
     assert.equal(workers.reduce((sum, worker) => sum + worker.confirmed, 0), 1);
     const account = await readBasketAccount(f.sql, "alice"), pp = account.assets[1]!;
     assert.equal(pp.withdrawnAtoms, "10000000"); assert.equal(pp.availableAtoms, "90000000"); assert.equal(pp.reservedAtoms, "0");
-    assert.equal(account.platformWithdrawalFeeBps, 0);
+    assert.equal(account.platformWithdrawalFeeBps, 30);
+    assert.equal(account.withdrawals[0]!.amount, "10000000");
+    assert.equal(account.withdrawals[0]!.feeAtoms, "30000");
+    assert.equal(account.withdrawals[0]!.netAtoms, "9970000");
     assert.equal((await runBasketAutomation(f.sql, f.adapter, NOW + 60_004)).confirmed, 0);
     assert.equal(f.sends(), 1);
     const audit = await reconcileBasketGame(f.sql, "match");
@@ -282,6 +285,19 @@ test("withdrawal worker delivers the exact selected non-original SPL asset with 
     const gameWallet = await readGameWallet(f.sql, "match", "alice", f.final, 1);
     assert.equal(gameWallet!.poolUsd, "$29.50");
     assert.equal(gameWallet!.entitlement.eligibleUsd!.display, "$14.50");
+  } finally { await f.db.close(); }
+});
+
+test("payout fee is fixed on the request, rounds down, and cannot be edited later", async () => {
+  const f = await setup();
+  try {
+    await f.credit();
+    await f.request("10000000");
+    await f.request("33333");
+    const rows = await f.sql.query<{ fee_bps: number; fee_atoms: string }>("SELECT fee_bps,fee_atoms::text FROM basket_withdrawals ORDER BY amount DESC");
+    assert.deepEqual(rows.map(r => [r.fee_bps, r.fee_atoms]), [[30, "30000"], [30, "99"]]);
+    await assert.rejects(f.sql.query("UPDATE basket_withdrawals SET fee_atoms=0"), /immutable/);
+    await assert.rejects(f.sql.query("UPDATE basket_withdrawals SET fee_bps=0"), /immutable/);
   } finally { await f.db.close(); }
 });
 

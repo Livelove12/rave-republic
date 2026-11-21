@@ -69,10 +69,12 @@ prints the reviewed registry row but never writes it. Token metadata
 
 Wager entry is never charged a platform fee. The quoted and accepted deposit is
 the exact USD entry converted at the locked price, so the player is credited the
-full amount they paid in. Fees belong to payouts and other real-money
-transactions, and any such fee needs versioned terms recorded before the game —
-never a retroactive deduction. Live settlement and withdrawal fees are currently
-`0` bps (`no-match-or-withdrawal-fee-v1`).
+full amount they paid in. A win is credited to the in-game wallet in full.
+
+Real-money exits carry **0.3% (30 bps)**, split 20% Bank / 20% project-token
+buyback-burn / 60% team-business, recorded in versioned terms
+(`payout-fee-v1`). The fee is fixed on the immutable withdrawal request and the
+destination receives the net amount; it is never applied retroactively.
 
 ## Onboarding a token
 
