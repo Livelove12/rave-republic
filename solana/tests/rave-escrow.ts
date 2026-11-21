@@ -53,6 +53,7 @@ describe("rave_escrow", () => {
       .accounts({
         player: player.publicKey,
         room,
+        mint,
         vault,
         source: ata,
         deposit: depositPda(room, player.publicKey, op),
@@ -135,6 +136,7 @@ describe("rave_escrow", () => {
         .accounts({
           player: player1.publicKey,
           room,
+          mint,
           vault,
           source: p1Ata,
           deposit: depositPda(room, player1.publicKey, Buffer.alloc(16, 9)),
@@ -158,6 +160,7 @@ describe("rave_escrow", () => {
         .accounts({
           signer: player2.publicKey,
           room,
+          mint,
           vault,
           player: player1.publicKey,
           deposit: depositPda(room, player1.publicKey, op),
@@ -176,6 +179,7 @@ describe("rave_escrow", () => {
       .accounts({
         signer: player1.publicKey,
         room,
+        mint,
         vault,
         player: player1.publicKey,
         deposit: depositPda(room, player1.publicKey, op),
@@ -195,6 +199,7 @@ describe("rave_escrow", () => {
         .accounts({
           signer: player1.publicKey,
           room,
+          mint,
           vault,
           player: player1.publicKey,
           deposit: depositPda(room, player1.publicKey, op),
@@ -242,7 +247,7 @@ describe("rave_escrow", () => {
 
     await program.methods
       .release(new BN(ENTRY))
-      .accounts({ admin: admin.publicKey, room, vault, destination: p2Ata, tokenProgram: anchor.utils.token.TOKEN_PROGRAM_ID })
+      .accounts({ admin: admin.publicKey, room, mint, vault, destination: p2Ata, tokenProgram: anchor.utils.token.TOKEN_PROGRAM_ID })
       .rpc();
     await program.methods
       .markDeposit([...op2])
@@ -253,6 +258,7 @@ describe("rave_escrow", () => {
       .accounts({
         signer: admin.publicKey,
         room,
+        mint,
         vault,
         player: player1.publicKey,
         deposit: depositPda(room, player1.publicKey, op1),

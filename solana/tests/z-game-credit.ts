@@ -22,7 +22,11 @@ describe("game-wallet overdraft custody", () => {
   let room: PublicKey, vault: PublicKey, deposit: PublicKey;
   const loanOp = Buffer.alloc(16, 61);
   const loanAddress = (op: Buffer) => pda(Buffer.from("overdraft"), gameWallet.toBuffer(), op);
-  const tokens = { tokenProgram: TOKEN_PROGRAM_ID, systemProgram: SystemProgram.programId };
+  const tokens = {
+    get mint() { return mint; },
+    tokenProgram: TOKEN_PROGRAM_ID,
+    systemProgram: SystemProgram.programId,
+  };
 
   async function rejects(work: Promise<unknown>, message: string) {
     let rejected = false;
@@ -59,7 +63,7 @@ describe("game-wallet overdraft custody", () => {
       const signature = await connection.requestAirdrop(key, 3 * anchor.web3.LAMPORTS_PER_SOL);
       await connection.confirmTransaction(signature, "confirmed");
     }
-    if (!(await connection.getAccountInfo(config))) await program.methods.initializeConfig().accounts({ admin: admin.publicKey, config, ...tokens }).rpc();
+    if (!(await connection.getAccountInfo(config))) await program.methods.initializeConfig().accounts({ admin: admin.publicKey, config }).rpc();
     mint = await createMint(connection, admin, admin.publicKey, null, 6);
     playerAta = (await getOrCreateAssociatedTokenAccount(connection, admin, mint, player.publicKey)).address;
     adminAta = (await getOrCreateAssociatedTokenAccount(connection, admin, mint, admin.publicKey)).address;
