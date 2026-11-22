@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as EconomyRouteImport } from './routes/economy'
 import { Route as LoginRouteImport } from './routes/login'
+import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as WalletRouteImport } from './routes/wallet'
 import { Route as ApiRoomsRouteImport } from './routes/api/rooms'
 import { Route as ApiRtcRouteImport } from './routes/api/rtc'
@@ -34,6 +35,11 @@ const EconomyRoute = EconomyRouteImport.update({
 const LoginRoute = LoginRouteImport.update({
   id: '/login',
   path: '/login',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ResetPasswordRoute = ResetPasswordRouteImport.update({
+  id: '/reset-password',
+  path: '/reset-password',
   getParentRoute: () => rootRouteImport,
 } as any)
 const WalletRoute = WalletRouteImport.update({
@@ -81,6 +87,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/economy': typeof EconomyRoute
   '/login': typeof LoginRoute
+  '/reset-password': typeof ResetPasswordRoute
   '/wallet': typeof WalletRoute
   '/api/rooms': typeof ApiRoomsRoute
   '/api/rtc': typeof ApiRtcRoute
@@ -94,6 +101,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/economy': typeof EconomyRoute
   '/login': typeof LoginRoute
+  '/reset-password': typeof ResetPasswordRoute
   '/wallet': typeof WalletRoute
   '/api/rooms': typeof ApiRoomsRoute
   '/api/rtc': typeof ApiRtcRoute
@@ -108,6 +116,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/economy': typeof EconomyRoute
   '/login': typeof LoginRoute
+  '/reset-password': typeof ResetPasswordRoute
   '/wallet': typeof WalletRoute
   '/api/rooms': typeof ApiRoomsRoute
   '/api/rtc': typeof ApiRtcRoute
@@ -123,6 +132,7 @@ export interface FileRouteTypes {
     | '/'
     | '/economy'
     | '/login'
+    | '/reset-password'
     | '/wallet'
     | '/api/rooms'
     | '/api/rtc'
@@ -136,6 +146,7 @@ export interface FileRouteTypes {
     | '/'
     | '/economy'
     | '/login'
+    | '/reset-password'
     | '/wallet'
     | '/api/rooms'
     | '/api/rtc'
@@ -149,6 +160,7 @@ export interface FileRouteTypes {
     | '/'
     | '/economy'
     | '/login'
+    | '/reset-password'
     | '/wallet'
     | '/api/rooms'
     | '/api/rtc'
@@ -163,6 +175,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   EconomyRoute: typeof EconomyRoute
   LoginRoute: typeof LoginRoute
+  ResetPasswordRoute: typeof ResetPasswordRoute
   WalletRoute: typeof WalletRoute
   ApiRoomsRoute: typeof ApiRoomsRoute
   ApiRtcRoute: typeof ApiRtcRoute
@@ -194,6 +207,13 @@ declare module '@tanstack/react-router' {
       path: '/login'
       fullPath: '/login'
       preLoaderRoute: typeof LoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/reset-password': {
+      id: '/reset-password'
+      path: '/reset-password'
+      fullPath: '/reset-password'
+      preLoaderRoute: typeof ResetPasswordRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/wallet': {
@@ -259,6 +279,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   EconomyRoute: EconomyRoute,
   LoginRoute: LoginRoute,
+  ResetPasswordRoute: ResetPasswordRoute,
   WalletRoute: WalletRoute,
   ApiRoomsRoute: ApiRoomsRoute,
   ApiRtcRoute: ApiRtcRoute,

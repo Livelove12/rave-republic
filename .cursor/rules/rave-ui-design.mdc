@@ -1,0 +1,53 @@
+---
+description: Match all UI work to the existing Rave Republic tabletop design
+alwaysApply: true
+---
+
+# Rave Republic UI design
+
+- Use the approved Desktop tabletop images as the only visual reference: the
+  `Copilot_20260410_*` images and `monopoly_game_dashboard_variant_1.png` on the
+  user's Desktop. Do not copy older repository screenshots and do not invent a
+  separate signup/dashboard style.
+- Match that reference: deep green felt with a soft sunburst, glossy dark-green
+  glass panels with gold/silver double borders, recessed green input wells, gold
+  serif display titles with a dark outline, cream copy, gold uppercase labels
+  and bright gold money.
+- Beveled glossy controls: red for the main action, chrome/silver and emerald
+  green for secondary actions, gold for money/optional accents.
+- Reuse and extend the classes in `src/styles.css` (`account-felt`,
+  `account-panel`, `account-panel-inset`, `account-title`, `account-label`,
+  `account-field`, `account-rule`, `btn-gold`, `btn-emerald`,
+  `btn-bottom-bar`, `btn-red-pill`, `aqua-btn`, `slate-btn`, `sunken-recess`,
+  `font-display`, `font-serif`, `text-gold`) rather than introducing a second
+  design system.
+- New account/auth pages must feel like part of the game, not a separate
+  product. Keep ordinary player flows free of wallet addresses and blockchain
+  jargon.
+- Do not change the game board, tokens, deeds, cash animation or existing game
+  surfaces unless the task explicitly asks for a redesign.
+- Never commit screenshots or copies of the Desktop design files.
+
+## UX quality floor
+
+These checks come from the skills.sh references `vercel-labs/agent-skills`
+(`web-design-guidelines`) and `anthropics/skills` (`frontend-design`). Apply them
+without abandoning the tabletop look.
+
+- Every form control has a visible label plus a meaningful `name` and
+  `autocomplete`; email and username fields disable autocapitalize/spellcheck.
+- Keep a visible gold `:focus-visible` outline on every account control. Never
+  remove an outline without an equivalent focus treatment.
+- Errors sit next to the form, state what to do next, and are announced with
+  `role="alert"`; success and loading messages use `role="status"`.
+- Confirm destructive account actions before they run (unlink a provider, revoke
+  a session, sign out) and explain the consequence.
+- Placeholders end with `…`. Money and comparable numbers use `tabular-nums`.
+  Empty lists get an explicit empty state, not a blank panel.
+- Ordinary player copy avoids wallet addresses and blockchain jargon; keep those
+  details inside the optional External Wallet section.
+- Respect `prefers-reduced-motion`; never use `transition: all`. Animate
+  transform/opacity only.
+- One clear primary action per panel. Use red for the committing action, emerald
+  or chrome for secondary actions, and reserve gold for money and optional
+  accents so the page does not read as a row of identical buttons.

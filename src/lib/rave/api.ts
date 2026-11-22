@@ -49,6 +49,7 @@ const rulesetZ = z.enum(["classic", "jackpot"]);
 
 interface WalletRow {
   user_id: string;
+  username?: string;
   display_name: string;
   gc_balance: number;
   locked_collateral: number;
@@ -137,6 +138,7 @@ function viewWallet(row: WalletRow): WalletView {
   const bps = advanceBps();
   return {
     userId: row.user_id,
+    username: row.username,
     name: row.display_name,
     token,
     gc: Number(row.gc_balance),
@@ -244,7 +246,7 @@ async function logGc(
 }
 
 async function readWallet(sql: Sql, userId: string): Promise<WalletRow | null> {
-  const rows = await sql.query<WalletRow>("select * from wallets where user_id = $1", [userId]);
+  const rows = await sql.query<WalletRow>("select w.*,p.username from wallets w left join player_accounts p on p.player_id=w.user_id where w.user_id = $1", [userId]);
   return rows[0] ?? null;
 }
 
@@ -271,14 +273,16 @@ async function ensurePlayer(sql: Sql, userId: string, name: string, token: Token
   const slot = await nextSlot(sql);
   const init = applyInitializePlayer(null, userId, STARTER_GC, slot);
   if (!init.ok) throw new Error(init.error);
-  await sql.query(
+  const inserted = await sql.query(
     `insert into wallets (user_id, display_name, gc_balance, lifetime_gc, solana_pubkey, token)
-     values ($1,$2,$3,0,$4,$5)
-     on conflict (user_id) do nothing`,
+      values ($1,$2,$3,0,$4,$5)
+      on conflict (user_id) do nothing returning user_id`,
     [userId, name.slice(0, 18) || "Player", init.player.gc, init.player.pubkey, token],
   );
-  await insertChain(sql, init.chain, userId, null);
-  await logGc(sql, userId, "init", STARTER_GC, 0, STARTER_GC, null, { ix: "InitializePlayer" });
+  if (inserted.length) {
+    await insertChain(sql, init.chain, userId, null);
+    await logGc(sql, userId, "init", STARTER_GC, 0, STARTER_GC, null, { ix: "InitializePlayer" });
+  }
   const row = await readWallet(sql, userId);
   if (!row) throw new Error("Wallet insert failed");
   return row;
@@ -439,11 +443,10 @@ async function voidSeatAdvance(sql: Sql, room: RoomRow, seat: SeatRow) {
 
 export const getMyWallet = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
-  .handler(async ({ context }) => {
-    const sql = await db();
+  .handler(async ({ context }) => roomTransaction(async (sql) => {
     const row = await ensurePlayer(sql, context.userId, "Player", "hat");
     return viewWallet(row);
-  });
+  }));
 
 export const updateMyProfile = createServerFn({ method: "POST" })
   .middleware([authMiddleware])

@@ -394,6 +394,91 @@
 }
 .gold-highlight-glow { box-shadow: 0 0 12px #facc15, inset 0 0 4px #facc15; }
 .dash-bar { background: linear-gradient(180deg, #0e272d, #071518); border: 1px solid #1e4852; }
+
+/* -------------------------------------------------------------------------
+   Gold-bordered green glass — the approved Desktop tabletop reference.
+   Used by account/auth surfaces so they belong to the same physical game.
+   ------------------------------------------------------------------------- */
+.account-felt {
+  background:
+    radial-gradient(ellipse at 50% 34%, rgba(118, 158, 96, 0.5), transparent 58%),
+    repeating-conic-gradient(from 0deg at 50% 42%, rgba(255, 255, 255, 0.028) 0deg 5deg, transparent 5deg 10deg),
+    radial-gradient(ellipse at 50% 42%, #2f5d37 0%, #173d25 46%, #071d12 100%);
+  color: var(--color-cream);
+  color-scheme: dark;
+}
+.account-panel {
+  color-scheme: dark;
+  background: linear-gradient(180deg, rgba(31, 70, 46, 0.98) 0%, rgba(10, 36, 23, 0.99) 62%, rgba(6, 26, 17, 1) 100%);
+  border: 2px solid #d5ad45;
+  border-radius: 16px;
+  box-shadow:
+    inset 0 0 0 2px rgba(5, 24, 14, 0.95),
+    inset 0 0 0 4px rgba(213, 173, 69, 0.42),
+    inset 0 2px 0 rgba(255, 255, 255, 0.16),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.55),
+    0 22px 48px rgba(0, 0, 0, 0.55);
+}
+.account-panel :is(a, button, summary, input, select, [tabindex]):focus-visible {
+  outline: 2px solid #f2c94c;
+  outline-offset: 2px;
+}
+.account-panel :is(button, a, summary) { touch-action: manipulation; }
+.account-panel :is(.btn-gold, .btn-emerald, .btn-bottom-bar, .btn-red-pill, .slate-btn, .aqua-btn):hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+.account-panel :is(.btn-gold, .btn-emerald, .btn-bottom-bar, .btn-red-pill, .slate-btn, .aqua-btn):active:not(:disabled) {
+  transform: translateY(1px);
+}
+.account-panel-inset {
+  background: linear-gradient(180deg, rgba(4, 21, 13, 0.82), rgba(8, 30, 19, 0.92));
+  border: 1px solid rgba(213, 173, 69, 0.36);
+  border-radius: 10px;
+  box-shadow: inset 0 2px 7px rgba(0, 0, 0, 0.72), inset 0 -1px 0 rgba(255, 255, 255, 0.06);
+}
+.account-title {
+  font-family: Georgia, "Times New Roman", serif;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: #f7d466;
+  text-shadow: 0 2px 0 #3a2400, 0 0 16px rgba(247, 212, 102, 0.22);
+  text-wrap: balance;
+}
+.account-label {
+  color: #e4c874;
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+}
+.account-field {
+  background: linear-gradient(180deg, #082417 0%, #0c301f 100%);
+  border: 1px solid #7d986a;
+  box-shadow: inset 0 2px 7px rgba(0, 0, 0, 0.8), inset 0 -1px 0 rgba(255, 255, 255, 0.07);
+  color: var(--color-cream);
+}
+.account-field::placeholder { color: #93a98d; }
+.account-field:focus-visible { outline: 2px solid #e8bd4a; outline-offset: 2px; }
+.account-rule { height: 1px; background: linear-gradient(90deg, transparent, rgba(213, 173, 69, 0.65), transparent); }
+.account-panel > h2.account-label {
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(213, 173, 69, 0.32);
+}
+.account-panel .pod-panel {
+  padding: 0;
+  color: var(--color-cream);
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+.account-panel .sunken-recess {
+  color: var(--color-cream);
+  background: linear-gradient(180deg, rgba(4, 21, 13, 0.82), rgba(8, 30, 19, 0.92));
+  border: 1px solid rgba(213, 173, 69, 0.36);
+  box-shadow: inset 0 2px 7px rgba(0, 0, 0, 0.72);
+}
+
+
 .dash-log .history-well { background: transparent; box-shadow: none; }
 .dash-log h2 { color: #e2e8f0; letter-spacing: 0.2em; }
 

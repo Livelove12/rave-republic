@@ -1,4 +1,3 @@
-import { genericOAuthClient } from "better-auth/client/plugins";
 import { createAuthClient } from "better-auth/react";
 import { runPreSignInSignOut, runSignOut } from "../../../scripts/sign-out-plan.mjs";
 import { GROK_PROVIDERS } from "./providers";
@@ -18,7 +17,6 @@ import { GROK_PROVIDERS } from "./providers";
  * the visitor stays signed in.
  */
 export const authClient = createAuthClient({
-  plugins: [genericOAuthClient()],
   fetchOptions: {
     onRequest(ctx) {
       const token = getBearerToken();
@@ -36,6 +34,33 @@ export const authClient = createAuthClient({
  * when deployed (injected per-app client).
  */
 export const authEnabled = import.meta.env.VITE_AUTH_ENABLED !== "false";
+
+/** Linking must preserve the current account/session, unlike signIn(). */
+export async function linkSignInProvider(provider: string): Promise<void> {
+  if (inLivePreview()) throw new Error("Open the standalone app to link sign-in methods securely");
+  const { data, error } = await authClient.linkSocial({ provider, callbackURL: "/wallet", errorCallbackURL: "/wallet", disableRedirect: true });
+  if (error) throw new Error(error.message ?? "Could not link this sign-in method");
+  if (!data?.url) throw new Error("Provider did not return an account-link URL");
+  window.location.assign(data.url);
+}
+
+export async function signInWithLinkedWallet(): Promise<void> {
+  if (inLivePreview()) throw new Error("Open the standalone app to sign in with a linked wallet");
+  const { getPhantom } = await import("../solana/phantom");
+  const wallet = getPhantom();
+  if (!wallet?.signMessage) throw new Error("A wallet with message signing is required");
+  const connected = await wallet.connect();
+  const pubkey = connected.publicKey.toString();
+  const challenge = await authClient.$fetch<{ challengeId: string; message: string }>("/wallet-login/challenge", { method: "POST", body: { pubkey } });
+  if (challenge.error || !challenge.data) throw new Error(challenge.error?.message ?? "Could not request wallet sign-in");
+  const proof = await wallet.signMessage(new TextEncoder().encode(challenge.data.message), "utf8");
+  if (proof.publicKey.toString() !== pubkey) throw new Error("The wallet account changed. Try again");
+  const signature = btoa(String.fromCharCode(...proof.signature));
+  const result = await authClient.$fetch("/wallet-login/verify", { method: "POST", body: { challengeId: challenge.data.challengeId, signature } });
+  if (result.error) throw new Error(result.error.message ?? "Wallet sign-in failed");
+  await authClient.getSession({ query: { disableCookieCache: true } });
+  window.location.assign("/wallet");
+}
 
 /** The upstream providers to render sign-in buttons for. */
 export { GROK_PROVIDERS };
@@ -55,6 +80,11 @@ export function getBearerToken(): string | null {
   } catch {
     return null;
   }
+}
+
+/** Email sign-in uses the existing bearer channel only in the iframe preview. */
+export function adoptPreviewSession(token: string | null | undefined): void {
+  if (inLivePreview() && token) setBearerToken(token);
 }
 
 function setBearerToken(token: string | null): void {
@@ -143,8 +173,8 @@ export async function signIn(
     return;
   }
 
-  const { data, error } = await authClient.signIn.oauth2({
-    providerId,
+  const { data, error } = await authClient.signIn.social({
+    provider: providerId,
     callbackURL,
     errorCallbackURL,
   });
@@ -185,7 +215,7 @@ function waitForPopupToken(popup: Window): Promise<string | null> {
       resolve(token);
     };
     const onMessage = (event: MessageEvent) => {
-      if (event.origin !== origin) return;
+      if (event.origin !== origin || event.source !== popup) return;
       const data = event.data as PopupMessage | undefined;
       if (!data || data.source !== "grok-auth-popup") return;
       settle(data.token ?? null);

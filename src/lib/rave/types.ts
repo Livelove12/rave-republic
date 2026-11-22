@@ -6,6 +6,7 @@ import type { GameWalletView } from "../economy/game-currency.server.ts";
 
 export interface WalletView {
   userId: string;
+  username?: string;
   name: string;
   token: TokenId;
   gc: number;

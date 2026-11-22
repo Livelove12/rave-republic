@@ -5,7 +5,6 @@ import { acceptHouseRules, fillBots, getRoom, leaveRoom, proposeHouseRules, star
 import { TIERS } from "@/lib/rave/constants.ts";
 import type { RoomView } from "@/lib/rave/types.ts";
 import type { HouseRuleSettings } from "@/lib/game/house-rules.ts";
-import { shortKey } from "@/lib/solana/encoding.ts";
 import { WagerEntry } from "./wager-entry.tsx";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
@@ -130,7 +129,6 @@ export function RoomWait({ code }: { code: string }) {
       <p className="mt-1 text-sm text-muted">
         {!room.wager ? `Vault ${formatGc(room.vaultGc)} GC · ` : ""}{room.seats.length >= room.playerLimit ? "Table full — ready for the existing start process" : `Creator inactivity limit ${mins}:${String(secs).padStart(2, "0")}`}
       </p>
-      <p className="mt-1 font-mono text-[11px] text-muted">{shortKey(room.pubkey)}</p>
       {room.wager ? <WagerEntry room={room} /> : null}
       <ul className="mt-8 space-y-2">
         {room.seats.map((s) => (

@@ -5,7 +5,6 @@ import { createRoom, dropInStreet, joinRoom, listRooms, updateMyProfile } from "
 import { getWagerConfiguration } from "@/lib/economy/wager-api.ts";
 import { TIER_ORDER, TIERS, type Ruleset, type StakeTier } from "@/lib/rave/constants.ts";
 import type { RoomView, WalletView } from "@/lib/rave/types.ts";
-import { shortKey } from "@/lib/solana/encoding.ts";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Lock } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -189,7 +188,7 @@ export function Lobby({ wallet, onWallet }: { wallet: WalletView; onWallet: (w: 
             ))}
           </div>
           <p className="cash-read mt-4 font-mono text-[11px]">
-            {formatGc(wallet.gc)} GC · {shortKey(wallet.linkedWallet || wallet.pubkey)}
+            {formatGc(wallet.gc)} GC · {wallet.username ? `@${wallet.username}` : "Game account"}
           </p>
         </section>
 
