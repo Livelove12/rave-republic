@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { GameWalletProvider } from "@/components/rave/game-wallet-provider";
 
 /**
  * App-wide client provider mounted once near the root (in `src/routes/__root.tsx`):
@@ -6,10 +7,9 @@ import type { ReactNode } from "react";
  *   <AuthProvider><Outlet /></AuthProvider>
  *
  * Better Auth's React client (`@/lib/auth/client`) needs NO context provider —
- * its `useSession()` works standalone — so this is a passthrough today. It's
- * kept as the single, stable mount point for any future client-side providers
- * (e.g. a toast or theme provider) without churning the root shell.
+ * its `useSession()` works standalone. GameWalletProvider automatically syncs
+ * the provider-held game wallet after sign-in, independently of the current route.
  */
 export function AuthProvider({ children }: { children: ReactNode }) {
-  return <>{children}</>;
+  return <GameWalletProvider>{children}</GameWalletProvider>;
 }

@@ -40,6 +40,7 @@ import { emailAndPasswordEnabled } from "./email-password";
 import { gateIdentitySessions } from "./gate-session.server";
 import { playerSecurity } from "./player-security-plugin";
 import { sendAccountEmail } from "./account-email.server";
+import { gameWalletDatabaseHooks } from "../player/wallet-lifecycle";
 import { GROK_PROVIDERS } from "./providers";
 import { pgliteDialect } from "./pglite-dialect";
 import {
@@ -175,6 +176,10 @@ const grokOAuthPlugin = authConfigured
   : null;
 
 export const auth = betterAuth({
+  databaseHooks: gameWalletDatabaseHooks(async playerId => {
+    const { provisionGameWalletAfterAuthentication } = await import("../player/embedded-wallets.server");
+    await provisionGameWalletAfterAuthentication(playerId);
+  }),
   baseURL,
   // Deployed apps inject BETTER_AUTH_SECRET. Preview: process-stable secret on
   // globalThis so HMR doesn't invalidate PGLite-backed sessions (see above).

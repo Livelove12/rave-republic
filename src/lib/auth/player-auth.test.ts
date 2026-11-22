@@ -10,6 +10,8 @@ import { pgliteDialect } from "./pglite-dialect.ts";
 import { playerSecurity } from "./player-security-plugin.ts";
 import { authBinding, assertFreshAuthentication, FRESH_AUTH_MS, verifyWalletLogin, walletLoginMessage, type WalletLoginChallenge } from "./player-security.ts";
 import { sendAccountEmail } from "./account-email.server.ts";
+import { gameWalletDatabaseHooks } from "../player/wallet-lifecycle.ts";
+import { ensureGameWallet } from "../player/embedded-wallets.server.ts";
 
 const BASE = "https://accounts.example.test";
 const PASSWORD = "Long-enough-test-password-2026";
@@ -25,14 +27,23 @@ function base58(bytes: Uint8Array) {
 }
 async function fixture() {
   const db = new PGlite();
-  for (const migration of ["0001_auth.sql", "0002_rave.sql", "0009_wallet_proof.sql", "0021_player_identity.sql"]) {
+  for (const migration of ["0001_auth.sql", "0002_rave.sql", "0009_wallet_proof.sql", "0021_player_identity.sql", "0022_embedded_wallets.sql"]) {
     await db.exec(await readFile(new URL(`../../../migrations/${migration}`, import.meta.url), "utf8"));
   }
   await db.exec("ALTER TABLE wallets ADD COLUMN token text DEFAULT 'hat'");
   const sql = sqlFor(db);
   const mails: Array<{ to: string; url: string; kind: string }> = [];
   const profiles = new Map<string, { id: string; email: string; name: string; emailVerified: boolean }>();
+  const gameAddresses = new Map<string, string>();
   const auth = betterAuth({
+    databaseHooks: gameWalletDatabaseHooks(async id => {
+      await ensureGameWallet(sql, work => db.transaction(tx => work(sqlFor(tx))), id, {
+        ensureWallet: async playerId => {
+          if (!gameAddresses.has(playerId)) gameAddresses.set(playerId, base58(generateKeyPairSync("ed25519").publicKey.export({ type: "spki", format: "der" }).subarray(-32)));
+          return { appId: "test-privy", userId: `did:privy:${playerId}`, walletId: `wallet-${playerId}`, address: gameAddresses.get(playerId)! };
+        },
+      });
+    }),
     baseURL: BASE, secret: "test-only-player-account-secret-at-least-32-characters",
     database: { dialect: pgliteDialect(() => db), type: "postgres" },
     trustedOrigins: [BASE],
@@ -116,11 +127,13 @@ test("real Better Auth email verification, recovery, revocation and wallet login
   const f = await fixture();
   try {
     const { jar, user } = await f.emailUser("alice@example.test");
-    await t.test("verified email login has one stable profile and no wallet is automatically provisioned", async () => {
+    await t.test("verified email automatically provisions one game wallet, not an external login or GC balance", async () => {
       const profiles = await f.sql.query<{ player_id: string }>("SELECT player_id FROM player_accounts");
       assert.deepEqual(profiles, [{ player_id: user.id }]);
       assert.equal((await f.sql.query("SELECT * FROM player_wallet_logins")).length, 0);
       assert.equal((await f.sql.query("SELECT * FROM wallets")).length, 0);
+      const [gameWallet] = await f.sql.query<{ player_id: string; status: string }>("SELECT player_id,status FROM player_embedded_wallets");
+      assert.deepEqual(gameWallet, { player_id: user.id, status: "ready" });
     });
     await t.test("last login method cannot be unlinked, including direct database bypass", async () => {
       const [account] = await f.sql.query<{ id: string }>('SELECT id FROM "account" WHERE "userId"=$1', [user.id]);
@@ -128,6 +141,7 @@ test("real Better Auth email verification, recovery, revocation and wallet login
       await assert.rejects(f.sql.query('DELETE FROM "account" WHERE id=$1', [account.id]), /last sign-in/);
     });
     await t.test("password recovery consumes its token once and revokes cached sessions", async () => {
+      const before = await f.sql.query("SELECT player_id,provider_user_id,provider_wallet_id,address FROM player_embedded_wallets");
       assert.equal((await f.request("/request-password-reset", { email: user.email, redirectTo: "/reset-password" })).status, 200);
       const mail = f.mails.find(item => item.kind === "reset")!;
       const redirect = await f.request(mail.url);
@@ -138,6 +152,8 @@ test("real Better Auth email verification, recovery, revocation and wallet login
       assert.equal(await (await f.request("/get-session?disableCookieCache=true", undefined, jar)).json(), null);
       assert.equal((await f.request("/sign-in/email", { email: user.email, password: `${PASSWORD}-new` }, jar)).status, 200);
       assert.equal((await f.sql.query("SELECT * FROM player_accounts")).length, 1);
+      assert.deepEqual(await f.sql.query("SELECT player_id,provider_user_id,provider_wallet_id,address FROM player_embedded_wallets"), before);
+      assert.equal((await f.sql.query("SELECT * FROM player_embedded_wallet_events")).length, 1);
     });
     await t.test("wallet connection is not login; opt-in proof creates the same normal session and is one-use", async () => {
       const keys = generateKeyPairSync("ed25519");

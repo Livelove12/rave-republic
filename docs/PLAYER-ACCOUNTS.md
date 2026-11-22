@@ -1,5 +1,9 @@
 # Unified player identity and authentication
 
+For automatic, provider-held game wallets (separate from external wallets and
+GC), see [EMBEDDED-WALLETS.md](./EMBEDDED-WALLETS.md). Wallet identity provisioning
+is gated; no real-token spending or key export is enabled by that rollout.
+
 ## Compatibility decision
 
 The existing Better Auth `user.id` **is the internal player ID**. It is generated

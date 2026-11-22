@@ -7,6 +7,7 @@ import { UNLOCKS, bankerTier, canHostCustom } from "@/lib/economy/unlocks.ts";
 import { getMyWallet, listChainTx } from "@/lib/rave/api.ts";
 import type { ChainTxView, WalletView } from "@/lib/rave/types.ts";
 import { SolanaWallet } from "@/components/rave/solana-wallet.tsx";
+import { EmbeddedWallet } from "@/components/rave/embedded-wallet";
 import { PlayerIdentity } from "@/components/rave/player-identity";
 import { SignInSettings } from "@/components/rave/sign-in-settings";
 import { shortKey } from "@/lib/solana/encoding.ts";
@@ -54,11 +55,13 @@ function WalletPage() {
         <p className="account-label text-[11px]">Account</p>
         <h1 className="account-title mt-2 text-4xl">Game account</h1>
         <p className="mt-3 max-w-lg text-sm leading-relaxed text-sage">
-          MM is match cash. GC is practice credit for the tables. Neither can be withdrawn, sold, or converted. Your player identity is separate from any optional external wallet.
+          One player identity for your games, sign-in methods and automatic game wallet. GC is practice credit; MM is match cash. Neither can be sold, withdrawn or converted.
         </p>
 
+        {!user.isDevFallback && <EmbeddedWallet />}
+
         <section className="account-panel mt-8 rounded-2xl p-6">
-          <h2 className="account-label text-[11px]">Practice Global Credit</h2>
+          <h2 className="account-label text-[11px]">Game points · Practice Global Credit</h2>
           <p className="account-title mt-2 text-5xl tabular-nums">{formatGc(wallet.gc)} GC</p>
           <dl className="mt-6 grid grid-cols-3 gap-3 text-sm">
             <div>
@@ -96,7 +99,7 @@ function WalletPage() {
         </section>
 
         {!user.isDevFallback && <><PlayerIdentity key={`profile-${user.id}`} /><SignInSettings key={`auth-${user.id}`} /></>}
-        <details className="account-panel mt-6 rounded-2xl p-5 sm:p-6"><summary className="min-h-11 cursor-pointer font-display text-xl tracking-[0.12em] text-gold uppercase">External Wallet · optional</summary><p className="mt-2 text-sm leading-relaxed text-sage">This separate connection is not your game identity. You do not need it to play or to use your player profile.</p><div className="mt-4"><SolanaWallet /></div></details>
+        <details className="account-panel mt-6 rounded-2xl p-5 sm:p-6"><summary className="min-h-11 cursor-pointer font-display text-xl tracking-[0.12em] text-gold uppercase">External wallet · optional, for wagers</summary><p className="mt-2 text-sm leading-relaxed text-sage">The external wallet you connect for wagers stays separate from your game wallet and player identity. Connecting does not move money or sign you in. No external wallet is needed for practice play. Real-token wagers remain gated until the payment launch checks pass.</p><div className="mt-4"><SolanaWallet /></div></details>
 
         <section className="account-panel mt-6 rounded-2xl p-6">
           <h2 className="account-label text-[11px]">Credit line</h2>

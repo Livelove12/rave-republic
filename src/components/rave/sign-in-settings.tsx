@@ -86,7 +86,7 @@ export function SignInSettings() {
       />
       Allow my ownership-verified external wallet to sign in
     </label>
-    <p className="mt-2 text-xs leading-relaxed text-muted">Optional. Verify ownership in External Wallet first. No embedded crypto wallet is created; no funds are held or sent.</p>
+    <p className="mt-2 text-xs leading-relaxed text-muted">Optional. Verify ownership in External Wallet first. This sign-in option never replaces your game wallet or moves funds.</p>
     <h3 className="account-label mt-6 text-[11px]">Active sessions</h3>
     <ul className="mt-2 space-y-2">{sessions.length === 0 ? <li className="account-panel-inset px-3 py-2 text-sm text-muted">No active sessions found.</li> : sessions.map(session => <li key={session.id} className="account-panel-inset flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
       <span>
