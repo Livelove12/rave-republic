@@ -1,10 +1,20 @@
 import { integer } from "../economy/wager-values.ts";
+import { PublicKey } from "@solana/web3.js";
 import { isSolanaAddress, type SolanaNetwork } from "./network.ts";
 import { isWagerSignature, verifyWagerMint, verifyWagerNetwork, type WagerRpc } from "./helius-wagers.server.ts";
 
 type ChainTx = { slot: number; transaction: { signatures: string[]; message: { accountKeys: Array<{ pubkey: string }> } };
   meta: { err: unknown; preTokenBalances: Balance[]; postTokenBalances: Balance[] } | null };
 type Balance = { accountIndex: number; mint: string; owner: string; uiTokenAmount: { amount: string; decimals: number } };
+
+/** Canonical escrow-controlled fee custody, never supplied by the recipient. */
+export function basketFeeCustody(program: string, mint: string): { account: string; owner: string } {
+  const programKey = new PublicKey(program);
+  return {
+    account: PublicKey.findProgramAddressSync([Buffer.from("fee-vault"), new PublicKey(mint).toBuffer()], programKey)[0].toBase58(),
+    owner: PublicKey.findProgramAddressSync([Buffer.from("config")], programKey)[0].toBase58(),
+  };
+}
 export async function finalizedBasketTransaction(rpc: WagerRpc, signature: string, network: SolanaNetwork, program: string): Promise<ChainTx> {
   if (!isWagerSignature(signature) || !isSolanaAddress(program)) throw new Error("Invalid basket chain identity");
   await verifyWagerNetwork(rpc, network);
@@ -46,9 +56,11 @@ export async function verifyBasketWithdrawalMovement(rpc: WagerRpc, request: {
   const tx = await finalizedBasketTransaction(rpc, request.signature, request.network, request.program);
   if (tx.slot !== request.slot || !isSolanaAddress(request.destination)) throw new Error("Withdrawal finality/identity mismatch");
   await verifyWagerMint(rpc, request.mint, request.decimals);
+  const feeCustody = basketFeeCustody(request.program, request.mint);
+  if (request.destination === feeCustody.owner) throw new Error("Withdrawal destination cannot be fee custody");
   const grouped = new Map<string, { owner: string; atoms: bigint }>();
   for (const vault of request.vaults) {
-    if (![vault.account, vault.owner].every(isSolanaAddress) || vault.owner === request.destination) throw new Error("Invalid withdrawal custody");
+    if (![vault.account, vault.owner].every(isSolanaAddress) || vault.owner === request.destination || vault.account === feeCustody.account) throw new Error("Invalid withdrawal custody");
     const previous = grouped.get(vault.account);
     if (previous && previous.owner !== vault.owner) throw new Error("Conflicting withdrawal source");
     grouped.set(vault.account, { owner: vault.owner, atoms: (previous?.atoms ?? 0n) + integer(vault.atoms) });
@@ -78,8 +90,10 @@ export async function verifyBasketWithdrawalMovement(rpc: WagerRpc, request: {
   }
   // Entry is free; the payout fee is taken only on the way out. The vault must
   // lose the full reserved amount, the destination must gain exactly the net,
-  // and the difference must equal the recorded fee. No platform fee is inferred.
+  // and the exact canonical escrow fee vault must gain the recorded fee.
   const gross = integer(request.amount), fee = integer(request.feeAtoms), net = gross - fee;
   if (fee < 0n || net <= 0n) throw new Error("Invalid payout fee");
   if (debited !== gross || destination(tx.meta!.postTokenBalances) - destination(tx.meta!.preTokenBalances) !== net) throw new Error("Withdrawal must deliver the reserved amount net of the recorded payout fee");
+  if (fee > 0n && source(tx.meta!.postTokenBalances, feeCustody.account, feeCustody.owner)
+    - source(tx.meta!.preTokenBalances, feeCustody.account, feeCustody.owner) !== fee) throw new Error("Withdrawal fee must remain in canonical escrow fee custody");
 }

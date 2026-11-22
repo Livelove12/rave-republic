@@ -8,7 +8,7 @@
  *   -> reject deposit after lock -> release to winner -> refund loser
  *   -> close room (only when accounting balances)
  *
- * Usage: node scripts/devnet-e2e.mjs
+ * Usage: node scripts/devnet-e2e.mjs (requires the token-interface program ABI)
  */
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
@@ -74,6 +74,9 @@ async function expectFail(label, fn) {
 const ata = (owner) => getOrCreateAssociatedTokenAccount(connection, payer, USDT, owner).then((a) => a.address);
 
 async function main() {
+  if (await connection.getGenesisHash() !== "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG") {
+    throw new Error("This custody smoke test is devnet-only");
+  }
   console.log("rpc", RPC.replace(/api-key=[^&]+/, "api-key=***"), "program", program.toBase58(), "room", roomId);
 
   const adminBalance = await connection.getBalance(admin.publicKey);
@@ -124,6 +127,7 @@ async function main() {
     { pubkey: player.publicKey, isSigner: true, isWritable: true },
     { pubkey: config, isSigner: false, isWritable: false },
     { pubkey: room, isSigner: false, isWritable: true },
+    { pubkey: USDT, isSigner: false, isWritable: false },
     { pubkey: vault, isSigner: false, isWritable: true },
     { pubkey: playerAta, isSigner: false, isWritable: true },
     { pubkey: pda([Buffer.from("deposit"), room.toBuffer(), player.publicKey.toBuffer(), op], program), isSigner: false, isWritable: true },
@@ -133,21 +137,24 @@ async function main() {
 
   await send("deposit #1", [deposit(op1)], [player]);
   await expectFail("duplicate deposit", () => send("duplicate deposit", [deposit(op1)], [player]));
+  const wrongAmountOp = randomBytes(16);
   await expectFail("deposit wrong amount", () => send("deposit wrong amount", [ix("deposit", [
     { pubkey: player.publicKey, isSigner: true, isWritable: true },
     { pubkey: config, isSigner: false, isWritable: false },
     { pubkey: room, isSigner: false, isWritable: true },
+    { pubkey: USDT, isSigner: false, isWritable: false },
     { pubkey: vault, isSigner: false, isWritable: true },
     { pubkey: playerAta, isSigner: false, isWritable: true },
-    { pubkey: pda([Buffer.from("deposit"), room.toBuffer(), player.publicKey.toBuffer(), randomBytes(16)], program), isSigner: false, isWritable: true },
+    { pubkey: pda([Buffer.from("deposit"), room.toBuffer(), player.publicKey.toBuffer(), wrongAmountOp], program), isSigner: false, isWritable: true },
     { pubkey: TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
     { pubkey: SYSTEM, isSigner: false, isWritable: false },
-  ], Buffer.concat([randomBytes(16), u64(ENTRY - 1n)]))], [player]));
+  ], Buffer.concat([wrongAmountOp, u64(ENTRY - 1n)]))], [player]));
 
   const refund = (signer, op) => ix("refund", [
     { pubkey: signer.publicKey, isSigner: true, isWritable: true },
     { pubkey: config, isSigner: false, isWritable: false },
     { pubkey: room, isSigner: false, isWritable: true },
+    { pubkey: USDT, isSigner: false, isWritable: false },
     { pubkey: vault, isSigner: false, isWritable: true },
     { pubkey: player.publicKey, isSigner: false, isWritable: false },
     { pubkey: pda([Buffer.from("deposit"), room.toBuffer(), player.publicKey.toBuffer(), op], program), isSigner: false, isWritable: true },
@@ -173,6 +180,7 @@ async function main() {
     { pubkey: admin.publicKey, isSigner: true, isWritable: false },
     { pubkey: config, isSigner: false, isWritable: true },
     { pubkey: room, isSigner: false, isWritable: true },
+    { pubkey: USDT, isSigner: false, isWritable: false },
     { pubkey: vault, isSigner: false, isWritable: true },
     { pubkey: winnerAta, isSigner: false, isWritable: true },
     { pubkey: TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },

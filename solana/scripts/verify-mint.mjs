@@ -102,7 +102,7 @@ if (owner === TOKEN_2022) {
   for (const name of names) {
     if (!SAFE_EXTENSIONS.has(name)) problems.push(`extension ${name} is not on the reviewed allowlist`);
   }
-  notes.push("Token-2022 needs the escrow program to CPI through the mint's token program (token-interface)");
+  notes.push("Token-interface escrow is locally tested, not deployed; Token-2022 deposits still require reviewed deployment and adapters");
 }
 
 console.log("\nregistry row (reviewed write, docs/ACCEPTED-TOKENS.md):");

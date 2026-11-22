@@ -42,10 +42,10 @@ the reviewed escrow integration is switched on.
 5. Liquidity and manipulation review. Jupiter is one market reference, not an
    executable swap guarantee.
 6. Reviewed escrow custody, exact-asset refund and multi-asset settlement support
-   for the new mint. For Token-2022 this also requires the escrow program to
-   CPI through the mint's token program (`token-interface`); until that
-   migration is built and deployed, Token-2022 rows can be registered and priced
-   but cannot take deposits.
+   for the new mint. The `token-interface` migration now builds and passes
+   local-validator tests, including Token-2022 deposits/refunds/withdrawals and
+   overdrafts. It is not deployed: registry/pricing support is not permission to
+   accept deposits. A reviewed deployment and adapter are still required.
 
 ## Creating the house mint
 

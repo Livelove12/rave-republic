@@ -15,7 +15,7 @@ The next activation inputs are approved mainnet SPL mints and decimals, a review
 - The exact JSON decimal price lexeme is decoded into an integer fraction using Node 24's JSON reviver source context. No double-precision multiplication is used for entry equality.
 - Missing token prices, API errors/rate limits, missing credentials, wrong decimals/network, missing block times and stale slots block issuance. There is no assumed $1 stablecoin peg, symbol lookup, unreviewed DEX fallback or stale cached quote.
 - Jupiter provides one market reference, not an executable swap quote or a trustless USD guarantee. Helius corroborates the chain evidence; it is **not** claimed to be an independent second price oracle. Token approval must consider liquidity/manipulation risk. No automatic token approval is implemented.
-- This first integration accepts classic SPL tokens only. Token-2022 transfer fees/hooks and tokens over 18 decimals need additional reviewed support; they must not silently receive less than quoted.
+- Registry verification supports classic SPL and transfer-inert Token-2022 tokens. Escrow source now passes local-validator tests for both programs, but the new ABI is not deployed. Transfer fees/hooks, other unreviewed extensions and tokens over 18 decimals remain rejected; players must never receive less than quoted.
 
 The current Jupiter and Helius integration documentation was checked during implementation. Jupiter currently permits low-rate keyless trials, but this production entry path requires server-side credentials so availability and usage can be controlled. Never put provider keys in `VITE_` variables, source, Git or browser requests. Rotate any key disclosed in chat before configuring the replacement in hosting secrets.
 

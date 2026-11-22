@@ -21,6 +21,7 @@ pub fn terms(eligible: u64, principal: u64) -> Result<(u64, u64)> {
 }
 
 pub fn initialize_wallet(ctx: Context<InitializeGameWallet>) -> Result<()> {
+    token::validate_mint(&ctx.accounts.mint.to_account_info())?;
     let wallet = &mut ctx.accounts.game_wallet;
     wallet.player = ctx.accounts.player.key();
     wallet.mint = ctx.accounts.mint.key();
@@ -33,6 +34,7 @@ pub fn initialize_wallet(ctx: Context<InitializeGameWallet>) -> Result<()> {
 }
 
 pub fn initialize_bank(ctx: Context<InitializeCreditBank>) -> Result<()> {
+    token::validate_mint(&ctx.accounts.mint.to_account_info())?;
     ctx.accounts.bank.mint = ctx.accounts.mint.key();
     ctx.accounts.bank.bump = ctx.bumps.bank;
     ctx.accounts.bank.vault_bump = ctx.bumps.bank_vault;
@@ -71,17 +73,29 @@ pub fn credit_payout(ctx: Context<CreditGamePayout>, operation_id: [u8; 16], ato
     Ok(())
 }
 
-pub fn withdraw_wallet(ctx: Context<WithdrawGameWallet>, atoms: u64) -> Result<()> {
+pub fn withdraw_wallet(ctx: Context<WithdrawGameWallet>, operation_id: [u8; 16], atoms: u64) -> Result<()> {
     let wallet = &ctx.accounts.game_wallet;
     require!(atoms > 0 && atoms <= wallet.eligible, CreditError::InsufficientEligible);
     require!(ctx.accounts.game_vault.amount >= add(wallet.eligible, wallet.reserved)?, CreditError::UnbackedWallet);
     let bump = [wallet.bump];
     let seeds: &[&[u8]] = &[b"game-wallet", wallet.player.as_ref(), wallet.mint.as_ref(), &bump];
+    let fee_atoms = payout_fee(atoms);
     token::transfer_checked(CpiContext::new_with_signer(ctx.accounts.token_program.to_account_info(), TransferChecked {
         from: ctx.accounts.game_vault.to_account_info(), mint: ctx.accounts.mint.to_account_info(), to: ctx.accounts.destination.to_account_info(),
         authority: ctx.accounts.game_wallet.to_account_info(),
-    }, &[seeds]), atoms, ctx.accounts.mint.decimals)?;
+    }, &[seeds]), atoms - fee_atoms, ctx.accounts.mint.decimals)?;
+    if fee_atoms > 0 {
+        token::transfer_checked(CpiContext::new_with_signer(ctx.accounts.token_program.to_account_info(), TransferChecked {
+            from: ctx.accounts.game_vault.to_account_info(), mint: ctx.accounts.mint.to_account_info(), to: ctx.accounts.fee_vault.to_account_info(),
+            authority: ctx.accounts.game_wallet.to_account_info(),
+        }, &[seeds]), fee_atoms, ctx.accounts.mint.decimals)?;
+    }
+    ctx.accounts.receipt.set_inner(PayoutReceipt {
+        source: wallet.key(), destination: ctx.accounts.destination.key(), mint: wallet.mint,
+        operation_id, gross: atoms, fee_atoms,
+    });
     ctx.accounts.game_wallet.eligible -= atoms;
+    emit!(GameWalletWithdrawn { game_wallet: ctx.accounts.game_wallet.key(), operation_id, gross: atoms, fee_atoms });
     Ok(())
 }
 
@@ -196,7 +210,7 @@ pub struct InitializeGameWallet<'info> {
     pub mint: Box<InterfaceAccount<'info, Mint>>,
     #[account(init, payer=player, space=8+GameWallet::INIT_SPACE, seeds=[b"game-wallet", player.key().as_ref(), mint.key().as_ref()], bump)]
     pub game_wallet: Box<Account<'info, GameWallet>>,
-    #[account(init, payer=player, seeds=[b"game-vault", game_wallet.key().as_ref()], bump, token::mint=mint, token::authority=game_wallet)]
+    #[account(init, payer=player, seeds=[b"game-vault", game_wallet.key().as_ref()], bump, token::mint=mint, token::authority=game_wallet, token::token_program=token_program)]
     pub game_vault: Box<InterfaceAccount<'info, TokenAccount>>,
     pub token_program: Interface<'info, TokenInterface>,
     pub system_program: Program<'info, System>,
@@ -210,7 +224,7 @@ pub struct InitializeCreditBank<'info> {
     pub mint: Box<InterfaceAccount<'info, Mint>>,
     #[account(init, payer=admin, space=8+CreditBank::INIT_SPACE, seeds=[b"credit-bank", mint.key().as_ref()], bump)]
     pub bank: Box<Account<'info, CreditBank>>,
-    #[account(init, payer=admin, seeds=[b"credit-bank-vault", bank.key().as_ref()], bump, token::mint=mint, token::authority=bank)]
+    #[account(init, payer=admin, seeds=[b"credit-bank-vault", bank.key().as_ref()], bump, token::mint=mint, token::authority=bank, token::token_program=token_program)]
     pub bank_vault: Box<InterfaceAccount<'info, TokenAccount>>,
     pub token_program: Interface<'info, TokenInterface>,
     pub system_program: Program<'info, System>,
@@ -255,8 +269,12 @@ pub struct CreditGamePayout<'info> {
 }
 
 #[derive(Accounts)]
+#[instruction(operation_id: [u8; 16])]
 pub struct WithdrawGameWallet<'info> {
+    #[account(mut)]
     pub player: Signer<'info>,
+    #[account(seeds=[b"config"], bump=config.bump)]
+    pub config: Account<'info, Config>,
     #[account(mut, seeds=[b"game-wallet", player.key().as_ref(), game_wallet.mint.as_ref()], bump=game_wallet.bump, has_one=player)]
     pub game_wallet: Box<Account<'info, GameWallet>>,
     #[account(constraint = mint.key() == game_wallet.mint @ EscrowError::MintMismatch)]
@@ -265,7 +283,12 @@ pub struct WithdrawGameWallet<'info> {
     pub game_vault: Box<InterfaceAccount<'info, TokenAccount>>,
     #[account(mut, token::mint=game_wallet.mint, token::authority=player)]
     pub destination: Box<InterfaceAccount<'info, TokenAccount>>,
+    #[account(mut, seeds=[b"fee-vault", mint.key().as_ref()], bump, token::mint=mint, token::authority=config, token::token_program=token_program)]
+    pub fee_vault: Box<InterfaceAccount<'info, TokenAccount>>,
+    #[account(init, payer=player, space=8+PayoutReceipt::INIT_SPACE, seeds=[b"payout", game_wallet.key().as_ref(), operation_id.as_ref()], bump)]
+    pub receipt: Box<Account<'info, PayoutReceipt>>,
     pub token_program: Interface<'info, TokenInterface>,
+    pub system_program: Program<'info, System>,
 }
 
 #[derive(Accounts)]
@@ -339,6 +362,8 @@ pub struct CancelGameOverdraft<'info> {
     pub token_program: Interface<'info, TokenInterface>,
 }
 
+#[event]
+pub struct GameWalletWithdrawn { pub game_wallet: Pubkey, pub operation_id: [u8; 16], pub gross: u64, pub fee_atoms: u64 }
 #[event]
 pub struct GamePayoutCredited { pub room: Pubkey, pub game_wallet: Pubkey, pub operation_id: [u8; 16], pub atoms: u64 }
 #[event]

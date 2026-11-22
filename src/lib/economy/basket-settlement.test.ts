@@ -7,6 +7,7 @@ import type { Sql } from "../db.ts";
 import { emptyLobby, reduce } from "../game/engine.ts";
 import type { GameState } from "../game/types.ts";
 import { SPL_TOKEN_PROGRAM, type WagerRpc } from "../solana/helius-wagers.server.ts";
+import { basketFeeCustody, verifyBasketWithdrawalMovement } from "../solana/helius-baskets.server.ts";
 import { acceptWagerDeposit, configureRoomWager, issueWagerQuote, type WagerAdapters, type WagerQuote } from "./wagers.server.ts";
 import { initializeGameCurrency, readGameWallet, recordGameCurrency } from "./game-currency.server.ts";
 import { planBasketSettlement, type BasketPlan } from "./basket-settlement.ts";
@@ -23,6 +24,36 @@ const signature = (n: number) => "1".repeat(63) + alphabet[n];
 const users = ["alice", "bob", "carol"], pawns = ["hat", "car", "dog"] as const;
 const tokens = ["RR", "PP", "USDT"].map((symbol, i) => ({ network: "mainnet-beta" as const, mint: address(i + 1), version: "v1", symbol, decimals: 6, token_program: SPL_TOKEN_PROGRAM }));
 const quantities = ["50000000", "200000000", "10000000"];
+
+test("withdrawal evidence must prove fee retention, not just a gross/net difference", async () => {
+  const program = address(28), mint = tokens[0]!.mint, feeCustody = basketFeeCustody(program, mint);
+  const balance = (accountIndex: number, owner: string, amount: string) => ({ accountIndex, mint, owner, uiTokenAmount: { amount, decimals: 6 } });
+  const original = { slot: 201, transaction: { signatures: [signature(30)], message: { accountKeys: [program, address(20), address(50), feeCustody.account].map(pubkey => ({ pubkey })) } },
+    meta: { err: null, preTokenBalances: [balance(1, address(27), "10000"), balance(3, feeCustody.owner, "100")],
+      postTokenBalances: [balance(1, address(27), "0"), balance(2, address(10), "9970"), balance(3, feeCustody.owner, "130")] } };
+  let tx = structuredClone(original);
+  const rpc = (async (method: string) => {
+    if (method === "getGenesisHash") return "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
+    if (method === "getTransaction") return tx;
+    if (method === "getAccountInfo") return { value: { owner: SPL_TOKEN_PROGRAM, data: { parsed: { type: "mint", info: { decimals: 6, isInitialized: true } } } } };
+    throw new Error(`Unexpected RPC ${method}`);
+  }) as WagerRpc;
+  const request = { network: "mainnet-beta" as const, signature: signature(30), slot: 201, program, mint, decimals: 6,
+    amount: "10000", feeAtoms: "30", destination: address(10), vaults: [{ account: address(20), owner: address(27), atoms: "10000" }] };
+  await verifyBasketWithdrawalMovement(rpc, request);
+  for (const tamper of [
+    () => { tx.meta.postTokenBalances[2]!.owner = address(40); },
+    () => { tx.meta.postTokenBalances[2]!.uiTokenAmount.amount = "129"; },
+    () => { tx.meta.postTokenBalances[2]!.mint = address(40); },
+    () => { tx.transaction.message.accountKeys[3]!.pubkey = address(40); },
+    () => { tx.meta.postTokenBalances.pop(); },
+    () => { tx.meta.postTokenBalances.push(tx.meta.postTokenBalances[2]!); },
+  ]) {
+    tx = structuredClone(original); tamper();
+    await assert.rejects(verifyBasketWithdrawalMovement(rpc, request), /fee|source|Ambiguous/);
+  }
+});
+
 function sqlFor(db: { query: PGlite["query"] }): Sql {
   const sql = (async (strings: TemplateStringsArray, ...params: unknown[]) => {
     let text = strings[0];
@@ -119,6 +150,10 @@ async function setup(changeFinal?: (state: GameState) => void) {
         return balance(i + 1, item.vaultOwner, remaining.toString());
       });
       post.push(balance(accounts.length - 1, op.destination, (BigInt(op.amount) - BigInt(op.feeAtoms)).toString()));
+      const feeCustody = basketFeeCustody(op.escrowProgram, op.mint);
+      accounts.push({ pubkey: feeCustody.account });
+      pre.push(balance(accounts.length - 1, feeCustody.owner, "0"));
+      post.push(balance(accounts.length - 1, feeCustody.owner, op.feeAtoms));
       transactions.set(sig, { slot: 201, transaction: { signatures: [sig], message: { accountKeys: accounts } }, meta: { err: null, preTokenBalances: pre, postTokenBalances: post } });
       return { signature: sig };
     },
