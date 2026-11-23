@@ -2,6 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { authMiddleware } from "@/lib/auth/middleware";
 import { PROTOCOL_ADVANCE, quoteAdvance, voidAdvance } from "@/lib/economy/advance.ts";
+import { appendGamePointEntry, gamePointKindForDelta, listGamePointEntries } from "@/lib/economy/game-point-ledger.server.ts";
 import { bankerTier, reputationDelta, UNLOCKS } from "@/lib/economy/unlocks.ts";
 import { botAction } from "@/lib/game/bots.ts";
 import { emptyLobby, reduce } from "@/lib/game/engine.ts";
@@ -173,7 +174,9 @@ function snapFromWallet(w: WalletRow): PlayerSnap {
   };
 }
 
-async function writeWalletBalances(
+/** Non-point wallet state (collateral, borrow, advance columns). Point balances
+ * move only through the ledger, never by writing `gc_balance` here. */
+async function writeWalletState(
   sql: Sql,
   player: PlayerSnap,
   credit?: { principal: number; fee: number },
@@ -181,22 +184,20 @@ async function writeWalletBalances(
   if (credit) {
     await sql.query(
       `update wallets
-          set gc_balance = $2,
-              locked_collateral = $3,
-              borrowed_amount = $4,
-              advance_principal = $5,
-              advance_fee = $6
+          set locked_collateral = $2,
+              borrowed_amount = $3,
+              advance_principal = $4,
+              advance_fee = $5
         where user_id = $1`,
-      [player.userId, player.gc, player.locked, player.borrowed, credit.principal, credit.fee],
+      [player.userId, player.locked, player.borrowed, credit.principal, credit.fee],
     );
   } else {
     await sql.query(
       `update wallets
-          set gc_balance = $2,
-              locked_collateral = $3,
-              borrowed_amount = $4
+          set locked_collateral = $2,
+              borrowed_amount = $3
         where user_id = $1`,
-      [player.userId, player.gc, player.locked, player.borrowed],
+      [player.userId, player.locked, player.borrowed],
     );
   }
 }
@@ -228,21 +229,37 @@ async function insertChain(sql: Sql, chain: ChainTx, userId: string | null, room
   );
 }
 
-async function logGc(
+interface GcEntryContext {
+  source: string;
+  description: string;
+  idempotencyKey: string;
+  roomId?: string | null;
+  matchId?: string | null;
+  metadata?: Record<string, unknown>;
+}
+
+/** Record the point delta between two wallet snapshots in the append-only
+ * ledger. A zero delta (collateral or borrow-only changes) writes no entry. */
+async function recordGc(
   sql: Sql,
   userId: string,
-  txType: string,
-  amount: number,
   before: number,
   after: number,
-  roomId: string | null,
-  metadata: Record<string, unknown>,
+  context: GcEntryContext,
 ) {
-  await sql.query(
-    `insert into tx_log (user_id, tx_type, amount, before_balance, after_balance, room_id, metadata)
-     values ($1,$2,$3,$4,$5,$6,$7::jsonb)`,
-    [userId, txType, amount, before, after, roomId, JSON.stringify(metadata)],
-  );
+  const delta = after - before;
+  if (delta === 0) return;
+  await appendGamePointEntry(sql, {
+    accountId: userId,
+    kind: gamePointKindForDelta(delta),
+    delta,
+    description: context.description,
+    source: context.source,
+    idempotencyKey: context.idempotencyKey,
+    roomId: context.roomId ?? null,
+    matchId: context.matchId ?? null,
+    metadata: context.metadata,
+  });
 }
 
 async function readWallet(sql: Sql, userId: string): Promise<WalletRow | null> {
@@ -275,13 +292,18 @@ async function ensurePlayer(sql: Sql, userId: string, name: string, token: Token
   if (!init.ok) throw new Error(init.error);
   const inserted = await sql.query(
     `insert into wallets (user_id, display_name, gc_balance, lifetime_gc, solana_pubkey, token)
-      values ($1,$2,$3,0,$4,$5)
+      values ($1,$2,0,0,$3,$4)
       on conflict (user_id) do nothing returning user_id`,
-    [userId, name.slice(0, 18) || "Player", init.player.gc, init.player.pubkey, token],
+    [userId, name.slice(0, 18) || "Player", init.player.pubkey, token],
   );
   if (inserted.length) {
     await insertChain(sql, init.chain, userId, null);
-    await logGc(sql, userId, "init", STARTER_GC, 0, STARTER_GC, null, { ix: "InitializePlayer" });
+    await recordGc(sql, userId, 0, init.player.gc, {
+      source: "wallet_initialization",
+      description: "Starting game point balance",
+      idempotencyKey: `wallet:init:${userId}`,
+      metadata: { ix: "InitializePlayer" },
+    });
   }
   const row = await readWallet(sql, userId);
   if (!row) throw new Error("Wallet insert failed");
@@ -377,8 +399,14 @@ async function expireOne(sql: Sql, room: RoomRow) {
   if (result.ok) {
     for (const p of result.players) {
       const before = balances.find((b) => b.userId === p.userId)?.gc ?? 0;
-      await writeWalletBalances(sql, p);
-      if (entry) await logGc(sql, p.userId, "refund", entry, before, p.gc, room.id, { ix: "ExpireRoom" });
+      await writeWalletState(sql, p);
+      await recordGc(sql, p.userId, before, p.gc, {
+        source: "room_expiry",
+        description: `Expired room ${room.id} entry refund`,
+        idempotencyKey: `room:expire:${room.id}:${p.userId}`,
+        roomId: room.id,
+        metadata: { ix: "ExpireRoom", amount: entry },
+      });
     }
     await insertChain(sql, result.chain, room.creator_id, room.id);
   }
@@ -401,23 +429,30 @@ async function settleSeatAdvance(sql: Sql, room: RoomRow, seat: SeatRow) {
   const slot = await nextSlot(sql);
   const settled = applySettleAdvance(snapFromWallet(w), principal, fee, slot, room.id);
   if (!settled.ok) return;
-  await writeWalletBalances(sql, settled.player, { principal: 0, fee: 0 });
+  await writeWalletState(sql, settled.player, { principal: 0, fee: 0 });
   await sql.query(
     "update room_seats set advance_principal = 0, advance_fee = 0, extra_mm = 0 where room_id = $1 and user_id = $2",
     [room.id, seat.user_id],
   );
   await insertChain(sql, settled.chain, seat.user_id, room.id);
-  await logGc(sql, seat.user_id, "advance_settle", -(principal + fee), Number(w.gc_balance), settled.player.gc, room.id, {
-    ix: "SettleAdvance",
-    principal,
-    fee,
+  await recordGc(sql, seat.user_id, Number(w.gc_balance), settled.player.gc, {
+    source: "advance_settlement",
+    description: `Advance settlement for room ${room.id}`,
+    idempotencyKey: `room:${room.id}:advance-settle:${seat.user_id}`,
+    roomId: room.id,
+    metadata: { ix: "SettleAdvance", principal, fee },
   });
   if (fee > 0) {
     await ensureProtocol(sql);
     const tre = await readWallet(sql, PROTOCOL_USER);
     const before = Number(tre?.gc_balance ?? 0);
-    await sql.query("update wallets set gc_balance = gc_balance + $2 where user_id = $1", [PROTOCOL_USER, fee]);
-    await logGc(sql, PROTOCOL_USER, "advance_fee", fee, before, before + fee, room.id, { ix: "SettleAdvance" });
+    await recordGc(sql, PROTOCOL_USER, before, before + fee, {
+      source: "house_fee",
+      description: `Advance fee for room ${room.id}`,
+      idempotencyKey: `room:${room.id}:advance-fee`,
+      roomId: room.id,
+      metadata: { ix: "SettleAdvance", fee },
+    });
   }
 }
 
@@ -429,16 +464,12 @@ async function voidSeatAdvance(sql: Sql, room: RoomRow, seat: SeatRow) {
   const w = await readWallet(sql, seat.user_id);
   if (!w) return;
   const next = voidAdvance(snapFromWallet(w), principal, fee);
-  await writeWalletBalances(sql, { ...snapFromWallet(w), ...next }, { principal: 0, fee: 0 });
+  await writeWalletState(sql, { ...snapFromWallet(w), ...next }, { principal: 0, fee: 0 });
   await sql.query(
     "update room_seats set advance_principal = 0, advance_fee = 0, extra_mm = 0 where room_id = $1 and user_id = $2",
     [room.id, seat.user_id],
   );
-  await logGc(sql, seat.user_id, "advance_void", 0, Number(w.gc_balance), next.gc, room.id, {
-    ix: "VoidAdvance",
-    principal,
-    fee,
-  });
+  // Unlocking an advance moves no points, so the ledger records nothing.
 }
 
 export const getMyWallet = createServerFn({ method: "GET" })
@@ -516,29 +547,22 @@ export const listTxLog = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
   .handler(async ({ context }) => {
     const sql = await db();
-    const rows = await sql.query<{
-      id: number | string;
-      tx_type: string;
-      amount: number;
-      before_balance: number;
-      after_balance: number;
-      room_id: string | null;
-      metadata: unknown;
-      created_at: string | Date;
-    }>(
-      "select id, tx_type, amount, before_balance, after_balance, room_id, metadata, created_at from tx_log where user_id = $1 order by created_at desc, id desc limit 40",
-      [context.userId],
-    );
-    return rows.map(
-      (r): TxLogView => ({
-        id: Number(r.id),
-        txType: r.tx_type,
-        amount: Number(r.amount),
-        before: Number(r.before_balance),
-        after: Number(r.after_balance),
-        roomId: r.room_id,
-        createdAt: iso(r.created_at),
-        metadata: asJson<Record<string, string | number | boolean | null>>(r.metadata) ?? {},
+    // Ledger entries are the transaction history; `amount` is the signed delta.
+    const entries = await listGamePointEntries(sql, context.userId, { limit: 40 });
+    return entries.map(
+      (entry): TxLogView => ({
+        id: entry.id,
+        txType: entry.source,
+        amount: entry.delta,
+        before: entry.balanceBefore,
+        after: entry.balanceAfter,
+        roomId: entry.roomId,
+        createdAt: entry.createdAt,
+        metadata: {
+          ...entry.metadata,
+          kind: entry.kind,
+          description: entry.description,
+        } as TxLogView["metadata"],
       }),
     );
   });
@@ -607,7 +631,6 @@ async function seatPlayer(
   let fee = 0;
   let extraMm = 0;
   let takeChain: ChainTx | null = null;
-  let totalLock = 0;
   const wantAdvance = opts?.advance === true;
 
   if (wantAdvance) {
@@ -621,10 +644,9 @@ async function seatPlayer(
     fee = taken.fee;
     extraMm = taken.extraMm;
     takeChain = taken.chain;
-    totalLock = quoted.totalLock;
   }
 
-  await writeWalletBalances(sql, player, wantAdvance ? { principal, fee } : undefined);
+  await writeWalletState(sql, player, wantAdvance ? { principal, fee } : undefined);
   await sql.query("update rooms set vault_gc = vault_gc + $2 where id = $1", [room.id, join.vaultDelta]);
   try {
     await sql.query(
@@ -647,18 +669,14 @@ async function seatPlayer(
     }
   }
   await insertChain(sql, join.chain, userId, room.id);
-  if (join.vaultDelta) {
-    await logGc(sql, userId, "lock", join.vaultDelta, Number(w.gc_balance), join.player.gc, room.id, { ix: "JoinRoom" });
-  }
-  if (takeChain) {
-    await insertChain(sql, takeChain, userId, room.id);
-    await logGc(sql, userId, "advance_lock", totalLock, join.player.gc, player.gc, room.id, {
-      ix: "TakeAdvance",
-      principal,
-      fee,
-      extraMm,
-    });
-  }
+  await recordGc(sql, userId, Number(w.gc_balance), player.gc, {
+    source: "room_entry",
+    description: join.vaultDelta > 0 ? `Entry lock for room ${room.id}` : `Seat claim for room ${room.id}`,
+    idempotencyKey: `room:join:${room.id}:${userId}:${join.chain.signature}`,
+    roomId: room.id,
+    metadata: { ix: "JoinRoom", entry: join.vaultDelta, advance: wantAdvance ? { principal, fee, extraMm } : null },
+  });
+  if (takeChain) await insertChain(sql, takeChain, userId, room.id);
   return { ok: true as const };
 }
 
@@ -883,16 +901,18 @@ export const leaveRoom = createServerFn({ method: "POST" })
       room.id,
     );
     if (!leave.ok) return { ok: false as const, error: leave.error };
-    await writeWalletBalances(sql, leave.player);
+    await writeWalletState(sql, leave.player);
     if (mine) await voidSeatAdvance(sql, room, mine);
     await sql.query("delete from room_seats where room_id = $1 and user_id = $2", [room.id, context.userId]);
     await sql.query("update rooms set vault_gc = greatest(vault_gc + $2, 0) where id = $1", [room.id, leave.vaultDelta]);
     await insertChain(sql, leave.chain, context.userId, room.id);
-    if (Number(room.entry_gc)) {
-      await logGc(sql, context.userId, "refund", Number(room.entry_gc), Number(w.gc_balance), leave.player.gc, room.id, {
-        ix: "LeaveRoom",
-      });
-    }
+    await recordGc(sql, context.userId, Number(w.gc_balance), leave.player.gc, {
+      source: "room_refund",
+      description: `Entry refund for room ${room.id}`,
+      idempotencyKey: `room:leave:${room.id}:${context.userId}:${leave.chain.signature}`,
+      roomId: room.id,
+      metadata: { ix: "LeaveRoom", refund: Number(room.entry_gc) },
+    });
     const remaining = await loadSeats(sql, room.id);
     if (room.creator_id === context.userId || remaining.filter((s) => !s.is_bot).length === 0) {
       await expireOne(sql, (await getRoomRow(sql, room.id))!);
@@ -1029,18 +1049,31 @@ async function settleIfNeeded(sql: Sql, room: RoomRow, matchId: string, state: G
     const games = Number(w.total_games) + 1;
     const rep = Number(w.reputation_score) + reputationDelta(p.rank, p.rank === 1);
     const tier = bankerTier(after);
+    await recordGc(sql, p.userId, before, after, {
+      source: "match_payout",
+      description: `Match payout · room ${room.id}`,
+      idempotencyKey: `match:${matchId}:payout:${p.userId}`,
+      roomId: room.id,
+      matchId,
+      metadata: { ix: "SettleMatch", rank: p.rank, payout: p.gc },
+    });
     await sql.query(
-      `update wallets set gc_balance = $2, lifetime_gc = lifetime_gc + $3, total_games = $4, wins = $5, reputation_score = $6, banker_tier = $7
+      `update wallets set lifetime_gc = lifetime_gc + $2, total_games = $3, wins = $4, reputation_score = $5, banker_tier = $6
        where user_id = $1`,
-      [p.userId, after, p.gc, games, wins, rep, tier],
+      [p.userId, p.gc, games, wins, rep, tier],
     );
-    if (p.gc) await logGc(sql, p.userId, "payout", p.gc, before, after, room.id, { ix: "SettleMatch", rank: p.rank });
   }
   if (settled.house > 0) {
     const tre = await readWallet(sql, PROTOCOL_USER);
     const before = Number(tre?.gc_balance ?? 0);
-    await sql.query("update wallets set gc_balance = gc_balance + $2 where user_id = $1", [PROTOCOL_USER, settled.house]);
-    await logGc(sql, PROTOCOL_USER, "house", settled.house, before, before + settled.house, room.id, { ix: "SettleMatch" });
+    await recordGc(sql, PROTOCOL_USER, before, before + settled.house, {
+      source: "house_fee",
+      description: `House cut · room ${room.id}`,
+      idempotencyKey: `match:${matchId}:house`,
+      roomId: room.id,
+      matchId,
+      metadata: { ix: "SettleMatch", house: settled.house },
+    });
   }
   await insertChain(sql, settled.chain, room.creator_id, room.id);
   await sql.query(
