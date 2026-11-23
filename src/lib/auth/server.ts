@@ -37,7 +37,10 @@ import { randomBytes } from "node:crypto";
 import { Pool } from "pg";
 import { ensureDbReady, getPglite } from "../db";
 import { emailAndPasswordEnabled } from "./email-password";
-import { GATE_PROVIDER_ID, gateIdentitySessions } from "./gate-session.server";
+import { gateIdentitySessions } from "./gate-session.server";
+import { playerSecurity } from "./player-security-plugin";
+import { sendAccountEmail } from "./account-email.server";
+import { gameWalletDatabaseHooks } from "../player/wallet-lifecycle";
 import { GROK_PROVIDERS } from "./providers";
 import { pgliteDialect } from "./pglite-dialect";
 import {
@@ -173,6 +176,10 @@ const grokOAuthPlugin = authConfigured
   : null;
 
 export const auth = betterAuth({
+  databaseHooks: gameWalletDatabaseHooks(async playerId => {
+    const { provisionGameWalletAfterAuthentication } = await import("../player/embedded-wallets.server");
+    await provisionGameWalletAfterAuthentication(playerId);
+  }),
   baseURL,
   // Deployed apps inject BETTER_AUTH_SECRET. Preview: process-stable secret on
   // globalThis so HMR doesn't invalidate PGLite-backed sessions (see above).
@@ -184,23 +191,16 @@ export const auth = betterAuth({
   // local loopback variants, or clients get "Invalid origin".
   trustedOrigins,
 
-  // Encrypt broker-issued OAuth tokens at rest, and treat the broker's upstreams
-  // as trusted first-party identities. The broker owns identity and X emails are
-  // synthetic/unverified, so WITHOUT this a login can fail with
-  // `account_not_linked` (Better Auth refuses to attach an untrusted, unverified
-  // identity to an existing user). Google and X carry DISTINCT emails, so this
-  // never merges them into one user — they stay separate identities.
+  // Providers are methods of one player account, not ownership identities.
+  // Even a matching/verified email is NOT permission to link implicitly.
   account: {
     encryptOAuthTokens: true,
     accountLinking: {
       enabled: true,
-      trustedProviders: [
-        ...GROK_PROVIDERS.map((p) => p.providerId),
-        GATE_PROVIDER_ID,
-      ],
-      // X's synthetic email is never "verified", so don't gate linking on the
-      // local user's email-verified state.
-      requireLocalEmailVerified: false,
+      trustedProviders: [],
+      requireLocalEmailVerified: true,
+      disableImplicitLinking: true,
+      allowDifferentEmails: true,
     },
   },
 
@@ -208,10 +208,24 @@ export const auth = betterAuth({
   // (incl. the client's `/get-session`) skip the DB — this shrinks the "loading"
   // window and reduces auth flicker. See the `auth` skill for the full
   // flicker-prevention guidance (gate on `isPending`; SSR the session).
-  session: { cookieCache: { enabled: true, maxAge: 300 } },
+  session: { cookieCache: { enabled: true, maxAge: 300 }, freshAge: 300 },
 
   // Local email/password — toggled only via `./email-password` (not a plugin).
-  ...(emailAndPasswordEnabled ? { emailAndPassword: { enabled: true } } : {}),
+  ...(emailAndPasswordEnabled ? { emailAndPassword: {
+    enabled: true,
+    minPasswordLength: 12,
+    maxPasswordLength: 128,
+    requireEmailVerification: true,
+    revokeSessionsOnPasswordReset: true,
+    sendResetPassword: async ({ user, url }: { user: { email: string }; url: string }) => sendAccountEmail({ to: user.email, url, kind: "reset" }),
+  } } : {}),
+  emailVerification: {
+    sendOnSignUp: true,
+    sendOnSignIn: true,
+    autoSignInAfterVerification: false,
+    sendVerificationEmail: async ({ user, url }) => sendAccountEmail({ to: user.email, url, kind: "verify" }),
+  },
+  rateLimit: { enabled: true, storage: "database", window: 60, max: 30 },
 
   // `__Host-` prefixed cookies: the browser REFUSES any same-named cookie that
   // carries a `Domain` attribute, so a sibling `*.grok.me` app cannot "toss" a
@@ -232,6 +246,10 @@ export const auth = betterAuth({
   },
 
   plugins: [
+    playerSecurity({
+      database: async () => (await import("../db")).getSql(),
+      transaction: async work => (await import("../db")).withSqlTransaction(work),
+    }),
     gateIdentitySessions(),
 
     // One genericOAuth provider per upstream (when auth is on), all federating

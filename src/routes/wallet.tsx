@@ -7,6 +7,9 @@ import { UNLOCKS, bankerTier, canHostCustom } from "@/lib/economy/unlocks.ts";
 import { getMyWallet, listChainTx } from "@/lib/rave/api.ts";
 import type { ChainTxView, WalletView } from "@/lib/rave/types.ts";
 import { SolanaWallet } from "@/components/rave/solana-wallet.tsx";
+import { EmbeddedWallet } from "@/components/rave/embedded-wallet";
+import { PlayerIdentity } from "@/components/rave/player-identity";
+import { SignInSettings } from "@/components/rave/sign-in-settings";
 import { shortKey } from "@/lib/solana/encoding.ts";
 import { Lock } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -47,95 +50,91 @@ function WalletPage() {
 
 
   return (
-    <Shell gc={wallet.gc}>
+    <Shell gc={wallet.gc} backdrop="felt">
       <main className="mx-auto max-w-3xl px-4 py-10">
-        <p className="text-xs tracking-[0.35em] text-gold uppercase">Account</p>
-        <h1 className="font-display mt-2 text-4xl tracking-[0.16em] uppercase">Wallet</h1>
-        <p className="mt-3 max-w-lg text-sm leading-relaxed text-muted">
-          MM is match cash. GC is a practice credit stored in this app, not a Solana token. Neither can be withdrawn. Real Solana balances are shown separately below.
+        <p className="account-label text-[11px]">Account</p>
+        <h1 className="account-title mt-2 text-4xl">Game account</h1>
+        <p className="mt-3 max-w-lg text-sm leading-relaxed text-sage">
+          One player identity for your games, sign-in methods and automatic game wallet. GC is practice credit; MM is match cash. Neither can be sold, withdrawn or converted.
         </p>
 
-        <section className="mt-8 rounded-3xl bg-felt-2 p-6">
-          <p className="text-xs tracking-widest text-muted uppercase">Practice Global Credit</p>
-          <p className="font-display mt-1 text-5xl tracking-wider tabular-nums">{formatGc(wallet.gc)} GC</p>
+        {!user.isDevFallback && <EmbeddedWallet />}
+
+        <section className="account-panel mt-8 rounded-2xl p-6">
+          <h2 className="account-label text-[11px]">Game points · Practice Global Credit</h2>
+          <p className="account-title mt-2 text-5xl tabular-nums">{formatGc(wallet.gc)} GC</p>
           <dl className="mt-6 grid grid-cols-3 gap-3 text-sm">
             <div>
               <dt className="text-xs text-muted">Spendable</dt>
-              <dd className="font-mono text-lg tabular-nums">{formatGc(spendable)}</dd>
+              <dd className="font-display text-lg tracking-wide text-gold tabular-nums">{formatGc(spendable)}</dd>
             </div>
             <div>
               <dt className="text-xs text-muted">Locked</dt>
-              <dd className="font-mono text-lg tabular-nums">{formatGc(wallet.locked)}</dd>
+              <dd className="font-display text-lg tracking-wide text-gold tabular-nums">{formatGc(wallet.locked)}</dd>
             </div>
             <div>
               <dt className="text-xs text-muted">Borrowed</dt>
-              <dd className="font-mono text-lg tabular-nums">{formatGc(wallet.borrowed)}</dd>
+              <dd className="font-display text-lg tracking-wide text-gold tabular-nums">{formatGc(wallet.borrowed)}</dd>
             </div>
           </dl>
           <dl className="mt-6 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
             <div>
               <dt className="text-xs text-muted">Lifetime</dt>
-              <dd className="font-mono">{formatGc(wallet.lifetimeGc)}</dd>
+              <dd className="font-display text-gold tabular-nums">{formatGc(wallet.lifetimeGc)}</dd>
             </div>
             <div>
               <dt className="text-xs text-muted">Games</dt>
-              <dd className="font-mono">{wallet.totalGames}</dd>
+              <dd className="font-display text-gold tabular-nums">{wallet.totalGames}</dd>
             </div>
             <div>
               <dt className="text-xs text-muted">Wins</dt>
-              <dd className="font-mono">{wallet.wins}</dd>
+              <dd className="font-display text-gold tabular-nums">{wallet.wins}</dd>
             </div>
             <div>
               <dt className="text-xs text-muted">Rep</dt>
-              <dd className="font-mono">{wallet.reputation}</dd>
+              <dd className="font-display text-gold tabular-nums">{wallet.reputation}</dd>
             </div>
           </dl>
-          <p className="mt-5 font-mono text-[11px] leading-relaxed text-muted">
-            Practice account {shortKey(wallet.pubkey)}
-            <br />
-            {wallet.linkedWallet ? `Legacy address (ownership unverified): ${shortKey(wallet.linkedWallet)}` : "No verified wallet link"}
-            <br />
-            Local simulation · not an on-chain account
-          </p>
-          {err ? <p className="mt-2 text-sm text-danger">{err}</p> : null}
+          {err ? <p className="mt-2 text-sm text-[#ffb4a8]" role="alert">{err}</p> : null}
         </section>
 
-        <div className="mt-6"><SolanaWallet /></div>
+        {!user.isDevFallback && <><PlayerIdentity key={`profile-${user.id}`} /><SignInSettings key={`auth-${user.id}`} /></>}
+        <details className="account-panel mt-6 rounded-2xl p-5 sm:p-6"><summary className="min-h-11 cursor-pointer font-display text-xl tracking-[0.12em] text-gold uppercase">External wallet · optional, for wagers</summary><p className="mt-2 text-sm leading-relaxed text-sage">The external wallet you connect for wagers stays separate from your game wallet and player identity. Connecting does not move money or sign you in. No external wallet is needed for practice play. Real-token wagers remain gated until the payment launch checks pass.</p><div className="mt-4"><SolanaWallet /></div></details>
 
-        <section className="mt-6 rounded-3xl bg-felt-2 p-6">
-          <p className="text-xs tracking-[0.28em] text-gold uppercase">Credit line</p>
+        <section className="account-panel mt-6 rounded-2xl p-6">
+          <h2 className="account-label text-[11px]">Credit line</h2>
           {quote.open ? (
             <>
-              <p className="font-display mt-3 text-2xl tracking-wide uppercase">Open draw {formatGc(quote.principal)} GC</p>
+              <p className="font-display mt-3 text-2xl tracking-wide text-gold uppercase">Open draw {formatGc(quote.principal)} GC</p>
               <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
                 <div>
                   <dt className="text-xs text-muted">Principal</dt>
-                  <dd className="font-mono tabular-nums">{formatGc(quote.principal)} GC</dd>
+                  <dd className="font-display text-gold tabular-nums">{formatGc(quote.principal)} GC</dd>
                 </div>
                 <div>
                   <dt className="text-xs text-muted">Fee ({quote.feeBps / 100}%)</dt>
-                  <dd className="font-mono tabular-nums">{formatGc(quote.fee)} GC</dd>
+                  <dd className="font-display text-gold tabular-nums">{formatGc(quote.fee)} GC</dd>
                 </div>
               </dl>
-              <p className="mt-4 text-sm leading-relaxed text-muted">
+              <p className="mt-4 text-sm leading-relaxed text-sage">
                 Settles after the night. {formatGc(quote.principal + quote.fee)} GC comes out of your account — principal plus fee. Your own money,
                 pulled forward.
               </p>
             </>
           ) : unlocked ? (
             <>
-              <p className="font-display mt-3 text-2xl tracking-wide uppercase">Max draw {formatGc(quote.principal)} GC</p>
+              <p className="font-display mt-3 text-2xl tracking-wide text-gold uppercase">Max draw {formatGc(quote.principal)} GC</p>
               <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
                 <div>
                   <dt className="text-xs text-muted">Principal</dt>
-                  <dd className="font-mono tabular-nums">{formatGc(quote.principal)} GC</dd>
+                  <dd className="font-display text-gold tabular-nums">{formatGc(quote.principal)} GC</dd>
                 </div>
                 <div>
                   <dt className="text-xs text-muted">Fee ({quote.feeBps / 100}%)</dt>
-                  <dd className="font-mono tabular-nums">{formatGc(quote.fee)} GC</dd>
+                  <dd className="font-display text-gold tabular-nums">{formatGc(quote.fee)} GC</dd>
                 </div>
               </dl>
-              <p className="mt-4 text-sm leading-relaxed text-muted">
+              <p className="mt-4 text-sm leading-relaxed text-sage">
                 Floor of {quote.maxBps / 100}% of spendable GC as extra match cash. {quote.feeBps / 100}% fee. Settles after the night — principal plus
                 fee come out of your GC. Your own money, pulled forward.
               </p>
@@ -148,8 +147,8 @@ function WalletPage() {
           )}
         </section>
 
-        <section className="mt-6 rounded-3xl bg-felt-2 p-6">
-          <p className="text-xs tracking-[0.28em] text-gold uppercase">Progression</p>
+        <section className="account-panel mt-6 rounded-2xl p-6">
+          <h2 className="account-label text-[11px]">Progression</h2>
           <ul className="mt-4 space-y-2 text-sm">
             <Gate label="Street" open={gc >= UNLOCKS.street} need={0} />
             <Gate label="Club" open={gc >= UNLOCKS.club} need={UNLOCKS.club} />
@@ -161,15 +160,15 @@ function WalletPage() {
           </ul>
         </section>
 
-        <section className="mt-6 rounded-3xl bg-felt-2 p-6">
-          <p className="text-xs tracking-[0.28em] text-gold uppercase">Practice ledger history · not on-chain</p>
+        <section className="account-panel mt-6 rounded-2xl p-6">
+          <h2 className="account-label text-[11px]">Practice ledger history · not on-chain</h2>
           <ul className="mt-4 space-y-3">
-            {txs.length === 0 ? <li className="text-sm text-muted">No instructions yet.</li> : null}
+            {txs.length === 0 ? <li className="text-sm text-muted">No practice movements yet. Play a table to start the ledger.</li> : null}
             {txs.map((tx) => (
-              <li key={tx.signature} className="border-b border-ink/10 pb-3 font-mono text-[11px] last:border-0">
+              <li key={tx.signature} className="border-b border-[#d5ad45]/15 pb-3 font-mono text-[11px] last:border-0">
                 <p className="text-gold">{tx.ix}</p>
-                <p className="mt-1 text-muted">{tx.memo}</p>
-                <p className="mt-1 text-muted/80">
+                <p className="mt-1 text-sage">{tx.memo}</p>
+                <p className="mt-1 text-muted">
                   Simulation ID {shortKey(tx.signature)} · local sequence {tx.slot}
                   {tx.gcDelta ? ` · ${tx.gcDelta > 0 ? "+" : ""}${tx.gcDelta} GC` : ""}
                 </p>
@@ -178,7 +177,7 @@ function WalletPage() {
           </ul>
         </section>
         <p className="mt-6 text-xs leading-relaxed text-muted">
-          Practice GC movement is recorded in the app database, not on Solana. The identifiers above are simulated and must never receive funds. Token wagers need a deployed, reviewed escrow program and verified settlement before launch.
+          Practice GC movement is recorded in the app database, not on a public network. The identifiers above are simulated and must never receive funds. Real-token wagers need a reviewed escrow program and verified settlement before launch.
         </p>
         <Link to="/" className="mt-4 inline-flex min-h-11 items-center text-xs tracking-[0.2em] text-muted uppercase">
           Back to the floor

@@ -18,11 +18,12 @@ function Skyline() {
   );
 }
 
-export function Shell({ children, gc }: { children: ReactNode; gc?: number }) {
+export function Shell({ children, gc, backdrop = "sky" }: { children: ReactNode; gc?: number; backdrop?: "sky" | "felt" }) {
   const { user, isPending } = useCurrentUserState();
+  const felt = backdrop === "felt";
   return (
-    <div className="demo-sky relative min-h-dvh overflow-x-hidden text-slate-100">
-      <Skyline />
+    <div className={felt ? "account-felt relative min-h-dvh overflow-x-hidden" : "demo-sky relative min-h-dvh overflow-x-hidden text-slate-100"}>
+      {!felt && <Skyline />}
       <header className="relative z-10 px-3 pt-3">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-x-3 rounded-3xl border border-[#96afc7] bg-gradient-to-b from-[#7a95af] via-[#4d667e] to-[#344859] px-4 py-1.5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.7),0_4px_10px_rgba(0,0,0,0.5)] sm:flex-nowrap sm:rounded-full">
           <Link to="/" className="mx-auto flex min-h-11 items-center gap-2 sm:mx-0">
@@ -42,7 +43,7 @@ export function Shell({ children, gc }: { children: ReactNode; gc?: number }) {
             </Link>
             {user ? (
               <Link to="/wallet" className="inline-flex min-h-11 items-center px-2 text-sky-100">
-                Wallet{typeof gc === "number" ? ` · ${gc}` : ""}
+                Account{typeof gc === "number" ? ` · ${gc}` : ""}
               </Link>
             ) : null}
             <div className="max-w-[42vw] truncate">

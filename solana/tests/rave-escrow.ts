@@ -1,5 +1,6 @@
 import * as anchor from "@coral-xyz/anchor";
 import { Program } from "@coral-xyz/anchor";
+import type { RaveEscrow } from "../target/types/rave_escrow";
 
 const BN = (anchor as any).default?.BN ?? (anchor as any).BN;
 import {
@@ -8,7 +9,7 @@ import {
   getOrCreateAssociatedTokenAccount,
   mintTo,
 } from "@solana/spl-token";
-import { Keypair, PublicKey, SystemProgram } from "@solana/web3.js";
+import { Keypair, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
 import { expect } from "chai";
 
 const ROOM_ID = "ROOM1";
@@ -17,8 +18,10 @@ const ENTRY = 1_000_000; // 1.00 with 6 decimals
 
 describe("rave_escrow", () => {
   const provider = anchor.AnchorProvider.env();
+  provider.opts.commitment = "confirmed";
+  provider.opts.preflightCommitment = "confirmed";
   anchor.setProvider(provider);
-  const program = anchor.workspace.RaveEscrow as Program<any>;
+  const program = anchor.workspace.RaveEscrow as Program<RaveEscrow>;
   const connection = provider.connection;
   const admin = (provider.wallet as anchor.Wallet).payer;
   const player1 = Keypair.generate();
@@ -43,16 +46,20 @@ describe("rave_escrow", () => {
     pda([Buffer.from("deposit"), roomKey.toBuffer(), player.toBuffer(), op]);
 
   async function airdrop(key: PublicKey, sol = 5) {
-    const sig = await connection.requestAirdrop(key, sol * anchor.web3.LAMPORTS_PER_SOL);
-    await connection.confirmTransaction(sig, "confirmed");
+    // Anchor seeds the provider wallet in local genesis. Avoid the Agave 3.0
+    // faucet's 0.0.0.0 connection bug on macOS.
+    if (!key.equals(admin.publicKey)) await provider.sendAndConfirm(new Transaction().add(
+      SystemProgram.transfer({ fromPubkey: admin.publicKey, toPubkey: key, lamports: sol * anchor.web3.LAMPORTS_PER_SOL }),
+    ));
   }
 
   async function deposit(player: Keypair, ata: PublicKey, op: Buffer) {
     return program.methods
       .deposit([...op], new BN(ENTRY))
-      .accounts({
+      .accountsPartial({
         player: player.publicKey,
         room,
+        mint,
         vault,
         source: ata,
         deposit: depositPda(room, player.publicKey, op),
@@ -64,6 +71,7 @@ describe("rave_escrow", () => {
   }
 
   before(async () => {
+    if (!["localhost", "127.0.0.1"].includes(new URL(connection.rpcEndpoint).hostname)) throw new Error("Tests require localnet");
     await airdrop(admin.publicKey, 20);
     await airdrop(player1.publicKey);
     await airdrop(player2.publicKey);
@@ -81,17 +89,17 @@ describe("rave_escrow", () => {
 
     await program.methods
       .initializeConfig()
-      .accounts({ admin: admin.publicKey, config: pda([Buffer.from("config")]), systemProgram: SystemProgram.programId })
+      .accountsPartial({ admin: admin.publicKey, config: pda([Buffer.from("config")]), systemProgram: SystemProgram.programId })
       .rpc();
 
     await program.methods
       .createRoom(ROOM_ID, VERSION, new BN(ENTRY))
-      .accounts({ creator: admin.publicKey, config: pda([Buffer.from("config")]), mint, room, systemProgram: SystemProgram.programId })
+      .accountsPartial({ creator: admin.publicKey, config: pda([Buffer.from("config")]), mint, room, systemProgram: SystemProgram.programId })
       .rpc();
 
     await program.methods
       .openVault()
-      .accounts({ creator: admin.publicKey, config: pda([Buffer.from("config")]), room, mint, vault, tokenProgram: anchor.utils.token.TOKEN_PROGRAM_ID, systemProgram: SystemProgram.programId })
+      .accountsPartial({ creator: admin.publicKey, config: pda([Buffer.from("config")]), room, mint, vault, tokenProgram: anchor.utils.token.TOKEN_PROGRAM_ID, systemProgram: SystemProgram.programId })
       .rpc();
   });
 
@@ -132,9 +140,10 @@ describe("rave_escrow", () => {
     try {
       await program.methods
         .deposit([...Buffer.alloc(16, 9)], new BN(ENTRY - 1))
-        .accounts({
+        .accountsPartial({
           player: player1.publicKey,
           room,
+          mint,
           vault,
           source: p1Ata,
           deposit: depositPda(room, player1.publicKey, Buffer.alloc(16, 9)),
@@ -155,9 +164,10 @@ describe("rave_escrow", () => {
     try {
       await program.methods
         .refund([...op])
-        .accounts({
+        .accountsPartial({
           signer: player2.publicKey,
           room,
+          mint,
           vault,
           player: player1.publicKey,
           deposit: depositPda(room, player1.publicKey, op),
@@ -173,9 +183,10 @@ describe("rave_escrow", () => {
 
     await program.methods
       .refund([...op])
-      .accounts({
+      .accountsPartial({
         signer: player1.publicKey,
         room,
+        mint,
         vault,
         player: player1.publicKey,
         deposit: depositPda(room, player1.publicKey, op),
@@ -192,9 +203,10 @@ describe("rave_escrow", () => {
     try {
       await program.methods
         .refund([...op])
-        .accounts({
+        .accountsPartial({
           signer: player1.publicKey,
           room,
+          mint,
           vault,
           player: player1.publicKey,
           deposit: depositPda(room, player1.publicKey, op),
@@ -232,7 +244,7 @@ describe("rave_escrow", () => {
     try {
       await program.methods
         .release(new BN(ENTRY))
-        .accounts({ admin: player2.publicKey, room, vault, destination: p2Ata, tokenProgram: anchor.utils.token.TOKEN_PROGRAM_ID })
+        .accountsPartial({ admin: player2.publicKey, room, mint, vault, destination: p2Ata, tokenProgram: anchor.utils.token.TOKEN_PROGRAM_ID })
         .signers([player2])
         .rpc();
     } catch {
@@ -242,7 +254,7 @@ describe("rave_escrow", () => {
 
     await program.methods
       .release(new BN(ENTRY))
-      .accounts({ admin: admin.publicKey, room, vault, destination: p2Ata, tokenProgram: anchor.utils.token.TOKEN_PROGRAM_ID })
+      .accountsPartial({ admin: admin.publicKey, room, mint, vault, destination: p2Ata, tokenProgram: anchor.utils.token.TOKEN_PROGRAM_ID })
       .rpc();
     await program.methods
       .markDeposit([...op2])
@@ -250,9 +262,10 @@ describe("rave_escrow", () => {
       .rpc();
     await program.methods
       .refund([...op1])
-      .accounts({
+      .accountsPartial({
         signer: admin.publicKey,
         room,
+        mint,
         vault,
         player: player1.publicKey,
         deposit: depositPda(room, player1.publicKey, op1),
@@ -266,7 +279,7 @@ describe("rave_escrow", () => {
     const before = await connection.getBalance(admin.publicKey);
     await program.methods
       .closeRoom()
-      .accounts({ admin: admin.publicKey, room, vault, tokenProgram: anchor.utils.token.TOKEN_PROGRAM_ID })
+      .accountsPartial({ admin: admin.publicKey, room, vault, tokenProgram: anchor.utils.token.TOKEN_PROGRAM_ID })
       .rpc();
     expect((await connection.getBalance(admin.publicKey)) > before).to.equal(true);
 

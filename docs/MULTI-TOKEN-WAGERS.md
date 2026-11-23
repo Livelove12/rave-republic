@@ -4,7 +4,7 @@
 
 Multi-token entry extends the existing authenticated `rooms`, `room_seats`, verified-wallet proof, game-start reducer, payment-adapter boundary and economy worker. It is not a conversion from practice GC. Public host-run practice rooms remain unfunded practice games.
 
-**Live deposits remain disabled** by `readiness.ts`, the existing wallet wager gate and the shared payment adapter. No RR, PP or USDT mint has been approved or seeded. Example symbols in tests are synthetic fixtures, not production token approvals. A supplied wallet address or API-project address is not assumed to be a mint.
+**Live deposits remain disabled** by `readiness.ts`, the existing wallet wager gate and the shared payment adapter. Only canonical USDC/USDT are seeded today (`0014`) plus their devnet test mints; no house, RR or PP mint is approved. Example symbols in tests are synthetic fixtures, not production token approvals. The data-driven onboarding path for the house token and later assets is in [ACCEPTED-TOKENS.md](./ACCEPTED-TOKENS.md). A supplied wallet address or API-project address is not assumed to be a mint.
 
 The next activation inputs are approved mainnet SPL mints and decimals, a reviewed deployed escrow ABI and custody policy, quote authorization/expiry enforcement, exact-asset refund and multi-asset settlement support, production auth, and server-side provider credentials. The wallet panel does not construct or request an unknown escrow transaction. The entry panel can review a locked quote and verify the reviewed escrow transaction signature once that integration is supplied; it must not be presented as a complete live signing flow today.
 
@@ -15,7 +15,7 @@ The next activation inputs are approved mainnet SPL mints and decimals, a review
 - The exact JSON decimal price lexeme is decoded into an integer fraction using Node 24's JSON reviver source context. No double-precision multiplication is used for entry equality.
 - Missing token prices, API errors/rate limits, missing credentials, wrong decimals/network, missing block times and stale slots block issuance. There is no assumed $1 stablecoin peg, symbol lookup, unreviewed DEX fallback or stale cached quote.
 - Jupiter provides one market reference, not an executable swap quote or a trustless USD guarantee. Helius corroborates the chain evidence; it is **not** claimed to be an independent second price oracle. Token approval must consider liquidity/manipulation risk. No automatic token approval is implemented.
-- This first integration accepts classic SPL tokens only. Token-2022 transfer fees/hooks and tokens over 18 decimals need additional reviewed support; they must not silently receive less than quoted.
+- Registry verification supports classic SPL and transfer-inert Token-2022 tokens. Escrow source now passes local-validator tests for both programs, but the new ABI is not deployed. Transfer fees/hooks, other unreviewed extensions and tokens over 18 decimals remain rejected; players must never receive less than quoted.
 
 The current Jupiter and Helius integration documentation was checked during implementation. Jupiter currently permits low-rate keyless trials, but this production entry path requires server-side credentials so availability and usage can be controlled. Never put provider keys in `VITE_` variables, source, Git or browser requests. Rotate any key disclosed in chat before configuring the replacement in hosting secrets.
 

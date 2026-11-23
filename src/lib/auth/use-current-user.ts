@@ -3,6 +3,7 @@ import { authClient, authEnabled } from "./client";
 /** Normalized user shape used across the app, auth on or off. */
 export type AppUser = {
   id: string;
+  playerId: string;
   displayName: string | null;
   primaryEmail: string | null;
   profileImageUrl: string | null;
@@ -19,6 +20,7 @@ export type AppUser = {
  */
 export const DEV_USER: AppUser = {
   id: "dev-user",
+  playerId: "dev-user",
   displayName: "Dev User",
   primaryEmail: "dev@example.com",
   profileImageUrl: null,
@@ -63,6 +65,7 @@ export function useCurrentUserState(): CurrentUserState {
     user: user
       ? {
           id: user.id,
+          playerId: user.id,
           displayName: user.name ?? null,
           primaryEmail: user.email ?? null,
           profileImageUrl: user.image ?? null,

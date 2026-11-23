@@ -7,6 +7,7 @@ import type { Sql } from "../db.ts";
 import { emptyLobby, reduce } from "../game/engine.ts";
 import type { GameState } from "../game/types.ts";
 import { SPL_TOKEN_PROGRAM, type WagerRpc } from "../solana/helius-wagers.server.ts";
+import { basketFeeCustody, verifyBasketWithdrawalMovement } from "../solana/helius-baskets.server.ts";
 import { acceptWagerDeposit, configureRoomWager, issueWagerQuote, type WagerAdapters, type WagerQuote } from "./wagers.server.ts";
 import { initializeGameCurrency, readGameWallet, recordGameCurrency } from "./game-currency.server.ts";
 import { planBasketSettlement, type BasketPlan } from "./basket-settlement.ts";
@@ -23,6 +24,36 @@ const signature = (n: number) => "1".repeat(63) + alphabet[n];
 const users = ["alice", "bob", "carol"], pawns = ["hat", "car", "dog"] as const;
 const tokens = ["RR", "PP", "USDT"].map((symbol, i) => ({ network: "mainnet-beta" as const, mint: address(i + 1), version: "v1", symbol, decimals: 6, token_program: SPL_TOKEN_PROGRAM }));
 const quantities = ["50000000", "200000000", "10000000"];
+
+test("withdrawal evidence must prove fee retention, not just a gross/net difference", async () => {
+  const program = address(28), mint = tokens[0]!.mint, feeCustody = basketFeeCustody(program, mint);
+  const balance = (accountIndex: number, owner: string, amount: string) => ({ accountIndex, mint, owner, uiTokenAmount: { amount, decimals: 6 } });
+  const original = { slot: 201, transaction: { signatures: [signature(30)], message: { accountKeys: [program, address(20), address(50), feeCustody.account].map(pubkey => ({ pubkey })) } },
+    meta: { err: null, preTokenBalances: [balance(1, address(27), "10000"), balance(3, feeCustody.owner, "100")],
+      postTokenBalances: [balance(1, address(27), "0"), balance(2, address(10), "9970"), balance(3, feeCustody.owner, "130")] } };
+  let tx = structuredClone(original);
+  const rpc = (async (method: string) => {
+    if (method === "getGenesisHash") return "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
+    if (method === "getTransaction") return tx;
+    if (method === "getAccountInfo") return { value: { owner: SPL_TOKEN_PROGRAM, data: { parsed: { type: "mint", info: { decimals: 6, isInitialized: true } } } } };
+    throw new Error(`Unexpected RPC ${method}`);
+  }) as WagerRpc;
+  const request = { network: "mainnet-beta" as const, signature: signature(30), slot: 201, program, mint, decimals: 6,
+    amount: "10000", feeAtoms: "30", destination: address(10), vaults: [{ account: address(20), owner: address(27), atoms: "10000" }] };
+  await verifyBasketWithdrawalMovement(rpc, request);
+  for (const tamper of [
+    () => { tx.meta.postTokenBalances[2]!.owner = address(40); },
+    () => { tx.meta.postTokenBalances[2]!.uiTokenAmount.amount = "129"; },
+    () => { tx.meta.postTokenBalances[2]!.mint = address(40); },
+    () => { tx.transaction.message.accountKeys[3]!.pubkey = address(40); },
+    () => { tx.meta.postTokenBalances.pop(); },
+    () => { tx.meta.postTokenBalances.push(tx.meta.postTokenBalances[2]!); },
+  ]) {
+    tx = structuredClone(original); tamper();
+    await assert.rejects(verifyBasketWithdrawalMovement(rpc, request), /fee|source|Ambiguous/);
+  }
+});
+
 function sqlFor(db: { query: PGlite["query"] }): Sql {
   const sql = (async (strings: TemplateStringsArray, ...params: unknown[]) => {
     let text = strings[0];
@@ -52,7 +83,7 @@ async function setup(changeFinal?: (state: GameState) => void) {
     CREATE TABLE matches(id text PRIMARY KEY,room_id text,state jsonb,status text);
     CREATE TABLE room_seats(room_id text,user_id text,is_bot boolean,seat integer,token text,name text,PRIMARY KEY(room_id,user_id));
     CREATE TABLE verified_wallets(user_id text PRIMARY KEY,pubkey text UNIQUE);`);
-  for (const file of ["0007_match_integrity.sql", "0011_multi_token_wagers.sql", "0012_game_currency_ledger.sql", "0013_basket_settlement.sql", "0013_basket_settlement.sql", "0015_wager_token_display_order.sql"]) await db.exec(await readFile(new URL(`../../../migrations/${file}`, import.meta.url), "utf8"));
+  for (const file of ["0007_match_integrity.sql", "0011_multi_token_wagers.sql", "0012_game_currency_ledger.sql", "0013_basket_settlement.sql", "0013_basket_settlement.sql", "0015_wager_token_display_order.sql", "0019_payout_withdrawal_fee.sql"]) await db.exec(await readFile(new URL(`../../../migrations/${file}`, import.meta.url), "utf8"));
   const sql = sqlFor(db), tx = <T>(work: (s: Sql) => Promise<T>) => db.transaction(connection => work(sqlFor(connection)));
   await sql.query("INSERT INTO rooms(id,creator_id,status,expiry_at,player_limit) VALUES ('ROOM','alice','open',$1,3)", [new Date(NOW + 300_000).toISOString()]);
   for (const [i, token] of tokens.entries()) {
@@ -118,7 +149,11 @@ async function setup(changeFinal?: (state: GameState) => void) {
         const remaining = balances.get(item.vaultTokenAccount)! - BigInt(item.atoms); balances.set(item.vaultTokenAccount, remaining);
         return balance(i + 1, item.vaultOwner, remaining.toString());
       });
-      post.push(balance(accounts.length - 1, op.destination, op.amount));
+      post.push(balance(accounts.length - 1, op.destination, (BigInt(op.amount) - BigInt(op.feeAtoms)).toString()));
+      const feeCustody = basketFeeCustody(op.escrowProgram, op.mint);
+      accounts.push({ pubkey: feeCustody.account });
+      pre.push(balance(accounts.length - 1, feeCustody.owner, "0"));
+      post.push(balance(accounts.length - 1, feeCustody.owner, op.feeAtoms));
       transactions.set(sig, { slot: 201, transaction: { signatures: [sig], message: { accountKeys: accounts } }, meta: { err: null, preTokenBalances: pre, postTokenBalances: post } });
       return { signature: sig };
     },
@@ -136,7 +171,7 @@ test("mixed RR/PP/USDT pool credits proportional final eligible holdings, never 
   try {
     assert.equal(f.plan.acceptedUsd.display, "$30.00");
     assert.equal(f.plan.totalEligibleUnits, "6000");
-    assert.deepEqual(f.plan.feePolicy, { version: "no-match-or-withdrawal-fee-v1", settlementBps: 0, withdrawalBps: 0 });
+    assert.deepEqual(f.plan.feePolicy, { version: "payout-fee-v1", settlementBps: 0, withdrawalBps: 30, splitBps: { bank: 2000, buyback: 2000, team: 6000 } });
     const deposits = await f.sql.query("SELECT * FROM wager_deposits ORDER BY id");
     assert.equal((await readBasketAccount(f.sql, "alice")).assets.length, 0);
     assert.equal(await f.credit(), true);
@@ -265,7 +300,7 @@ test("concurrent withdrawal requests cannot reserve the same entitlement twice",
   } finally { await f.db.close(); }
 });
 
-test("withdrawal worker delivers the exact selected non-original SPL asset with no fee and conserves each lot", async () => {
+test("withdrawal worker delivers the net asset after the 0.3% payout fee and conserves each lot", async () => {
   const f = await setup();
   try {
     await f.credit(); await f.request("10000000");
@@ -274,7 +309,10 @@ test("withdrawal worker delivers the exact selected non-original SPL asset with 
     assert.equal(workers.reduce((sum, worker) => sum + worker.confirmed, 0), 1);
     const account = await readBasketAccount(f.sql, "alice"), pp = account.assets[1]!;
     assert.equal(pp.withdrawnAtoms, "10000000"); assert.equal(pp.availableAtoms, "90000000"); assert.equal(pp.reservedAtoms, "0");
-    assert.equal(account.platformWithdrawalFeeBps, 0);
+    assert.equal(account.platformWithdrawalFeeBps, 30);
+    assert.equal(account.withdrawals[0]!.amount, "10000000");
+    assert.equal(account.withdrawals[0]!.feeAtoms, "30000");
+    assert.equal(account.withdrawals[0]!.netAtoms, "9970000");
     assert.equal((await runBasketAutomation(f.sql, f.adapter, NOW + 60_004)).confirmed, 0);
     assert.equal(f.sends(), 1);
     const audit = await reconcileBasketGame(f.sql, "match");
@@ -282,6 +320,19 @@ test("withdrawal worker delivers the exact selected non-original SPL asset with 
     const gameWallet = await readGameWallet(f.sql, "match", "alice", f.final, 1);
     assert.equal(gameWallet!.poolUsd, "$29.50");
     assert.equal(gameWallet!.entitlement.eligibleUsd!.display, "$14.50");
+  } finally { await f.db.close(); }
+});
+
+test("payout fee is fixed on the request, rounds down, and cannot be edited later", async () => {
+  const f = await setup();
+  try {
+    await f.credit();
+    await f.request("10000000");
+    await f.request("33333");
+    const rows = await f.sql.query<{ fee_bps: number; fee_atoms: string }>("SELECT fee_bps,fee_atoms::text FROM basket_withdrawals ORDER BY amount DESC");
+    assert.deepEqual(rows.map(r => [r.fee_bps, r.fee_atoms]), [[30, "30000"], [30, "99"]]);
+    await assert.rejects(f.sql.query("UPDATE basket_withdrawals SET fee_atoms=0"), /immutable/);
+    await assert.rejects(f.sql.query("UPDATE basket_withdrawals SET fee_bps=0"), /immutable/);
   } finally { await f.db.close(); }
 });
 

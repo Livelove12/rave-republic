@@ -24,7 +24,7 @@ The wager table's expandable game wallet separates:
 1. Monopoly cash and its game-specific USD reference.
 2. The underlying pool, grouped by network/mint, with original accepted contributions and asset-bound reserved/completed refunds.
 3. Unverified financial entitlement, explicitly **not** a withdrawable balance.
-4. The unavailable multi-asset withdrawal service, distinct from existing single-mint withdrawal records. No additional platform withdrawal fee is introduced.
+4. The unavailable multi-asset withdrawal service, distinct from existing single-mint withdrawal records. Real-money exits carry the versioned 0.3% payout fee (`payout-fee-v1`); entry and the in-game win credit carry none.
 
 Monopoly cash, asset net worth, winnings and financial eligibility are not interchangeable. Deeds are not silently cashed out. The subsequent user-approved [holdings-based basket settlement](./BASKET-SETTLEMENT.md) uses final eligible net worth as proportional weights over the actual source-token pool, not guaranteed unlimited USD redemption. Its separate claims become available only after finalized escrow authorization/custody verification. No treasury mint or Bank top-up is invented.
 
@@ -53,7 +53,7 @@ Each game has its own reference rate, entry escrow, Bank allocation, net Bank ex
 
 The Monopoly Bank pays GO/cards and collects the payments the current game rules assign to it. Free Parking follows the existing rules. The new journal values all of those flows at the game's locked rate.
 
-The platform House is a separate financial counterparty. Only explicitly approved fees/realized settlement revenue may accrue to it; buying a deed or paying a Monopoly tax is **not automatically platform revenue**. A later reviewed financial journal must carry House obligations using the same game reference and apply the existing Bank/Mayor/Community/House revenue policy to actual eligible revenue, not virtual money. No additional withdrawal fee is charged.
+The platform House is a separate financial counterparty. Only explicitly approved fees/realized settlement revenue may accrue to it; buying a deed or paying a Monopoly tax is **not automatically platform revenue**. A later reviewed financial journal must carry House obligations using the same game reference and apply the existing Bank/Mayor/Community/House revenue policy to actual eligible revenue, not virtual money. The separate 0.3% payout fee is recorded on the withdrawal request, not charged to Monopoly money.
 
 ### Verify and settle, then release capacity
 
@@ -75,7 +75,7 @@ Live financial operation still requires the approved Bank wallet/mint/supply, re
 
 ## Follow-up product/fee requirements (recorded, not activated)
 
-The user clarified that the proposed **0.3% transaction fee** is intended for future marketplace activity and eligible player-to-player protocol transfers, not ordinary Monopoly cash payments, game entry or a new withdrawal charge. Of the collected fee: **20% returns to the Bank wallet, 20% funds project-token buybacks/burns, and 60% funds the team/business**. These are percentages of the fee, not of the full transaction value. Eligible event types, payer/base, atom-rounding and minimums still need specification before enabling collection. This proposal does not silently replace the existing allocations for other revenue sources.
+The user clarified that the **0.3% transaction fee** applies to marketplace activity, eligible player-to-player protocol transfers and real-money withdrawals, but not to ordinary Monopoly cash payments, game entry or the automatic in-game win credit. Of the collected fee: **20% returns to the Bank wallet, 20% funds project-token buybacks/burns, and 60% funds the team/business**. These are percentages of the fee, not of the full transaction value. Atom rounding is floor on the requested amount; minimums and the escrow sweep to the three destinations still need specification before enabling collection. This proposal does not silently replace the existing allocations for other revenue sources.
 
 Only the user's own approved SPL token would be bought and burned. The requested irregular timing should be implemented later as bounded randomized windows within explicit daily/weekly budgets—not an unbounded trading bot or promised price support. Require an approved mint, reviewed signer, liquid allowed routes, maximum slippage/price impact, spend ceilings, protected reserves, idempotent outbox operations and separate finalized swap/burn receipts. An unknown transaction outcome cannot be resent blindly; acquired tokens are not considered burned until the actual burn finalizes. No dates or budgets have been chosen and no automation is scheduled by this change.
 

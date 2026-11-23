@@ -39,9 +39,36 @@ Current market marks are an optional user-initiated read, limited to 20 assets p
 
 ## Fees: user clarification preserved
 
-Inspection found no 0.5% conversion-fee implementation. The user corrected that reference to the previously discussed **0.3%** transaction fee. Its agreed scope remains future marketplace / eligible peer protocol transfers, with 20% Bank, 20% project-token buyback/burn funding and 60% team/business. It is not silently applied to game entry, ordinary Monopoly payments or this settlement.
+Inspection found no 0.5% conversion-fee implementation. The user corrected that reference to the previously discussed **0.3%** transaction fee. Its scope is marketplace / eligible peer protocol transfers and real-money withdrawals, with 20% Bank, 20% project-token buyback/burn funding and 60% team/business. It is never applied to game entry or the automatic in-game win credit, and never to ordinary Monopoly payments.
 
-`holdings-basket-v1` records an explicit zero match-settlement fee and zero additional platform withdrawal fee. It does not create or change the separate marketplace fee, and performs no conversion/swap/buyback/burn. A later fee change needs versioned terms accepted before the game, not a retroactive deduction. Solana network costs remain distinct from platform fees.
+`holdings-basket-v1` records a zero match-settlement fee and a `payout-fee-v1`
+withdrawal fee of 30 bps. Settlement does not create or change the separate
+marketplace fee, and performs no conversion/swap/buyback/burn. A later rate
+change needs versioned terms accepted before the game, not a retroactive
+deduction. Solana network costs remain distinct from platform fees.
+
+**Entry is never charged a platform fee.** The accepted deposit is the exact
+USD entry converted at the locked price (`exactTokenAtoms`), with no bps
+deduction on the way in.
+
+**A win is credited to the in-game wallet in full.** Settlement allocations are
+recorded with `settlementBps: 0`; the winner can spend, stake or hold them
+inside the game before any real-money movement.
+
+**Payout fee: 0.3% (30 bps), version `payout-fee-v1`.** It applies to real-money
+exits — withdrawal to a verified wallet now, and marketplace/eligible peer
+protocol transfers when those exist — never to entry or the in-game credit. The
+agreed split is 20% Bank / 20% project-token buyback-burn / 60% team-business.
+The rate is fixed on the immutable withdrawal request (`fee_bps`, `fee_atoms`),
+the destination receives the net (`amount - fee`), the vault debits the gross,
+and the retained atoms stay in escrow until a reviewed sweep moves them to the
+split destinations. A different rate is a new version recorded before the game,
+never a retroactive deduction.
+
+The single-mint economy withdrawal path uses the same `payout-fee-v1` policy: the
+fee is fixed on the immutable request (`fee_bps`, `fee_atoms`), the wallet
+receives the net, and the request cannot be edited afterwards. It remains
+disabled with the other payment adapters until custody is reviewed.
 
 ## Settlement flow and atomicity
 
@@ -57,11 +84,11 @@ Inspection found no 0.5% conversion-fee implementation. The user corrected that 
 
 The existing authenticated economy account now includes a separate mixed-token wallet. It displays available SPL quantities, entry-rate USD attribution, optional current marks, reserved/withdrawn quantities and status history. Returned stake from a settled match is seasoned together with the profit; a deposit that never entered a settled match stays unseasoned.
 
-The user selects a supported token and exact decimal quantity. The server requires the real authenticated user, launch gate, currently approved classic SPL metadata and linked verified destination. A transaction takes a stable per-user lock, enforces request-ID payload consistency, locks eligible claims and reserves exact source-lot amounts. Concurrent requests cannot spend the same claim. A partial reserve rolls back if any later insert fails. Assets spanning incompatible escrow deployments require separately reviewed routing rather than an invented swap or signer.
+The user selects a supported token and exact decimal quantity. The server requires the real authenticated user, launch gate, currently approved classic SPL or transfer-inert Token-2022 metadata and linked verified destination. A transaction takes a stable per-user lock, enforces request-ID payload consistency, locks eligible claims and reserves exact source-lot amounts. Concurrent requests cannot spend the same claim. A partial reserve rolls back if any later insert fails. Assets spanning incompatible escrow deployments require separately reviewed routing rather than an invented swap or signer.
 
 The worker commits `dispatching` before calling the reviewed signer. Only that first transition submits. The adapter must enforce the operation ID and source entitlements **on chain**. `dispatching` or `submitted` operations reconcile by operation ID, including when the signature was lost. They are never blindly resent. Pending/unknown outcomes remain reserved. Only a reviewed, definitively terminal/non-executable failure releases a reservation.
 
-For confirmation, a program-specific decoder binds the operation ID and immutable allocation hash. Independently, finalized Helius transaction evidence must show the exact mint/decimals, exact source-vault debits and the full reserved amount credited to the verified destination. An underpayment, token fee deduction, wrong recipient, failed transaction, mismatched signature or changed operation cannot mark a withdrawal complete. Confirmed/failed requests and all allocation items are immutable; a confirmed claim cannot be spent again.
+For confirmation, a program-specific decoder binds the operation ID and immutable allocation hash. Independently, finalized Helius transaction evidence must show the exact mint/decimals, gross source-vault debits, net credited to the verified destination and the recorded fee credited to the canonical `["fee-vault", mint]` PDA with config-PDA authority. A gross/net difference alone is not proof of retained fees. Underpayment, diverted fees, wrong recipient, failed transactions, mismatched signatures or changed operations cannot complete a withdrawal. Confirmed/failed requests and all allocation items are immutable; a confirmed claim cannot be spent again.
 
 ## Reconciliation
 
@@ -81,3 +108,10 @@ Expected retained custody is accepted atoms minus independently confirmed distri
 - Browser checks must cover disabled controls and mobile/desktop layout; a signed-in live wallet/escrow payout remains untested until actual test access, approved mints, deployed program, independent verifier and custody/signing implementation are supplied.
 
 No real deposit, claim authorization, withdrawal, fee, burn, swap or funded Bank top-up was executed by this implementation.
+
+The escrow source now includes fee collection, fixed per-mint 20/20/60 sweep
+routes and permanent payout/sweep receipts, tested on a local validator for
+classic SPL and Token-2022. These instructions are not deployed or wired into
+the production basket signer. Per-withdrawal fees across multiple source lots
+need an adapter that preserves the aggregate immutable fee, rather than
+independently rounding each source chunk. See [ESCROW.md](./ESCROW.md).

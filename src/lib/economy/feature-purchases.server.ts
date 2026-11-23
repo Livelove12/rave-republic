@@ -52,7 +52,7 @@ export async function processFeaturePurchases(sql: Sql, adapters: AutomationAdap
       if (!order || order.status === "confirmed" || order.status === "failed") return null;
       const dispatch = order.status === "queued";
       if (dispatch) await s`update economy_feature_orders set status='dispatching',updated_at=${now} where id=${row.id}`;
-      return { dispatch, operation: { operationId: row.id, userId: order.user_id, amount: order.amount, destination: order.destination, signature: order.signature, featureId: order.feature_id, configurationVersion: order.configuration_version } };
+      return { dispatch, operation: { operationId: row.id, userId: order.user_id, amount: order.amount, feeAtoms: "0", destination: order.destination, signature: order.signature, featureId: order.feature_id, configurationVersion: order.configuration_version } };
     });
     if (!prepared) continue;
     const { operation } = prepared;

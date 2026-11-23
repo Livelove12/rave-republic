@@ -30,7 +30,9 @@
 //! than the one recorded at room creation.
 
 use anchor_lang::prelude::*;
-use anchor_spl::token::{self, CloseAccount, Mint, Token, TokenAccount, Transfer};
+use anchor_spl::token_interface::{CloseAccount, Mint, TokenAccount, TokenInterface, TransferChecked};
+mod exact_token;
+use exact_token as token;
 
 pub mod credit;
 pub use credit::*;
@@ -47,6 +49,25 @@ pub const ROOM_CLOSED: u8 = 2;
 pub const DEPOSIT_HELD: u8 = 0;
 pub const DEPOSIT_REFUNDED: u8 = 1;
 pub const DEPOSIT_SETTLED: u8 = 2;
+
+/// payout-fee-v1: floor(gross * 30 / 10_000), without u64 overflow.
+pub fn payout_fee(gross: u64) -> u64 {
+    ((gross as u128 * 30) / 10_000) as u64
+}
+
+#[cfg(test)]
+mod payout_tests {
+    use super::*;
+    #[test]
+    fn fee_rounding_and_u64_boundary() {
+        assert_eq!(payout_fee(0), 0);
+        assert_eq!(payout_fee(333), 0);
+        assert_eq!(payout_fee(334), 1);
+        assert_eq!(payout_fee(33_333), 99);
+        assert_eq!(payout_fee(10_000_000), 30_000);
+        assert_eq!(payout_fee(u64::MAX), 55_340_232_221_128_654);
+    }
+}
 
 #[program]
 pub mod rave_escrow {
@@ -68,8 +89,8 @@ pub mod rave_escrow {
         credit::credit_payout(ctx, operation_id, atoms)
     }
 
-    pub fn withdraw_game_wallet(ctx: Context<WithdrawGameWallet>, atoms: u64) -> Result<()> {
-        credit::withdraw_wallet(ctx, atoms)
+    pub fn withdraw_game_wallet(ctx: Context<WithdrawGameWallet>, operation_id: [u8; 16], atoms: u64) -> Result<()> {
+        credit::withdraw_wallet(ctx, operation_id, atoms)
     }
 
     pub fn open_game_overdraft(ctx: Context<OpenGameOverdraft>, operation_id: [u8; 16], principal: u64) -> Result<()> {
@@ -119,6 +140,7 @@ pub mod rave_escrow {
         );
         require!(!version.is_empty() && version.len() <= 32, EscrowError::InvalidVersion);
         require!(entry_atoms > 0, EscrowError::InvalidEntryAmount);
+        token::validate_mint(&ctx.accounts.mint.to_account_info())?;
 
         let room = &mut ctx.accounts.room;
         room.room_id = room_id;
@@ -148,6 +170,7 @@ pub mod rave_escrow {
     /// Open the room's vault token account. Authority is the room PDA, so no
     /// external key can move the funds.
     pub fn open_vault(ctx: Context<OpenVault>) -> Result<()> {
+        token::validate_mint(&ctx.accounts.mint.to_account_info())?;
         let room = &mut ctx.accounts.room;
         require!(room.state == ROOM_OPEN, EscrowError::RoomNotOpen);
         require!(room.vault == Pubkey::default(), EscrowError::VaultAlreadyOpen);
@@ -169,16 +192,18 @@ pub mod rave_escrow {
             require!(ctx.accounts.source.mint == room.mint, EscrowError::MintMismatch);
         }
 
-        token::transfer(
+        token::transfer_checked(
             CpiContext::new(
                 ctx.accounts.token_program.to_account_info(),
-                Transfer {
+                TransferChecked {
                     from: ctx.accounts.source.to_account_info(),
+                    mint: ctx.accounts.mint.to_account_info(),
                     to: ctx.accounts.vault.to_account_info(),
                     authority: ctx.accounts.player.to_account_info(),
                 },
             ),
             atoms,
+            ctx.accounts.mint.decimals,
         )?;
 
         let deposit = &mut ctx.accounts.deposit;
@@ -237,17 +262,19 @@ pub mod rave_escrow {
         let mint = ctx.accounts.room.mint;
         let room_bump = ctx.accounts.room.bump;
         let seeds: &[&[u8]] = &[b"room", room_id.as_bytes(), mint.as_ref(), &[room_bump]];
-        token::transfer(
+        token::transfer_checked(
             CpiContext::new_with_signer(
                 ctx.accounts.token_program.to_account_info(),
-                Transfer {
+                TransferChecked {
                     from: ctx.accounts.vault.to_account_info(),
+                    mint: ctx.accounts.mint.to_account_info(),
                     to: ctx.accounts.destination.to_account_info(),
                     authority: ctx.accounts.room.to_account_info(),
                 },
                 &[seeds],
             ),
             atoms,
+            ctx.accounts.mint.decimals,
         )?;
 
         let deposit = &mut ctx.accounts.deposit;
@@ -299,17 +326,19 @@ pub mod rave_escrow {
         let mint = ctx.accounts.room.mint;
         let room_bump = ctx.accounts.room.bump;
         let seeds: &[&[u8]] = &[b"room", room_id.as_bytes(), mint.as_ref(), &[room_bump]];
-        token::transfer(
+        token::transfer_checked(
             CpiContext::new_with_signer(
                 ctx.accounts.token_program.to_account_info(),
-                Transfer {
+                TransferChecked {
                     from: ctx.accounts.vault.to_account_info(),
+                    mint: ctx.accounts.mint.to_account_info(),
                     to: ctx.accounts.destination.to_account_info(),
                     authority: ctx.accounts.room.to_account_info(),
                 },
                 &[seeds],
             ),
             atoms,
+            ctx.accounts.mint.decimals,
         )?;
 
         let room = &mut ctx.accounts.room;
@@ -330,6 +359,177 @@ pub mod rave_escrow {
             destination: ctx.accounts.destination.key(),
             atoms,
             total_released: room.total_released,
+        });
+        Ok(())
+    }
+
+    /// Open the protocol fee vault for one mint. Fees retained by
+    /// `release_with_fee` land here; only `sweep_fees` can move them out.
+    pub fn open_fee_vault(ctx: Context<OpenFeeVault>) -> Result<()> {
+        token::validate_mint(&ctx.accounts.mint.to_account_info())?;
+        let routes = &mut ctx.accounts.fee_routes;
+        routes.mint = ctx.accounts.mint.key();
+        routes.bank = ctx.accounts.bank_destination.key();
+        routes.buyback = ctx.accounts.buyback_destination.key();
+        routes.team = ctx.accounts.team_destination.key();
+        routes.total_swept = 0;
+        routes.bump = ctx.bumps.fee_routes;
+        emit!(FeeVaultOpened {
+            mint: ctx.accounts.mint.key(),
+            fee_vault: ctx.accounts.fee_vault.key(),
+        });
+        Ok(())
+    }
+
+    /// Pay a real-money withdrawal: the destination receives the net amount and
+    /// the payout fee is moved to the protocol fee vault, so the room vault
+    /// debits the full gross. Only the settlement authority, only while locked.
+    pub fn release_with_fee(
+        ctx: Context<ReleaseWithFee>,
+        operation_id: [u8; 16],
+        gross: u64,
+    ) -> Result<()> {
+        let fee_atoms = payout_fee(gross);
+        let net_atoms = gross - fee_atoms;
+        require!(net_atoms > 0, EscrowError::InvalidEntryAmount);
+        let room_key = ctx.accounts.room.key();
+        require!(
+            ctx.accounts.room.state == ROOM_LOCKED,
+            EscrowError::RoomNotLocked
+        );
+        require!(
+            ctx.accounts.destination.mint == ctx.accounts.room.mint,
+            EscrowError::MintMismatch
+        );
+        require!(
+            ctx.accounts.fee_vault.mint == ctx.accounts.room.mint,
+            EscrowError::MintMismatch
+        );
+        require!(
+            ctx.accounts.destination.owner != room_key,
+            EscrowError::CustodyLoop
+        );
+
+        require_keys_neq!(ctx.accounts.destination.key(), ctx.accounts.fee_vault.key(), EscrowError::CustodyLoop);
+        let room_id = ctx.accounts.room.room_id.clone();
+        let mint = ctx.accounts.room.mint;
+        let room_bump = ctx.accounts.room.bump;
+        let seeds: &[&[u8]] = &[b"room", room_id.as_bytes(), mint.as_ref(), &[room_bump]];
+        token::transfer_checked(
+            CpiContext::new_with_signer(
+                ctx.accounts.token_program.to_account_info(),
+                TransferChecked {
+                    from: ctx.accounts.vault.to_account_info(),
+                    mint: ctx.accounts.mint.to_account_info(),
+                    to: ctx.accounts.destination.to_account_info(),
+                    authority: ctx.accounts.room.to_account_info(),
+                },
+                &[seeds],
+            ),
+            net_atoms,
+            ctx.accounts.mint.decimals,
+        )?;
+        if fee_atoms > 0 {
+            token::transfer_checked(
+                CpiContext::new_with_signer(
+                    ctx.accounts.token_program.to_account_info(),
+                    TransferChecked {
+                        from: ctx.accounts.vault.to_account_info(),
+                        mint: ctx.accounts.mint.to_account_info(),
+                        to: ctx.accounts.fee_vault.to_account_info(),
+                        authority: ctx.accounts.room.to_account_info(),
+                    },
+                    &[seeds],
+                ),
+                fee_atoms,
+                ctx.accounts.mint.decimals,
+            )?;
+        }
+
+        let room = &mut ctx.accounts.room;
+        room.total_released = room
+            .total_released
+            .checked_add(gross)
+            .ok_or(EscrowError::MathOverflow)?;
+        require!(
+            room.total_released
+                .checked_add(room.total_refunded)
+                .ok_or(EscrowError::MathOverflow)?
+                <= room.total_deposited,
+            EscrowError::AccountingOverflow
+        );
+
+        ctx.accounts.receipt.set_inner(PayoutReceipt {
+            source: room_key, destination: ctx.accounts.destination.key(), mint,
+            operation_id, gross, fee_atoms,
+        });
+        emit!(ReleasedWithFee {
+            room: room_key,
+            operation_id,
+            destination: ctx.accounts.destination.key(),
+            fee_vault: ctx.accounts.fee_vault.key(),
+            net_atoms,
+            fee_atoms,
+            total_released: room.total_released,
+        });
+        Ok(())
+    }
+
+    /// Move accrued payout fees out of the fee vault with the agreed split:
+    /// 20% Bank, 20% project-token buyback/burn funding, 60% team/business.
+    /// Bank and buyback shares floor to whole atoms; team receives the remainder.
+    pub fn sweep_fees(ctx: Context<SweepFees>, operation_id: [u8; 16], atoms: u64) -> Result<()> {
+        require!(atoms > 0, EscrowError::InvalidEntryAmount);
+        require!(
+            ctx.accounts.fee_vault.amount >= atoms,
+            EscrowError::InsufficientFees
+        );
+        let previous = ctx.accounts.fee_routes.total_swept;
+        let total = previous.checked_add(atoms).ok_or(EscrowError::MathOverflow)?;
+        let bank = atoms / 5;
+        let buyback = bank;
+        let team = atoms
+            .checked_sub(bank)
+            .and_then(|rest| rest.checked_sub(buyback))
+            .ok_or(EscrowError::MathOverflow)?;
+
+        let config_bump = [ctx.accounts.config.bump];
+        let seeds: &[&[u8]] = &[b"config", &config_bump];
+        for (destination, amount) in [
+            (ctx.accounts.bank_destination.to_account_info(), bank),
+            (ctx.accounts.buyback_destination.to_account_info(), buyback),
+            (ctx.accounts.team_destination.to_account_info(), team),
+        ] {
+            if amount > 0 {
+                token::transfer_checked(
+                    CpiContext::new_with_signer(
+                        ctx.accounts.token_program.to_account_info(),
+                        TransferChecked {
+                            from: ctx.accounts.fee_vault.to_account_info(),
+                            mint: ctx.accounts.mint.to_account_info(),
+                            to: destination,
+                            authority: ctx.accounts.config.to_account_info(),
+                        },
+                        &[seeds],
+                    ),
+                    amount,
+                    ctx.accounts.mint.decimals,
+                )?;
+            }
+        }
+
+        ctx.accounts.fee_routes.total_swept = total;
+        ctx.accounts.receipt.set_inner(FeeSweepReceipt {
+            mint: ctx.accounts.mint.key(), operation_id, atoms, bank, buyback, team,
+        });
+        emit!(FeesSwept {
+            mint: ctx.accounts.mint.key(),
+            operation_id,
+            fee_vault: ctx.accounts.fee_vault.key(),
+            atoms,
+            bank,
+            buyback,
+            team,
         });
         Ok(())
     }
@@ -446,7 +646,7 @@ pub struct CreateRoom<'info> {
     pub creator: Signer<'info>,
     #[account(mut, seeds = [b"config"], bump = config.bump)]
     pub config: Account<'info, Config>,
-    pub mint: Box<Account<'info, Mint>>,
+    pub mint: Box<InterfaceAccount<'info, Mint>>,
     #[account(
         init,
         payer = creator,
@@ -471,17 +671,18 @@ pub struct OpenVault<'info> {
     )]
     pub room: Box<Account<'info, Room>>,
     #[account(constraint = mint.key() == room.mint @ EscrowError::MintMismatch)]
-    pub mint: Box<Account<'info, Mint>>,
+    pub mint: Box<InterfaceAccount<'info, Mint>>,
     #[account(
         init,
         payer = creator,
         seeds = [b"vault", room.key().as_ref()],
         bump,
         token::mint = mint,
-        token::authority = room
+        token::authority = room,
+        token::token_program = token_program
     )]
-    pub vault: Box<Account<'info, TokenAccount>>,
-    pub token_program: Program<'info, Token>,
+    pub vault: Box<InterfaceAccount<'info, TokenAccount>>,
+    pub token_program: Interface<'info, TokenInterface>,
     pub system_program: Program<'info, System>,
 }
 
@@ -498,14 +699,16 @@ pub struct DepositFunds<'info> {
         bump = room.bump
     )]
     pub room: Box<Account<'info, Room>>,
+    #[account(constraint = mint.key() == room.mint @ EscrowError::MintMismatch)]
+    pub mint: Box<InterfaceAccount<'info, Mint>>,
     #[account(mut, seeds = [b"vault", room.key().as_ref()], bump = room.vault_bump)]
-    pub vault: Box<Account<'info, TokenAccount>>,
+    pub vault: Box<InterfaceAccount<'info, TokenAccount>>,
     #[account(
         mut,
         constraint = source.owner == player.key() @ EscrowError::OwnerMismatch,
         constraint = source.mint == room.mint @ EscrowError::MintMismatch
     )]
-    pub source: Box<Account<'info, TokenAccount>>,
+    pub source: Box<InterfaceAccount<'info, TokenAccount>>,
     #[account(
         init,
         payer = player,
@@ -514,7 +717,7 @@ pub struct DepositFunds<'info> {
         bump
     )]
     pub deposit: Box<Account<'info, Deposit>>,
-    pub token_program: Program<'info, Token>,
+    pub token_program: Interface<'info, TokenInterface>,
     pub system_program: Program<'info, System>,
 }
 
@@ -531,8 +734,10 @@ pub struct RefundDeposit<'info> {
         bump = room.bump
     )]
     pub room: Box<Account<'info, Room>>,
+    #[account(constraint = mint.key() == room.mint @ EscrowError::MintMismatch)]
+    pub mint: Box<InterfaceAccount<'info, Mint>>,
     #[account(mut, seeds = [b"vault", room.key().as_ref()], bump = room.vault_bump)]
-    pub vault: Box<Account<'info, TokenAccount>>,
+    pub vault: Box<InterfaceAccount<'info, TokenAccount>>,
     /// CHECK: constrained against the deposit record below.
     pub player: UncheckedAccount<'info>,
     #[account(
@@ -547,8 +752,8 @@ pub struct RefundDeposit<'info> {
         constraint = destination.mint == room.mint @ EscrowError::MintMismatch,
         constraint = destination.owner == player.key() @ EscrowError::OwnerMismatch
     )]
-    pub destination: Box<Account<'info, TokenAccount>>,
-    pub token_program: Program<'info, Token>,
+    pub destination: Box<InterfaceAccount<'info, TokenAccount>>,
+    pub token_program: Interface<'info, TokenInterface>,
 }
 
 #[derive(Accounts)]
@@ -575,11 +780,155 @@ pub struct Release<'info> {
         bump = room.bump
     )]
     pub room: Box<Account<'info, Room>>,
+    #[account(constraint = mint.key() == room.mint @ EscrowError::MintMismatch)]
+    pub mint: Box<InterfaceAccount<'info, Mint>>,
     #[account(mut, seeds = [b"vault", room.key().as_ref()], bump = room.vault_bump)]
-    pub vault: Box<Account<'info, TokenAccount>>,
+    pub vault: Box<InterfaceAccount<'info, TokenAccount>>,
     #[account(mut)]
-    pub destination: Box<Account<'info, TokenAccount>>,
-    pub token_program: Program<'info, Token>,
+    pub destination: Box<InterfaceAccount<'info, TokenAccount>>,
+    pub token_program: Interface<'info, TokenInterface>,
+}
+
+#[derive(Accounts)]
+pub struct OpenFeeVault<'info> {
+    #[account(mut)]
+    pub admin: Signer<'info>,
+    #[account(seeds = [b"config"], bump = config.bump, has_one = admin @ EscrowError::Unauthorized)]
+    pub config: Account<'info, Config>,
+    pub mint: Box<InterfaceAccount<'info, Mint>>,
+    #[account(init, payer=admin, space=8+FeeRoutes::INIT_SPACE, seeds=[b"fee-routes", mint.key().as_ref()], bump)]
+    pub fee_routes: Box<Account<'info, FeeRoutes>>,
+    #[account(token::mint=mint, token::token_program=token_program, constraint=bank_destination.owner != config.key() @ EscrowError::CustodyLoop)]
+    pub bank_destination: Box<InterfaceAccount<'info, TokenAccount>>,
+    #[account(token::mint=mint, token::token_program=token_program,
+        constraint=buyback_destination.owner != config.key() @ EscrowError::CustodyLoop,
+        constraint=buyback_destination.key() != bank_destination.key() @ EscrowError::DuplicateFeeDestination)]
+    pub buyback_destination: Box<InterfaceAccount<'info, TokenAccount>>,
+    #[account(token::mint=mint, token::token_program=token_program,
+        constraint=team_destination.owner != config.key() @ EscrowError::CustodyLoop,
+        constraint=team_destination.key() != bank_destination.key() @ EscrowError::DuplicateFeeDestination,
+        constraint=team_destination.key() != buyback_destination.key() @ EscrowError::DuplicateFeeDestination)]
+    pub team_destination: Box<InterfaceAccount<'info, TokenAccount>>,
+    #[account(
+        init,
+        payer = admin,
+        seeds = [b"fee-vault", mint.key().as_ref()],
+        bump,
+        token::mint = mint,
+        token::authority = config,
+        token::token_program = token_program
+    )]
+    pub fee_vault: Box<InterfaceAccount<'info, TokenAccount>>,
+    pub token_program: Interface<'info, TokenInterface>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+#[instruction(operation_id: [u8; 16])]
+pub struct ReleaseWithFee<'info> {
+    #[account(mut)]
+    pub admin: Signer<'info>,
+    #[account(mut, seeds = [b"config"], bump = config.bump, has_one = admin @ EscrowError::Unauthorized)]
+    pub config: Account<'info, Config>,
+    #[account(
+        mut,
+        seeds = [b"room", room.room_id.as_bytes(), room.mint.as_ref()],
+        bump = room.bump
+    )]
+    pub room: Box<Account<'info, Room>>,
+    #[account(constraint = mint.key() == room.mint @ EscrowError::MintMismatch)]
+    pub mint: Box<InterfaceAccount<'info, Mint>>,
+    #[account(mut, seeds = [b"vault", room.key().as_ref()], bump = room.vault_bump)]
+    pub vault: Box<InterfaceAccount<'info, TokenAccount>>,
+    #[account(
+        mut,
+        constraint = destination.mint == room.mint @ EscrowError::MintMismatch,
+        constraint = destination.owner != room.key() @ EscrowError::CustodyLoop
+    )]
+    pub destination: Box<InterfaceAccount<'info, TokenAccount>>,
+    #[account(
+        mut,
+        seeds = [b"fee-vault", room.mint.as_ref()],
+        bump,
+        token::mint = room.mint,
+        token::authority = config
+    )]
+    pub fee_vault: Box<InterfaceAccount<'info, TokenAccount>>,
+    #[account(init, payer=admin, space=8+PayoutReceipt::INIT_SPACE, seeds=[b"payout", room.key().as_ref(), operation_id.as_ref()], bump)]
+    pub receipt: Box<Account<'info, PayoutReceipt>>,
+    pub token_program: Interface<'info, TokenInterface>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+#[instruction(operation_id: [u8; 16])]
+pub struct SweepFees<'info> {
+    #[account(mut)]
+    pub admin: Signer<'info>,
+    #[account(seeds = [b"config"], bump = config.bump, has_one = admin @ EscrowError::Unauthorized)]
+    pub config: Account<'info, Config>,
+    #[account(constraint = mint.key() == fee_vault.mint @ EscrowError::MintMismatch)]
+    pub mint: Box<InterfaceAccount<'info, Mint>>,
+    #[account(
+        mut,
+        seeds = [b"fee-vault", mint.key().as_ref()],
+        bump,
+        token::mint = mint,
+        token::authority = config
+    )]
+    pub fee_vault: Box<InterfaceAccount<'info, TokenAccount>>,
+    #[account(mut, seeds=[b"fee-routes", mint.key().as_ref()], bump=fee_routes.bump, has_one=mint)]
+    pub fee_routes: Box<Account<'info, FeeRoutes>>,
+    #[account(
+        mut,
+        address = fee_routes.bank,
+        constraint = bank_destination.mint == mint.key() @ EscrowError::MintMismatch,
+        constraint = bank_destination.key() != fee_vault.key() @ EscrowError::DuplicateFeeDestination
+    )]
+    pub bank_destination: Box<InterfaceAccount<'info, TokenAccount>>,
+    #[account(
+        mut,
+        address = fee_routes.buyback,
+        constraint = buyback_destination.mint == mint.key() @ EscrowError::MintMismatch,
+        constraint = buyback_destination.key() != fee_vault.key() @ EscrowError::DuplicateFeeDestination,
+        constraint = buyback_destination.key() != bank_destination.key() @ EscrowError::DuplicateFeeDestination
+    )]
+    pub buyback_destination: Box<InterfaceAccount<'info, TokenAccount>>,
+    #[account(
+        mut,
+        address = fee_routes.team,
+        constraint = team_destination.mint == mint.key() @ EscrowError::MintMismatch,
+        constraint = team_destination.key() != fee_vault.key() @ EscrowError::DuplicateFeeDestination,
+        constraint = team_destination.key() != bank_destination.key() @ EscrowError::DuplicateFeeDestination,
+        constraint = team_destination.key() != buyback_destination.key() @ EscrowError::DuplicateFeeDestination
+    )]
+    pub team_destination: Box<InterfaceAccount<'info, TokenAccount>>,
+    #[account(init, payer=admin, space=8+FeeSweepReceipt::INIT_SPACE, seeds=[b"fee-sweep", mint.key().as_ref(), operation_id.as_ref()], bump)]
+    pub receipt: Box<Account<'info, FeeSweepReceipt>>,
+    pub token_program: Interface<'info, TokenInterface>,
+    pub system_program: Program<'info, System>,
+}
+
+#[account]
+#[derive(InitSpace)]
+pub struct FeeRoutes {
+    pub mint: Pubkey, pub bank: Pubkey, pub buyback: Pubkey, pub team: Pubkey,
+    pub total_swept: u64, pub bump: u8,
+}
+
+/// Never closed: a replay remains rejected even after a room has closed.
+#[account]
+#[derive(InitSpace)]
+pub struct PayoutReceipt {
+    pub source: Pubkey, pub destination: Pubkey, pub mint: Pubkey,
+    pub operation_id: [u8; 16], pub gross: u64, pub fee_atoms: u64,
+}
+
+#[account]
+#[derive(InitSpace)]
+pub struct FeeSweepReceipt {
+    pub mint: Pubkey, pub operation_id: [u8; 16], pub atoms: u64,
+    pub bank: u64, pub buyback: u64, pub team: u64,
 }
 
 #[derive(Accounts)]
@@ -615,8 +964,8 @@ pub struct CloseRoom<'info> {
     )]
     pub room: Box<Account<'info, Room>>,
     #[account(mut, seeds = [b"vault", room.key().as_ref()], bump = room.vault_bump)]
-    pub vault: Box<Account<'info, TokenAccount>>,
-    pub token_program: Program<'info, Token>,
+    pub vault: Box<InterfaceAccount<'info, TokenAccount>>,
+    pub token_program: Interface<'info, TokenInterface>,
 }
 
 #[event]
@@ -655,6 +1004,34 @@ pub struct Released {
     pub destination: Pubkey,
     pub atoms: u64,
     pub total_released: u64,
+}
+
+#[event]
+pub struct FeeVaultOpened {
+    pub mint: Pubkey,
+    pub fee_vault: Pubkey,
+}
+
+#[event]
+pub struct ReleasedWithFee {
+    pub room: Pubkey,
+    pub operation_id: [u8; 16],
+    pub destination: Pubkey,
+    pub fee_vault: Pubkey,
+    pub net_atoms: u64,
+    pub fee_atoms: u64,
+    pub total_released: u64,
+}
+
+#[event]
+pub struct FeesSwept {
+    pub mint: Pubkey,
+    pub operation_id: [u8; 16],
+    pub fee_vault: Pubkey,
+    pub atoms: u64,
+    pub bank: u64,
+    pub buyback: u64,
+    pub team: u64,
 }
 
 #[event]
@@ -711,4 +1088,12 @@ pub enum EscrowError {
     MathOverflow,
     #[msg("Destination cannot be the vault owner")]
     CustodyLoop,
+    #[msg("Fee vault does not hold enough accrued fees")]
+    InsufficientFees,
+    #[msg("Fee destinations must be distinct and must not be the fee vault")]
+    DuplicateFeeDestination,
+    #[msg("Token program does not match the mint/account owner")]
+    TokenProgramMismatch,
+    #[msg("Token extension is not approved for exact-amount custody")]
+    UnsupportedTokenExtension,
 }

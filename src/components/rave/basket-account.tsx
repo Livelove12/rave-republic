@@ -59,10 +59,11 @@ export function BasketAccount({ account, verifiedWallet, enabled, onRefresh }: {
           onChange={event => { setAmount(event.target.value); setRequestId(null); }} />
       </label>
       <button type="button" className="classic-btn mt-3" disabled={busy || !enabled || !verifiedWallet || !asset || !atoms || BigInt(atoms) > BigInt(asset.availableAtoms)} onClick={() => void withdraw()}>Withdraw selected SPL token</button>
+      {asset && atoms ? <p aria-live="polite">You receive <strong>{formatUnits(BigInt(atoms) - (BigInt(atoms) * BigInt(account.platformWithdrawalFeeBps) / 10_000n), asset.decimals)} {asset.symbol}</strong> after the {account.platformWithdrawalFeeBps / 100}% payout fee ({formatUnits(BigInt(atoms) * BigInt(account.platformWithdrawalFeeBps) / 10_000n, asset.decimals)} {asset.symbol}).</p> : null}
     </>}
-    <p>Additional platform withdrawal fee: <strong>$0.00</strong>. Network costs are separate. {!enabled ? "Real payouts remain disabled until the reviewed escrow verifier and signer are configured." : "Withdrawals go only to your verified linked Solana wallet."}</p>
+    <p>Payout fee: <strong>{(account.platformWithdrawalFeeBps / 100).toFixed(2)}%</strong>, taken only when value leaves for a real-money wallet. Entering a wager is free and a win is credited to your in-game wallet in full. Network costs are separate. {!enabled ? "Real payouts remain disabled until the reviewed escrow verifier and signer are configured." : "Withdrawals go only to your verified linked Solana wallet."}</p>
     <h4>Mixed-token withdrawal history</h4>
-    {!account.withdrawals.length ? <p>No mixed-token withdrawals.</p> : <ul>{account.withdrawals.map(w => <li className="break-words" key={w.id}>{formatUnits(BigInt(w.amount), w.decimals)} · {w.mint} · {w.status}{w.signature ? ` · ${w.signature}` : ""}</li>)}</ul>}
+    {!account.withdrawals.length ? <p>No mixed-token withdrawals.</p> : <ul>{account.withdrawals.map(w => <li className="break-words" key={w.id}>{formatUnits(BigInt(w.amount), w.decimals)} requested · {formatUnits(BigInt(w.netAtoms), w.decimals)} net · fee {formatUnits(BigInt(w.feeAtoms), w.decimals)} · {w.mint} · {w.status}{w.signature ? ` · ${w.signature}` : ""}</li>)}</ul>}
     {error ? <p role="alert" className="economy-error">{error}</p> : null}
   </section>;
 }

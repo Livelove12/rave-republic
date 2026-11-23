@@ -12,3 +12,4 @@ attachments
 
 # local devnet secrets and keypairs
 .keys/
+.env*

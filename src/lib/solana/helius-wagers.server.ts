@@ -2,6 +2,13 @@ import { isSolanaAddress, type SolanaNetwork } from "./network.ts";
 import { integer } from "../economy/wager-values.ts";
 
 export const SPL_TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+export const TOKEN_2022_PROGRAM = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+export const SUPPORTED_TOKEN_PROGRAMS = [SPL_TOKEN_PROGRAM, TOKEN_2022_PROGRAM] as const;
+export type TokenProgramId = (typeof SUPPORTED_TOKEN_PROGRAMS)[number];
+/** Token-2022 is accepted only for extension-free mints; see docs/ACCEPTED-TOKENS.md. */
+export function isSupportedTokenProgram(value: unknown): value is TokenProgramId {
+  return typeof value === "string" && (SUPPORTED_TOKEN_PROGRAMS as readonly string[]).includes(value);
+}
 const GENESIS = { "mainnet-beta": "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d", devnet: "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG" };
 export type WagerRpc = <T>(method: string, params: unknown[]) => Promise<T>;
 export function heliusWagerRpc(network: SolanaNetwork, options: { apiKey?: string; fetcher?: typeof fetch } = {}): WagerRpc {
@@ -22,12 +29,15 @@ export function heliusWagerRpc(network: SolanaNetwork, options: { apiKey?: strin
 export async function verifyWagerNetwork(rpc: WagerRpc, network: SolanaNetwork): Promise<void> {
   if (await rpc<string>("getGenesisHash", []) !== GENESIS[network]) throw new Error("Wager network mismatch");
 }
-export async function verifyWagerMint(rpc: WagerRpc, mint: string, decimals: number): Promise<void> {
+export async function verifyWagerMint(rpc: WagerRpc, mint: string, decimals: number, tokenProgram?: string): Promise<TokenProgramId> {
   if (!isSolanaAddress(mint)) throw new Error("Invalid approved mint");
+  if (tokenProgram !== undefined && !isSupportedTokenProgram(tokenProgram)) throw new Error("Unsupported token program");
   const result = await rpc<{ value: { owner: string; data: { parsed: { type: string; info: { decimals: number; isInitialized: boolean } } } } | null }>(
     "getAccountInfo", [mint, { encoding: "jsonParsed", commitment: "finalized" }]);
-  if (!result.value || result.value.owner !== SPL_TOKEN_PROGRAM || result.value.data.parsed.type !== "mint"
-    || !result.value.data.parsed.info.isInitialized || result.value.data.parsed.info.decimals !== decimals) throw new Error("Approved mint/program/decimals mismatch");
+  if (!result.value || !isSupportedTokenProgram(result.value.owner) || result.value.data.parsed.type !== "mint"
+    || !result.value.data.parsed.info.isInitialized || result.value.data.parsed.info.decimals !== decimals
+    || (tokenProgram !== undefined && result.value.owner !== tokenProgram)) throw new Error("Approved mint/program/decimals mismatch");
+  return result.value.owner;
 }
 export function isWagerSignature(signature: string): boolean {
   if (typeof signature !== "string" || !/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(signature)) return false;
@@ -42,6 +52,8 @@ export interface SplDepositExpectation {
   network: SolanaNetwork; mint: string; decimals: number; atoms: string; wallet: string;
   sourceTokenAccount: string; vaultTokenAccount: string; vaultOwner: string;
   signature: string; issuedAt: number; expiresAt: number;
+  /** When supplied, the mint must be owned by exactly this token program. */
+  tokenProgram?: string;
 }
 /** Additional chain evidence for the reviewed escrow decoder, NOT a replacement
  * for it. A plain SPL transfer, memo or balance change is not an escrow receipt. */
@@ -49,7 +61,7 @@ export async function verifyFinalizedSplMovement(rpc: WagerRpc, expected: SplDep
   if (!isWagerSignature(expected.signature) || ![expected.wallet, expected.sourceTokenAccount, expected.vaultTokenAccount, expected.vaultOwner].every(isSolanaAddress)) throw new Error("Invalid deposit identity");
   if (expected.sourceTokenAccount === expected.vaultTokenAccount || expected.wallet === expected.vaultOwner) throw new Error("Invalid escrow custody");
   await verifyWagerNetwork(rpc, expected.network);
-  await verifyWagerMint(rpc, expected.mint, expected.decimals);
+  await verifyWagerMint(rpc, expected.mint, expected.decimals, expected.tokenProgram);
   type Balance = { accountIndex: number; mint: string; owner: string; uiTokenAmount: { amount: string; decimals: number } };
   const tx = await rpc<{
     slot: number; blockTime: number | null;

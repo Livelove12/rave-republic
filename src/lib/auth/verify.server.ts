@@ -65,8 +65,13 @@ export async function getSessionUser(
     headers = new Headers(request.headers);
     headers.set("Authorization", `Bearer ${bearerToken}`);
   }
-  const session = await auth.api.getSession({ headers });
+  // Protected application operations must observe revocation immediately, not
+  // continue authorizing with a five-minute signed cookie cache.
+  const session = await auth.api.getSession({ headers, query: { disableCookieCache: true } });
   if (!session?.user) return null;
+  const { getSql } = await import("../db");
+  const [player] = await (await getSql()).query<{ status: string }>("SELECT status FROM player_accounts WHERE player_id=$1", [session.user.id]);
+  if (!player || player.status !== "active") return null;
   return { id: session.user.id, email: session.user.email ?? null };
 }
 

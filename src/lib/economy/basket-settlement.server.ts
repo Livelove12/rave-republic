@@ -2,10 +2,10 @@ import { createHash, randomUUID } from "node:crypto";
 import type { Sql } from "../db.ts";
 import type { GameState } from "../game/types.ts";
 import { gameplayBalances, sameBalances } from "./game-currency.ts";
-import { planBasketSettlement, type BasketLot, type BasketPlan } from "./basket-settlement.ts";
+import { planBasketSettlement, PAYOUT_FEE, type BasketLot, type BasketPlan } from "./basket-settlement.ts";
 import { integer, positive } from "./wager-values.ts";
 import { isSolanaAddress, type SolanaNetwork } from "../solana/network.ts";
-import { isWagerSignature, SPL_TOKEN_PROGRAM, type WagerRpc } from "../solana/helius-wagers.server.ts";
+import { isWagerSignature, isSupportedTokenProgram, type WagerRpc } from "../solana/helius-wagers.server.ts";
 import { verifyBasketCustody, verifyBasketWithdrawalMovement } from "../solana/helius-baskets.server.ts";
 import type { WagerPrice } from "../solana/wager-prices.server.ts";
 
@@ -25,7 +25,7 @@ export interface BasketSettlementProof {
 }
 export interface BasketWithdrawalOperation {
   operationId: string; userId: string; network: SolanaNetwork; mint: string; decimals: number;
-  amount: string; destination: string; escrowProgram: string; signature: string | null;
+  amount: string; feeAtoms: string; destination: string; escrowProgram: string; signature: string | null;
   items: Array<{ depositId: string; matchId: string; planHash: string; atoms: string; vaultTokenAccount: string; vaultOwner: string }>;
 }
 export type BasketWithdrawalConfirmation =
@@ -123,15 +123,20 @@ export async function reserveBasketWithdrawal(sql: Sql, userId: string, input: {
   const [wallet] = await sql.query("SELECT 1 FROM verified_wallets WHERE user_id=$1 AND pubkey=$2 FOR SHARE", [userId, input.destination]);
   if (!wallet) throw new Error("Verified linked withdrawal wallet required");
   const [supported] = await sql.query<{ decimals: number; token_program: string }>("SELECT decimals,token_program FROM wager_supported_tokens WHERE network=$1 AND mint=$2 AND approved=true FOR SHARE", [input.network, input.mint]);
-  if (!supported || supported.token_program !== SPL_TOKEN_PROGRAM) throw new Error("Unsupported withdrawal asset");
+  if (!supported || !isSupportedTokenProgram(supported.token_program)) throw new Error("Unsupported withdrawal asset");
   const lots = await sql.query<{ deposit_id: string; available: string; decimals: number; escrow_program: string }>(`SELECT e.deposit_id::text,d.decimals,t.escrow_program,
     (e.atoms-coalesce((SELECT sum(i.atoms) FROM basket_withdrawal_items i JOIN basket_withdrawals w ON w.id=i.withdrawal_id
      WHERE i.deposit_id=e.deposit_id AND i.user_id=e.user_id AND w.status<>'failed'),0))::text AS available
     FROM basket_entitlements e JOIN wager_deposits d ON d.id=e.deposit_id JOIN room_wager_terms t ON t.room_id=d.room_id WHERE e.user_id=$1 AND d.network=$2 AND d.mint=$3 ORDER BY e.deposit_id FOR UPDATE OF e`, [userId, input.network, input.mint]);
   if (new Set(lots.filter(l => integer(l.available) > 0n).map(l => l.escrow_program)).size > 1) throw new Error("Different escrow deployments require separately reviewed withdrawal routing");
   if (lots.some(l => l.decimals !== supported.decimals) || lots.reduce((sum, l) => sum + integer(l.available), 0n) < positive(input.amount)) throw new Error("Insufficient eligible asset balance");
+  // Entry is free; a win is credited to the in-game wallet in full. The payout
+  // fee is charged only when value leaves for a real-money destination, and it
+  // is fixed on the immutable request so a later rate change cannot alter it.
+  const fee = positive(input.amount) * BigInt(PAYOUT_FEE.withdrawalBps) / 10_000n;
+  if (fee >= positive(input.amount)) throw new Error("Withdrawal is too small to cover the payout fee");
   const id = randomUUID();
-  await sql.query("INSERT INTO basket_withdrawals(id,user_id,request_id,network,mint,decimals,amount,destination,status,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'queued',$9,$9)", [id, userId, input.requestId, input.network, input.mint, supported.decimals, input.amount, input.destination, now]);
+  await sql.query("INSERT INTO basket_withdrawals(id,user_id,request_id,network,mint,decimals,amount,destination,status,created_at,updated_at,fee_bps,fee_atoms) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'queued',$9,$9,$10,$11)", [id, userId, input.requestId, input.network, input.mint, supported.decimals, input.amount, input.destination, now, PAYOUT_FEE.withdrawalBps, fee.toString()]);
   let remaining = positive(input.amount);
   for (const lot of lots) {
     const atoms = remaining < integer(lot.available) ? remaining : integer(lot.available);
@@ -149,8 +154,10 @@ async function withdrawalOperation(sql: Sql, id: string): Promise<BasketWithdraw
     FROM basket_withdrawal_items i JOIN basket_pool_lots l ON l.deposit_id=i.deposit_id JOIN basket_settlement_plans p ON p.match_id=l.match_id
     JOIN wager_deposits d ON d.id=i.deposit_id JOIN room_wager_terms t ON t.room_id=d.room_id WHERE i.withdrawal_id=$1 ORDER BY i.deposit_id`, [id]);
   if (!row || !items.length || items.some(i => i.escrow_program !== items[0].escrow_program) || items.reduce((sum, i) => sum + integer(i.atoms), 0n) !== positive(row.amount)) throw new Error("Invalid withdrawal allocation");
+  const fee = integer(row.fee_atoms);
+  if (fee < 0n || fee >= positive(row.amount)) throw new Error("Invalid payout fee");
   return { operationId: id, userId: row.user_id, network: row.network, mint: row.mint, decimals: row.decimals, amount: row.amount, destination: row.destination,
-    signature: row.signature, escrowProgram: items[0].escrow_program, items: items.map(({ escrow_program: _, ...item }) => item) };
+    feeAtoms: row.fee_atoms, signature: row.signature, escrowProgram: items[0].escrow_program, items: items.map(({ escrow_program: _, ...item }) => item) };
 }
 
 export async function runBasketAutomation(sql: Sql, adapter: BasketAdapters, now: number): Promise<{ confirmed: number; pending: number }> {
@@ -194,7 +201,7 @@ export async function runBasketAutomation(sql: Sql, adapter: BasketAdapters, now
       if (confirmation.status === "confirmed") {
         if (confirmation.source !== "solana-basket-escrow" || confirmation.finalized !== true || confirmation.operationHash !== withdrawalOperationHash(op) || (op.signature !== null && op.signature !== confirmation.signature)) throw new Error("Withdrawal authorization mismatch");
         await verifyBasketWithdrawalMovement(adapter.rpc, { network: op.network, signature: confirmation.signature, slot: confirmation.slot, program: op.escrowProgram,
-          mint: op.mint, decimals: op.decimals, amount: op.amount, destination: op.destination,
+          mint: op.mint, decimals: op.decimals, amount: op.amount, feeAtoms: op.feeAtoms, destination: op.destination,
           vaults: op.items.map(i => ({ account: i.vaultTokenAccount, owner: i.vaultOwner, atoms: i.atoms })) });
       } else if (confirmation.terminal !== true) throw new Error("Withdrawal failure is not terminal");
       const changed = await adapter.transaction(async tx => {

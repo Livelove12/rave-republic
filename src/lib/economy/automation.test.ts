@@ -238,6 +238,7 @@ async function setup() {
   await db.exec(await readFile(new URL("../../../migrations/0016_game_wallet_overdraft.sql", import.meta.url), "utf8"));
   await db.exec(await readFile(new URL("../../../migrations/0017_active_card_rewards.sql", import.meta.url), "utf8"));
   await db.exec(await readFile(new URL("../../../migrations/0018_overdraft_funding.sql", import.meta.url), "utf8"));
+  await db.exec(await readFile(new URL("../../../migrations/0020_economy_withdrawal_fee.sql", import.meta.url), "utf8"));
   await db.exec("create table verified_wallets(user_id text primary key,pubkey text unique);");
   const sql = sqlFor(db);
   const transaction: NonNullable<AutomationAdapters["transaction"]> = (work) =>
@@ -347,6 +348,12 @@ test("withdrawal reservation, payload idempotency, verified destination and fina
     );
     const first = await tx((s) => requestWithdrawal(s, "alice", input, 2));
     assert.deepEqual(await tx((s) => requestWithdrawal(s, "alice", input, 3)), first);
+    const queued = (await readEconomyAccount(sql, "alice")).withdrawals[0]!;
+    assert.equal(queued.amount, "1000");
+    assert.equal(queued.feeAtoms, "3");
+    assert.equal(queued.netAtoms, "997");
+    await assert.rejects(sql`update economy_withdrawals set fee_atoms=0`, /immutable/);
+    await assert.rejects(sql`update economy_withdrawals set amount=999`, /immutable/);
     await assert.rejects(
       tx((s) => requestWithdrawal(s, "alice", { ...input, amount: "999" }, 3)),
       /conflict/,
@@ -357,14 +364,17 @@ test("withdrawal reservation, payload idempotency, verified destination and fina
     );
     assert.equal((await readEconomyAccount(sql, "alice")).eligibleWinnings, "800");
     let submits = 0;
-    adapters.submitWithdrawal = async () => {
+    let seenFee = "";
+    adapters.submitWithdrawal = async (request) => {
       submits++;
+      seenFee = request.feeAtoms;
       return { signature: "receipt1" };
     };
     await runEconomyAutomation(sql, adapters, 4);
     let state = await readEconomyAccount(sql, "alice");
     assert.equal(state.reserved, "1000");
     assert.equal(state.withdrawals[0]!.status, "submitted");
+    assert.equal(seenFee, "3");
     await runEconomyAutomation(sql, adapters, 5);
     assert.equal(submits, 1);
     adapters.confirmWithdrawal = async () => "confirmed";

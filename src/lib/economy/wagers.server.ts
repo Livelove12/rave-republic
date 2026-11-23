@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Sql } from "../db.ts";
 import { STARTING_CASH, TOKENS, type TokenId } from "../game/types.ts";
 import { isSolanaAddress, formatUnits, type SolanaNetwork } from "../solana/network.ts";
-import { isWagerSignature, SPL_TOKEN_PROGRAM, verifyFinalizedSplMovement, type WagerRpc } from "../solana/helius-wagers.server.ts";
+import { isWagerSignature, isSupportedTokenProgram, verifyFinalizedSplMovement, type WagerRpc } from "../solana/helius-wagers.server.ts";
 import { MAX_WAGER_PRICE_AGE_MS, validateWagerPrice, type WagerPrice } from "../solana/wager-prices.server.ts";
 import { assertEqualUsd, displayUsd, exactTokenAtoms, fraction, positive } from "./wager-values.ts";
 
@@ -59,7 +59,7 @@ export async function wagerTerms(sql: Database, roomId: string): Promise<WagerTe
   return terms ?? null;
 }
 export async function supportedWagerTokens(sql: Database, network?: SolanaNetwork): Promise<ApprovedWagerToken[]> {
-  // House token first, then the explicit stablecoin order (USDT before USDC).
+  // House token first, then the explicit stablecoin order, then any later token by symbol.
   return sql.query<ApprovedWagerToken>(
     "SELECT network,mint,version,symbol,decimals,token_program,house FROM wager_supported_tokens WHERE approved=true AND ($1::text IS NULL OR network=$1) ORDER BY house DESC,sort_order,symbol,mint,version",
     [network ?? null],
@@ -67,7 +67,7 @@ export async function supportedWagerTokens(sql: Database, network?: SolanaNetwor
 }
 async function approved(sql: Database, token: ApprovedWagerToken): Promise<void> {
   const [row] = await sql.query<ApprovedWagerToken>("SELECT network,mint,version,symbol,decimals,token_program,house FROM wager_supported_tokens WHERE network=$1 AND mint=$2 AND version=$3 AND approved=true FOR SHARE", [token.network, token.mint, token.version]);
-  if (!row || (Object.keys(token) as Array<keyof ApprovedWagerToken>).some(key => row[key] !== token[key]) || row.token_program !== SPL_TOKEN_PROGRAM || !isSolanaAddress(row.mint)
+  if (!row || (Object.keys(token) as Array<keyof ApprovedWagerToken>).some(key => row[key] !== token[key]) || !isSupportedTokenProgram(row.token_program) || !isSolanaAddress(row.mint)
     || !/^[A-Za-z0-9$._-]{1,12}$/.test(row.symbol) || !Number.isInteger(row.decimals) || row.decimals < 0 || row.decimals > 18) throw new Error("Token is not approved with these terms");
 }
 
@@ -97,11 +97,14 @@ export async function issueWagerQuote(sql: Database, adapters: WagerAdapters, in
   const [recent] = await sql.query<{ count: string }>("SELECT count(*)::text AS count FROM wager_entry_quotes WHERE user_id=$1 AND issued_at>$2", [input.userId, now - 60_000]);
   if (Number(recent?.count ?? 0) >= 5) throw new Error("Too many entry quotes; wait a minute");
   const price = await adapters.readPrice(token, now);
-  validateWagerPrice(price, token.mint, now);
+  const pricedAt = Math.max(now, (adapters.now ?? Date.now)());
+  time(pricedAt);
+  validateWagerPrice(price, token.mint, pricedAt);
   const quote: WagerQuote = {
     id: randomUUID(), roomId: input.roomId, userId: input.userId, wallet: wallet.pubkey, token, terms,
     tokenAtoms: exactTokenAtoms(terms.entry_usd_micros, price.price, token.decimals), price,
-    issuedAt: now, expiresAt: Math.min(now + MAX_WAGER_PRICE_AGE_MS, price.publishedAt + MAX_WAGER_PRICE_AGE_MS),
+    // Record completion time but keep the original request's expiry cap.
+    issuedAt: pricedAt, expiresAt: Math.min(now + MAX_WAGER_PRICE_AGE_MS, price.publishedAt + MAX_WAGER_PRICE_AGE_MS),
   };
   return adapters.transaction(async tx => {
     const persistedAt = Math.max(now, (adapters.now ?? Date.now)());
@@ -162,6 +165,7 @@ export async function acceptWagerDeposit(sql: Database, adapters: WagerAdapters,
     network: quote.token.network, mint: quote.token.mint, decimals: quote.token.decimals, atoms: quote.tokenAtoms,
     wallet: quote.wallet, signature: input.signature, issuedAt: quote.issuedAt, expiresAt: quote.expiresAt,
     sourceTokenAccount: receipt.sourceTokenAccount, vaultTokenAccount: receipt.vaultTokenAccount, vaultOwner: receipt.vaultOwner,
+    tokenProgram: quote.token.token_program,
   });
   if (movement.slot !== receipt.slot || movement.blockTime !== receipt.blockTime) throw new Error("Escrow receipt and finalized Helius evidence disagree");
   return adapters.transaction(async tx => {

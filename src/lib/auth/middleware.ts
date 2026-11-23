@@ -43,5 +43,7 @@ export const authMiddleware = createMiddleware({ type: "function" })
     // Reject scripted cross-site/sibling requests before touching per-user data.
     assertSameSiteRequest();
     const userId = await requireUserId(context.bearerToken);
-    return next({ context: { userId } });
+    // playerId is the existing stable internal id, not a provider subject or
+    // mutable username. Keep userId as an alias for established game modules.
+    return next({ context: { userId, playerId: userId } });
   });

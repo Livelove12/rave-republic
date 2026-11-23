@@ -1,10 +1,20 @@
 import { integer } from "../economy/wager-values.ts";
+import { PublicKey } from "@solana/web3.js";
 import { isSolanaAddress, type SolanaNetwork } from "./network.ts";
-import { isWagerSignature, SPL_TOKEN_PROGRAM, verifyWagerMint, verifyWagerNetwork, type WagerRpc } from "./helius-wagers.server.ts";
+import { isWagerSignature, verifyWagerMint, verifyWagerNetwork, type WagerRpc } from "./helius-wagers.server.ts";
 
 type ChainTx = { slot: number; transaction: { signatures: string[]; message: { accountKeys: Array<{ pubkey: string }> } };
   meta: { err: unknown; preTokenBalances: Balance[]; postTokenBalances: Balance[] } | null };
 type Balance = { accountIndex: number; mint: string; owner: string; uiTokenAmount: { amount: string; decimals: number } };
+
+/** Canonical escrow-controlled fee custody, never supplied by the recipient. */
+export function basketFeeCustody(program: string, mint: string): { account: string; owner: string } {
+  const programKey = new PublicKey(program);
+  return {
+    account: PublicKey.findProgramAddressSync([Buffer.from("fee-vault"), new PublicKey(mint).toBuffer()], programKey)[0].toBase58(),
+    owner: PublicKey.findProgramAddressSync([Buffer.from("config")], programKey)[0].toBase58(),
+  };
+}
 export async function finalizedBasketTransaction(rpc: WagerRpc, signature: string, network: SolanaNetwork, program: string): Promise<ChainTx> {
   if (!isWagerSignature(signature) || !isSolanaAddress(program)) throw new Error("Invalid basket chain identity");
   await verifyWagerNetwork(rpc, network);
@@ -27,12 +37,12 @@ export async function verifyBasketCustody(rpc: WagerRpc, request: {
     grouped.set(vault.account, { ...vault, atoms: (BigInt(previous?.atoms ?? "0") + integer(vault.atoms)).toString() });
   }
   for (const vault of grouped.values()) {
-    await verifyWagerMint(rpc, vault.mint, vault.decimals);
+    const tokenProgram = await verifyWagerMint(rpc, vault.mint, vault.decimals);
     const value = await rpc<{ context: { slot: number }; value: { owner: string; data: { parsed: { type: string; info: {
       mint: string; owner: string; state: string; tokenAmount: { amount: string; decimals: number };
     } } } } | null }>("getAccountInfo", [vault.account, { encoding: "jsonParsed", commitment: "finalized", minContextSlot: request.slot }]);
     const account = value.value, info = account?.data.parsed.info;
-    if (!Number.isSafeInteger(value.context.slot) || value.context.slot < request.slot || !account || account.owner !== SPL_TOKEN_PROGRAM || account.data.parsed.type !== "account"
+    if (!Number.isSafeInteger(value.context.slot) || value.context.slot < request.slot || !account || account.owner !== tokenProgram || account.data.parsed.type !== "account"
       || info?.mint !== vault.mint || info.owner !== vault.owner || info.state !== "initialized" || info.tokenAmount.decimals !== vault.decimals || integer(info.tokenAmount.amount) < integer(vault.atoms)) throw new Error("Insufficient finalized escrow backing or wrong vault asset");
   }
 }
@@ -41,14 +51,16 @@ export async function verifyBasketCustody(rpc: WagerRpc, request: {
  * items. Net token evidence alone does not authorize spending an entitlement. */
 export async function verifyBasketWithdrawalMovement(rpc: WagerRpc, request: {
   network: SolanaNetwork; signature: string; slot: number; program: string; mint: string; decimals: number;
-  amount: string; destination: string; vaults: Array<{ account: string; owner: string; atoms: string }>;
+  amount: string; feeAtoms: string; destination: string; vaults: Array<{ account: string; owner: string; atoms: string }>;
 }): Promise<void> {
   const tx = await finalizedBasketTransaction(rpc, request.signature, request.network, request.program);
   if (tx.slot !== request.slot || !isSolanaAddress(request.destination)) throw new Error("Withdrawal finality/identity mismatch");
   await verifyWagerMint(rpc, request.mint, request.decimals);
+  const feeCustody = basketFeeCustody(request.program, request.mint);
+  if (request.destination === feeCustody.owner) throw new Error("Withdrawal destination cannot be fee custody");
   const grouped = new Map<string, { owner: string; atoms: bigint }>();
   for (const vault of request.vaults) {
-    if (![vault.account, vault.owner].every(isSolanaAddress) || vault.owner === request.destination) throw new Error("Invalid withdrawal custody");
+    if (![vault.account, vault.owner].every(isSolanaAddress) || vault.owner === request.destination || vault.account === feeCustody.account) throw new Error("Invalid withdrawal custody");
     const previous = grouped.get(vault.account);
     if (previous && previous.owner !== vault.owner) throw new Error("Conflicting withdrawal source");
     grouped.set(vault.account, { owner: vault.owner, atoms: (previous?.atoms ?? 0n) + integer(vault.atoms) });
@@ -76,5 +88,12 @@ export async function verifyBasketWithdrawalMovement(rpc: WagerRpc, request: {
     if (delta !== vault.atoms) throw new Error("Withdrawal escrow debit mismatch");
     debited += delta;
   }
-  if (debited !== integer(request.amount) || destination(tx.meta!.postTokenBalances) - destination(tx.meta!.preTokenBalances) !== integer(request.amount)) throw new Error("Withdrawal must deliver the full reserved amount without a platform fee");
+  // Entry is free; the payout fee is taken only on the way out. The vault must
+  // lose the full reserved amount, the destination must gain exactly the net,
+  // and the exact canonical escrow fee vault must gain the recorded fee.
+  const gross = integer(request.amount), fee = integer(request.feeAtoms), net = gross - fee;
+  if (fee < 0n || net <= 0n) throw new Error("Invalid payout fee");
+  if (debited !== gross || destination(tx.meta!.postTokenBalances) - destination(tx.meta!.preTokenBalances) !== net) throw new Error("Withdrawal must deliver the reserved amount net of the recorded payout fee");
+  if (fee > 0n && source(tx.meta!.postTokenBalances, feeCustody.account, feeCustody.owner)
+    - source(tx.meta!.preTokenBalances, feeCustody.account, feeCustody.owner) !== fee) throw new Error("Withdrawal fee must remain in canonical escrow fee custody");
 }

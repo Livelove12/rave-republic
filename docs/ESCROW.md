@@ -1,6 +1,9 @@
 # Escrow program (devnet first)
 
-Program ID: `8aeDaW71vayy7maEf5BLrvW3BUNz4R3SvWzcXgfDNERF` (Anchor 0.32.1, SPL Token only).
+Program ID: `8aeDaW71vayy7maEf5BLrvW3BUNz4R3SvWzcXgfDNERF` (Anchor 0.32.1).
+The deployed devnet lifecycle used classic SPL Token. The current source supports
+classic SPL and transfer-inert Token-2022 through `token-interface`; the new ABI
+has been built and tested locally, **not upgraded on devnet or deployed to mainnet**.
 
 Source: `solana/programs/rave-escrow/src/lib.rs` — tests: `solana/tests/rave-escrow.ts`.
 
@@ -62,9 +65,9 @@ becomes seasoned, capped by available backing".
 cd solana
 npm install
 anchor build                       # produces target/deploy/rave_escrow.so + idl
-anchor test                        # local validator, full lifecycle
+anchor test --provider.cluster localnet # local validator; never use devnet for this suite
 node scripts/deploy.mjs            # devnet deploy (no solana CLI needed)
-node scripts/devnet-e2e.mjs        # real USDT deposit/refund/release proof
+node scripts/devnet-e2e.mjs        # requires deploying the new ABI first
 ```
 
 Keys involved (devnet only, gitignored):
@@ -75,7 +78,17 @@ Keys involved (devnet only, gitignored):
 
 ## Status
 
+- Current source: 31 local-validator integration tests and 3 Rust unit tests pass.
+  Both token programs cover entry, refunds, full in-game credit, fee-bearing
+  withdrawals, sweep routing/replay, and collateralized overdrafts. Token-2022
+  tests accept metadata-only deposits and reject transfer fees, transfer hooks,
+  permanent delegates and memo-transfer account extensions.
+
 - Program deployed to devnet; the recorded deposit/refund/release/close lifecycle passed.
+- Re-proved end to end on real devnet USDT (`scripts/devnet-e2e.mjs`): create room
+  and vault, deposit, reject duplicate/wrong-amount/stranger-refund/post-lock
+  deposit, self-refund, second deposit, lock, release to winner, settle, close and
+  reclaim rent. Every transaction finalized; vault and room closed at zero.
 - `paymentAdapters()` stays `enabled: false`; no UI or gameplay code changed.
 - Mainnet enabling additionally requires the mainnet deploy, an independent
   review, and the mainnet-only guard in `assertWagerAdapters` to be satisfied.
@@ -85,10 +98,10 @@ Keys involved (devnet only, gitignored):
 The deployed devnet program was built and validated only for the match escrow
 lifecycle described above. The source tree also contains
 `solana/programs/rave-escrow/src/credit.rs`, an experimental game-wallet
-eligibility, collateral and overdraft extension. It is not covered by the
-deployed lifecycle test, has not been independently reviewed, and has not been
-exercised end-to-end on any cluster. Treat it as unreviewed source, not
-available credit custody.
+eligibility, collateral and overdraft extension. It now passes local-validator
+integration tests for both token programs, but is not covered by the recorded
+devnet lifecycle, has not been independently reviewed and is not enabled for
+real users. Local validation is not a mainnet custody review.
 
 Do not treat a plain SPL transfer to a user wallet as a gameplay-only loan
 proof, and do not infer that deployed credit instructions exist from this file.
@@ -99,3 +112,35 @@ funding proofs, and retains collateral on ambiguous outcomes. It is tested with
 injected adapters, not a live loan signer. Its production adapter remains disabled.
 Dedicated reviewed on-chain loan custody and return/repayment verification are
 still required before any real-token overdraft can be offered.
+
+## Exact-token and fee custody (new source ABI)
+
+- `exact_token.rs` validates the mint and both token-account owners on every
+  transfer. Only mint MetadataPointer/TokenMetadata and account ImmutableOwner
+  extensions are accepted; unknown extensions fail closed. Transfers are checked
+  against the mint/decimals. Legacy Room/Config/GameWallet layouts are unchanged.
+- `credit_game_payout` credits the full game award with no fee. Refunds and
+  entry remain fee-free. `withdraw_game_wallet(operation_id, gross)` and
+  `release_with_fee(operation_id, gross)` calculate `floor(gross * 30 / 10000)`
+  on chain, deliver net and transfer the fee to `["fee-vault", mint]`.
+- Permanent `["payout", source, operation_id]` receipts prevent payout replay,
+  including after a room closes. These receipts bind gross, fee, mint and
+  destination. Operation IDs are scoped to the source; basket adapters still
+  need reviewed entitlement/plan binding across source lots.
+- `open_fee_vault` is admin-only and fixes three distinct destination token
+  accounts in `["fee-routes", mint]` once. No route-change instruction exists.
+  Use reviewed treasury destinations; do not initialize mainnet routes casually.
+- `sweep_fees(operation_id, atoms)` is admin-only and can draw only from the
+  separate fee vault, never room/player custody. Bank and buyback each receive
+  `floor(atoms / 5)`; team receives the remainder. Sweep receipts are permanent
+  and scoped by mint/operation ID. Aggregate fees before sweeping to reduce
+  atom-rounding effects. This funds buyback/burn operations; it does **not**
+  perform a swap or burn.
+- `release` remains a trusted admin raw transfer for existing settlement flows;
+  it is not a fee-enforcing withdrawal API. A reviewed adapter must use the
+  correct instruction for each purpose and prove net delivery and fee custody.
+  No production signer/decoder has been enabled.
+- Updated instructions require mint accounts; game-wallet withdrawal also needs
+  fee vault, receipt, config and system program. Update all clients with the new
+  IDL when upgrading. The devnet smoke script is updated but has **not** been
+  rerun against an upgraded program.

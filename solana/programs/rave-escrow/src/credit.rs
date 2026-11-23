@@ -21,6 +21,7 @@ pub fn terms(eligible: u64, principal: u64) -> Result<(u64, u64)> {
 }
 
 pub fn initialize_wallet(ctx: Context<InitializeGameWallet>) -> Result<()> {
+    token::validate_mint(&ctx.accounts.mint.to_account_info())?;
     let wallet = &mut ctx.accounts.game_wallet;
     wallet.player = ctx.accounts.player.key();
     wallet.mint = ctx.accounts.mint.key();
@@ -33,6 +34,7 @@ pub fn initialize_wallet(ctx: Context<InitializeGameWallet>) -> Result<()> {
 }
 
 pub fn initialize_bank(ctx: Context<InitializeCreditBank>) -> Result<()> {
+    token::validate_mint(&ctx.accounts.mint.to_account_info())?;
     ctx.accounts.bank.mint = ctx.accounts.mint.key();
     ctx.accounts.bank.bump = ctx.bumps.bank;
     ctx.accounts.bank.vault_bump = ctx.bumps.bank_vault;
@@ -41,10 +43,10 @@ pub fn initialize_bank(ctx: Context<InitializeCreditBank>) -> Result<()> {
 
 pub fn fund_bank(ctx: Context<FundCreditBank>, atoms: u64) -> Result<()> {
     require!(atoms > 0, EscrowError::InvalidEntryAmount);
-    token::transfer(CpiContext::new(ctx.accounts.token_program.to_account_info(), Transfer {
-        from: ctx.accounts.source.to_account_info(), to: ctx.accounts.bank_vault.to_account_info(),
+    token::transfer_checked(CpiContext::new(ctx.accounts.token_program.to_account_info(), TransferChecked {
+        from: ctx.accounts.source.to_account_info(), mint: ctx.accounts.mint.to_account_info(), to: ctx.accounts.bank_vault.to_account_info(),
         authority: ctx.accounts.admin.to_account_info(),
-    }), atoms)
+    }), atoms, ctx.accounts.mint.decimals)
 }
 
 pub fn credit_payout(ctx: Context<CreditGamePayout>, operation_id: [u8; 16], atoms: u64) -> Result<()> {
@@ -55,10 +57,10 @@ pub fn credit_payout(ctx: Context<CreditGamePayout>, operation_id: [u8; 16], ato
     require!(add(released, room.total_refunded)? <= room.total_deposited, EscrowError::AccountingOverflow);
     let bump = [room.bump];
     let seeds: &[&[u8]] = &[b"room", room.room_id.as_bytes(), room.mint.as_ref(), &bump];
-    token::transfer(CpiContext::new_with_signer(ctx.accounts.token_program.to_account_info(), Transfer {
-        from: ctx.accounts.vault.to_account_info(), to: ctx.accounts.game_vault.to_account_info(),
+    token::transfer_checked(CpiContext::new_with_signer(ctx.accounts.token_program.to_account_info(), TransferChecked {
+        from: ctx.accounts.vault.to_account_info(), mint: ctx.accounts.mint.to_account_info(), to: ctx.accounts.game_vault.to_account_info(),
         authority: ctx.accounts.room.to_account_info(),
-    }, &[seeds]), atoms)?;
+    }, &[seeds]), atoms, ctx.accounts.mint.decimals)?;
     ctx.accounts.room.total_released = released;
     ctx.accounts.game_wallet.eligible = add(ctx.accounts.game_wallet.eligible, atoms)?;
     let receipt = &mut ctx.accounts.receipt;
@@ -71,17 +73,29 @@ pub fn credit_payout(ctx: Context<CreditGamePayout>, operation_id: [u8; 16], ato
     Ok(())
 }
 
-pub fn withdraw_wallet(ctx: Context<WithdrawGameWallet>, atoms: u64) -> Result<()> {
+pub fn withdraw_wallet(ctx: Context<WithdrawGameWallet>, operation_id: [u8; 16], atoms: u64) -> Result<()> {
     let wallet = &ctx.accounts.game_wallet;
     require!(atoms > 0 && atoms <= wallet.eligible, CreditError::InsufficientEligible);
     require!(ctx.accounts.game_vault.amount >= add(wallet.eligible, wallet.reserved)?, CreditError::UnbackedWallet);
     let bump = [wallet.bump];
     let seeds: &[&[u8]] = &[b"game-wallet", wallet.player.as_ref(), wallet.mint.as_ref(), &bump];
-    token::transfer(CpiContext::new_with_signer(ctx.accounts.token_program.to_account_info(), Transfer {
-        from: ctx.accounts.game_vault.to_account_info(), to: ctx.accounts.destination.to_account_info(),
+    let fee_atoms = payout_fee(atoms);
+    token::transfer_checked(CpiContext::new_with_signer(ctx.accounts.token_program.to_account_info(), TransferChecked {
+        from: ctx.accounts.game_vault.to_account_info(), mint: ctx.accounts.mint.to_account_info(), to: ctx.accounts.destination.to_account_info(),
         authority: ctx.accounts.game_wallet.to_account_info(),
-    }, &[seeds]), atoms)?;
+    }, &[seeds]), atoms - fee_atoms, ctx.accounts.mint.decimals)?;
+    if fee_atoms > 0 {
+        token::transfer_checked(CpiContext::new_with_signer(ctx.accounts.token_program.to_account_info(), TransferChecked {
+            from: ctx.accounts.game_vault.to_account_info(), mint: ctx.accounts.mint.to_account_info(), to: ctx.accounts.fee_vault.to_account_info(),
+            authority: ctx.accounts.game_wallet.to_account_info(),
+        }, &[seeds]), fee_atoms, ctx.accounts.mint.decimals)?;
+    }
+    ctx.accounts.receipt.set_inner(PayoutReceipt {
+        source: wallet.key(), destination: ctx.accounts.destination.key(), mint: wallet.mint,
+        operation_id, gross: atoms, fee_atoms,
+    });
     ctx.accounts.game_wallet.eligible -= atoms;
+    emit!(GameWalletWithdrawn { game_wallet: ctx.accounts.game_wallet.key(), operation_id, gross: atoms, fee_atoms });
     Ok(())
 }
 
@@ -97,10 +111,10 @@ pub fn open_overdraft(ctx: Context<OpenGameOverdraft>, operation_id: [u8; 16], p
     let bump = [bank.bump];
     let seeds: &[&[u8]] = &[b"credit-bank", bank.mint.as_ref(), &bump];
     // Principal never enters the borrower's normal or eligible wallet.
-    token::transfer(CpiContext::new_with_signer(ctx.accounts.token_program.to_account_info(), Transfer {
-        from: ctx.accounts.bank_vault.to_account_info(), to: ctx.accounts.vault.to_account_info(),
+    token::transfer_checked(CpiContext::new_with_signer(ctx.accounts.token_program.to_account_info(), TransferChecked {
+        from: ctx.accounts.bank_vault.to_account_info(), mint: ctx.accounts.mint.to_account_info(), to: ctx.accounts.vault.to_account_info(),
         authority: ctx.accounts.bank.to_account_info(),
-    }, &[seeds]), principal)?;
+    }, &[seeds]), principal, ctx.accounts.mint.decimals)?;
     let loan = &mut ctx.accounts.loan;
     loan.game_wallet = ctx.accounts.game_wallet.key();
     loan.room = ctx.accounts.room.key();
@@ -127,10 +141,10 @@ pub fn repay_overdraft(ctx: Context<RepayGameOverdraft>) -> Result<()> {
     require!(ctx.accounts.game_vault.amount >= add(wallet.eligible, wallet.reserved)?, CreditError::UnbackedWallet);
     let bump = [wallet.bump];
     let seeds: &[&[u8]] = &[b"game-wallet", wallet.player.as_ref(), wallet.mint.as_ref(), &bump];
-    token::transfer(CpiContext::new_with_signer(ctx.accounts.token_program.to_account_info(), Transfer {
-        from: ctx.accounts.game_vault.to_account_info(), to: ctx.accounts.bank_vault.to_account_info(),
+    token::transfer_checked(CpiContext::new_with_signer(ctx.accounts.token_program.to_account_info(), TransferChecked {
+        from: ctx.accounts.game_vault.to_account_info(), mint: ctx.accounts.mint.to_account_info(), to: ctx.accounts.bank_vault.to_account_info(),
         authority: ctx.accounts.game_wallet.to_account_info(),
-    }, &[seeds]), total)?;
+    }, &[seeds]), total, ctx.accounts.mint.decimals)?;
     ctx.accounts.game_wallet.reserved -= total;
     ctx.accounts.game_wallet.active_loan = Pubkey::default();
     ctx.accounts.loan.state = LOAN_REPAID;
@@ -151,10 +165,10 @@ pub fn cancel_overdraft(ctx: Context<CancelGameOverdraft>) -> Result<()> {
     require!(add(refunded, room.total_released)? <= room.total_deposited, EscrowError::AccountingOverflow);
     let bump = [room.bump];
     let seeds: &[&[u8]] = &[b"room", room.room_id.as_bytes(), room.mint.as_ref(), &bump];
-    token::transfer(CpiContext::new_with_signer(ctx.accounts.token_program.to_account_info(), Transfer {
-        from: ctx.accounts.vault.to_account_info(), to: ctx.accounts.bank_vault.to_account_info(),
+    token::transfer_checked(CpiContext::new_with_signer(ctx.accounts.token_program.to_account_info(), TransferChecked {
+        from: ctx.accounts.vault.to_account_info(), mint: ctx.accounts.mint.to_account_info(), to: ctx.accounts.bank_vault.to_account_info(),
         authority: ctx.accounts.room.to_account_info(),
-    }, &[seeds]), principal)?;
+    }, &[seeds]), principal, ctx.accounts.mint.decimals)?;
     ctx.accounts.room.total_refunded = refunded;
     ctx.accounts.game_wallet.reserved -= total;
     ctx.accounts.game_wallet.eligible = add(ctx.accounts.game_wallet.eligible, total)?;
@@ -193,12 +207,12 @@ pub struct GameOverdraft {
 #[derive(Accounts)]
 pub struct InitializeGameWallet<'info> {
     #[account(mut)] pub player: Signer<'info>,
-    pub mint: Box<Account<'info, Mint>>,
+    pub mint: Box<InterfaceAccount<'info, Mint>>,
     #[account(init, payer=player, space=8+GameWallet::INIT_SPACE, seeds=[b"game-wallet", player.key().as_ref(), mint.key().as_ref()], bump)]
     pub game_wallet: Box<Account<'info, GameWallet>>,
-    #[account(init, payer=player, seeds=[b"game-vault", game_wallet.key().as_ref()], bump, token::mint=mint, token::authority=game_wallet)]
-    pub game_vault: Box<Account<'info, TokenAccount>>,
-    pub token_program: Program<'info, Token>,
+    #[account(init, payer=player, seeds=[b"game-vault", game_wallet.key().as_ref()], bump, token::mint=mint, token::authority=game_wallet, token::token_program=token_program)]
+    pub game_vault: Box<InterfaceAccount<'info, TokenAccount>>,
+    pub token_program: Interface<'info, TokenInterface>,
     pub system_program: Program<'info, System>,
 }
 
@@ -207,12 +221,12 @@ pub struct InitializeCreditBank<'info> {
     #[account(mut)] pub admin: Signer<'info>,
     #[account(seeds=[b"config"], bump=config.bump, has_one=admin @ EscrowError::Unauthorized)]
     pub config: Account<'info, Config>,
-    pub mint: Box<Account<'info, Mint>>,
+    pub mint: Box<InterfaceAccount<'info, Mint>>,
     #[account(init, payer=admin, space=8+CreditBank::INIT_SPACE, seeds=[b"credit-bank", mint.key().as_ref()], bump)]
     pub bank: Box<Account<'info, CreditBank>>,
-    #[account(init, payer=admin, seeds=[b"credit-bank-vault", bank.key().as_ref()], bump, token::mint=mint, token::authority=bank)]
-    pub bank_vault: Box<Account<'info, TokenAccount>>,
-    pub token_program: Program<'info, Token>,
+    #[account(init, payer=admin, seeds=[b"credit-bank-vault", bank.key().as_ref()], bump, token::mint=mint, token::authority=bank, token::token_program=token_program)]
+    pub bank_vault: Box<InterfaceAccount<'info, TokenAccount>>,
+    pub token_program: Interface<'info, TokenInterface>,
     pub system_program: Program<'info, System>,
 }
 
@@ -223,11 +237,13 @@ pub struct FundCreditBank<'info> {
     pub config: Account<'info, Config>,
     #[account(seeds=[b"credit-bank", bank.mint.as_ref()], bump=bank.bump)]
     pub bank: Box<Account<'info, CreditBank>>,
+    #[account(constraint = mint.key() == bank.mint @ EscrowError::MintMismatch)]
+    pub mint: Box<InterfaceAccount<'info, Mint>>,
     #[account(mut, seeds=[b"credit-bank-vault", bank.key().as_ref()], bump=bank.vault_bump, token::mint=bank.mint, token::authority=bank)]
-    pub bank_vault: Box<Account<'info, TokenAccount>>,
+    pub bank_vault: Box<InterfaceAccount<'info, TokenAccount>>,
     #[account(mut, token::mint=bank.mint, token::authority=admin)]
-    pub source: Box<Account<'info, TokenAccount>>,
-    pub token_program: Program<'info, Token>,
+    pub source: Box<InterfaceAccount<'info, TokenAccount>>,
+    pub token_program: Interface<'info, TokenInterface>,
 }
 
 #[derive(Accounts)]
@@ -238,28 +254,41 @@ pub struct CreditGamePayout<'info> {
     pub config: Account<'info, Config>,
     #[account(mut, seeds=[b"room", room.room_id.as_bytes(), room.mint.as_ref()], bump=room.bump)]
     pub room: Box<Account<'info, Room>>,
+    #[account(constraint = mint.key() == room.mint @ EscrowError::MintMismatch)]
+    pub mint: Box<InterfaceAccount<'info, Mint>>,
     #[account(mut, seeds=[b"vault", room.key().as_ref()], bump=room.vault_bump, address=room.vault, token::mint=room.mint, token::authority=room)]
-    pub vault: Box<Account<'info, TokenAccount>>,
+    pub vault: Box<InterfaceAccount<'info, TokenAccount>>,
     #[account(mut, seeds=[b"game-wallet", game_wallet.player.as_ref(), room.mint.as_ref()], bump=game_wallet.bump, constraint=game_wallet.mint==room.mint @ EscrowError::MintMismatch)]
     pub game_wallet: Box<Account<'info, GameWallet>>,
     #[account(mut, seeds=[b"game-vault", game_wallet.key().as_ref()], bump=game_wallet.vault_bump, token::mint=game_wallet.mint, token::authority=game_wallet)]
-    pub game_vault: Box<Account<'info, TokenAccount>>,
+    pub game_vault: Box<InterfaceAccount<'info, TokenAccount>>,
     #[account(init, payer=admin, space=8+GamePayoutReceipt::INIT_SPACE, seeds=[b"game-payout", room.key().as_ref(), operation_id.as_ref()], bump)]
     pub receipt: Box<Account<'info, GamePayoutReceipt>>,
-    pub token_program: Program<'info, Token>,
+    pub token_program: Interface<'info, TokenInterface>,
     pub system_program: Program<'info, System>,
 }
 
 #[derive(Accounts)]
+#[instruction(operation_id: [u8; 16])]
 pub struct WithdrawGameWallet<'info> {
+    #[account(mut)]
     pub player: Signer<'info>,
+    #[account(seeds=[b"config"], bump=config.bump)]
+    pub config: Account<'info, Config>,
     #[account(mut, seeds=[b"game-wallet", player.key().as_ref(), game_wallet.mint.as_ref()], bump=game_wallet.bump, has_one=player)]
     pub game_wallet: Box<Account<'info, GameWallet>>,
+    #[account(constraint = mint.key() == game_wallet.mint @ EscrowError::MintMismatch)]
+    pub mint: Box<InterfaceAccount<'info, Mint>>,
     #[account(mut, seeds=[b"game-vault", game_wallet.key().as_ref()], bump=game_wallet.vault_bump, token::mint=game_wallet.mint, token::authority=game_wallet)]
-    pub game_vault: Box<Account<'info, TokenAccount>>,
+    pub game_vault: Box<InterfaceAccount<'info, TokenAccount>>,
     #[account(mut, token::mint=game_wallet.mint, token::authority=player)]
-    pub destination: Box<Account<'info, TokenAccount>>,
-    pub token_program: Program<'info, Token>,
+    pub destination: Box<InterfaceAccount<'info, TokenAccount>>,
+    #[account(mut, seeds=[b"fee-vault", mint.key().as_ref()], bump, token::mint=mint, token::authority=config, token::token_program=token_program)]
+    pub fee_vault: Box<InterfaceAccount<'info, TokenAccount>>,
+    #[account(init, payer=player, space=8+PayoutReceipt::INIT_SPACE, seeds=[b"payout", game_wallet.key().as_ref(), operation_id.as_ref()], bump)]
+    pub receipt: Box<Account<'info, PayoutReceipt>>,
+    pub token_program: Interface<'info, TokenInterface>,
+    pub system_program: Program<'info, System>,
 }
 
 #[derive(Accounts)]
@@ -271,21 +300,23 @@ pub struct OpenGameOverdraft<'info> {
     pub config: Account<'info, Config>,
     #[account(mut, seeds=[b"room", room.room_id.as_bytes(), room.mint.as_ref()], bump=room.bump)]
     pub room: Box<Account<'info, Room>>,
+    #[account(constraint = mint.key() == room.mint @ EscrowError::MintMismatch)]
+    pub mint: Box<InterfaceAccount<'info, Mint>>,
     #[account(mut, seeds=[b"vault", room.key().as_ref()], bump=room.vault_bump, address=room.vault, token::mint=room.mint, token::authority=room)]
-    pub vault: Box<Account<'info, TokenAccount>>,
+    pub vault: Box<InterfaceAccount<'info, TokenAccount>>,
     #[account(seeds=[b"deposit", room.key().as_ref(), player.key().as_ref(), deposit.operation_id.as_ref()], bump=deposit.bump, has_one=room, has_one=player)]
     pub deposit: Box<Account<'info, Deposit>>,
     #[account(mut, seeds=[b"game-wallet", player.key().as_ref(), room.mint.as_ref()], bump=game_wallet.bump, has_one=player, constraint=game_wallet.mint==room.mint @ EscrowError::MintMismatch)]
     pub game_wallet: Box<Account<'info, GameWallet>>,
     #[account(seeds=[b"game-vault", game_wallet.key().as_ref()], bump=game_wallet.vault_bump, token::mint=game_wallet.mint, token::authority=game_wallet)]
-    pub game_vault: Box<Account<'info, TokenAccount>>,
+    pub game_vault: Box<InterfaceAccount<'info, TokenAccount>>,
     #[account(seeds=[b"credit-bank", room.mint.as_ref()], bump=bank.bump, constraint=bank.mint==room.mint @ EscrowError::MintMismatch)]
     pub bank: Box<Account<'info, CreditBank>>,
     #[account(mut, seeds=[b"credit-bank-vault", bank.key().as_ref()], bump=bank.vault_bump, token::mint=bank.mint, token::authority=bank)]
-    pub bank_vault: Box<Account<'info, TokenAccount>>,
+    pub bank_vault: Box<InterfaceAccount<'info, TokenAccount>>,
     #[account(init, payer=player, space=8+GameOverdraft::INIT_SPACE, seeds=[b"overdraft", game_wallet.key().as_ref(), operation_id.as_ref()], bump)]
     pub loan: Box<Account<'info, GameOverdraft>>,
-    pub token_program: Program<'info, Token>,
+    pub token_program: Interface<'info, TokenInterface>,
     pub system_program: Program<'info, System>,
 }
 
@@ -296,15 +327,17 @@ pub struct RepayGameOverdraft<'info> {
     pub config: Account<'info, Config>,
     #[account(mut, seeds=[b"game-wallet", game_wallet.player.as_ref(), game_wallet.mint.as_ref()], bump=game_wallet.bump)]
     pub game_wallet: Box<Account<'info, GameWallet>>,
+    #[account(constraint = mint.key() == game_wallet.mint @ EscrowError::MintMismatch)]
+    pub mint: Box<InterfaceAccount<'info, Mint>>,
     #[account(mut, seeds=[b"game-vault", game_wallet.key().as_ref()], bump=game_wallet.vault_bump, token::mint=game_wallet.mint, token::authority=game_wallet)]
-    pub game_vault: Box<Account<'info, TokenAccount>>,
+    pub game_vault: Box<InterfaceAccount<'info, TokenAccount>>,
     #[account(seeds=[b"credit-bank", game_wallet.mint.as_ref()], bump=bank.bump)]
     pub bank: Box<Account<'info, CreditBank>>,
     #[account(mut, seeds=[b"credit-bank-vault", bank.key().as_ref()], bump=bank.vault_bump, token::mint=bank.mint, token::authority=bank)]
-    pub bank_vault: Box<Account<'info, TokenAccount>>,
+    pub bank_vault: Box<InterfaceAccount<'info, TokenAccount>>,
     #[account(mut, seeds=[b"overdraft", game_wallet.key().as_ref(), loan.operation_id.as_ref()], bump=loan.bump, has_one=game_wallet, has_one=bank, constraint=game_wallet.active_loan==loan.key() @ CreditError::LoanClosed)]
     pub loan: Box<Account<'info, GameOverdraft>>,
-    pub token_program: Program<'info, Token>,
+    pub token_program: Interface<'info, TokenInterface>,
 }
 
 #[derive(Accounts)]
@@ -314,19 +347,23 @@ pub struct CancelGameOverdraft<'info> {
     pub config: Account<'info, Config>,
     #[account(mut, seeds=[b"room", room.room_id.as_bytes(), room.mint.as_ref()], bump=room.bump)]
     pub room: Box<Account<'info, Room>>,
+    #[account(constraint = mint.key() == room.mint @ EscrowError::MintMismatch)]
+    pub mint: Box<InterfaceAccount<'info, Mint>>,
     #[account(mut, seeds=[b"vault", room.key().as_ref()], bump=room.vault_bump, address=room.vault, token::mint=room.mint, token::authority=room)]
-    pub vault: Box<Account<'info, TokenAccount>>,
+    pub vault: Box<InterfaceAccount<'info, TokenAccount>>,
     #[account(mut, seeds=[b"game-wallet", game_wallet.player.as_ref(), room.mint.as_ref()], bump=game_wallet.bump)]
     pub game_wallet: Box<Account<'info, GameWallet>>,
     #[account(seeds=[b"credit-bank", room.mint.as_ref()], bump=bank.bump)]
     pub bank: Box<Account<'info, CreditBank>>,
     #[account(mut, seeds=[b"credit-bank-vault", bank.key().as_ref()], bump=bank.vault_bump, token::mint=bank.mint, token::authority=bank)]
-    pub bank_vault: Box<Account<'info, TokenAccount>>,
+    pub bank_vault: Box<InterfaceAccount<'info, TokenAccount>>,
     #[account(mut, seeds=[b"overdraft", game_wallet.key().as_ref(), loan.operation_id.as_ref()], bump=loan.bump, has_one=game_wallet, has_one=bank, has_one=room, constraint=game_wallet.active_loan==loan.key() @ CreditError::LoanClosed)]
     pub loan: Box<Account<'info, GameOverdraft>>,
-    pub token_program: Program<'info, Token>,
+    pub token_program: Interface<'info, TokenInterface>,
 }
 
+#[event]
+pub struct GameWalletWithdrawn { pub game_wallet: Pubkey, pub operation_id: [u8; 16], pub gross: u64, pub fee_atoms: u64 }
 #[event]
 pub struct GamePayoutCredited { pub room: Pubkey, pub game_wallet: Pubkey, pub operation_id: [u8; 16], pub atoms: u64 }
 #[event]

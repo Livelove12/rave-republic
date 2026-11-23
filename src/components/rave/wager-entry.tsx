@@ -21,7 +21,7 @@ export function WagerEntry({ room }: { room: RoomView }) {
   }, []);
   if (!wager) return null;
   const house = wager.tokens.find(t => t.house);
-  const token = wager.tokens.find(t => `${t.mint}:${t.version}` === selected) ?? wager.tokens[0];
+  const token = wager.tokens.find(t => `${t.mint}:${t.version}` === selected) ?? house ?? wager.tokens[0];
   async function requestQuote() {
     if (!token || !enabled) return;
     setBusy(true); setMessage(null); setQuote(null);
@@ -51,7 +51,7 @@ export function WagerEntry({ room }: { room: RoomView }) {
           {!wager.tokens.length ? <option value="">No approved tokens configured</option> : wager.tokens.map(t => <option key={`${t.mint}:${t.version}`} value={`${t.mint}:${t.version}`}>{t.house ? `${t.symbol} · house` : t.symbol}</option>)}
         </select>
       </label>
-      <p className="mt-2 text-xs opacity-80">House token first by design, then USDT and USDC. Until the house token is issued the slot is shown but cannot be selected; deposits never accept any other asset.</p>
+      <p className="mt-2 text-xs opacity-80">House token first, then the other approved assets. Until the house token is issued the slot is shown but cannot be selected; only assets approved for this room can be deposited.</p>
       <button type="button" className="classic-btn mt-3" disabled={!enabled || busy || !token || room.status !== "open"} onClick={() => void requestQuote()}>Review {wager.entryUsd} entry</button>
       {quote ? <div className="mt-3 text-sm">
         <p>{formatUnits(BigInt(quote.tokenAtoms), quote.token.decimals)} {quote.token.symbol} covers the fixed {wager.entryUsd} entry. Quote expires {new Date(quote.expiresAt).toLocaleTimeString()}.</p>

@@ -13,12 +13,26 @@ export interface BasketLot {
 }
 export interface BasketPlan {
   version: "holdings-basket-v1"; matchId: string; roomId: string; revision: number; stateHash: string; winnerId: string;
-  feePolicy: { version: "no-match-or-withdrawal-fee-v1"; settlementBps: 0; withdrawalBps: 0 };
+  feePolicy: PayoutFeePolicy;
   holdings: Array<{ userId: string; finalUnits: string; eligibleUnits: string; forfeitedUnits: string; forfeitureSnapshot: unknown; reason: string }>;
   totalEligibleUnits: string; acceptedUsd: ExactUsd;
   pools: Array<{ lot: BasketLot; allocatedAtoms: string; remainingAtoms: string; feeAtoms: "0";
     allocations: Array<{ userId: string; atoms: string; referenceUsd: ExactUsd }> }>;
 }
+
+/** Agreed payout policy: 0.3% on real-money exits (withdrawal, marketplace and
+ * peer protocol transfers), 20% Bank / 20% buyback-burn / 60% team-business.
+ * Entry is never charged, and a win is credited to the in-game wallet in full.
+ * Versioned: changing the rate is a new version recorded before the game, never
+ * a retroactive deduction. */
+export const PAYOUT_FEE = {
+  version: "payout-fee-v1", settlementBps: 0, withdrawalBps: 30,
+  splitBps: { bank: 2000, buyback: 2000, team: 6000 },
+} as const;
+export type PayoutFeePolicy = {
+  version: typeof PAYOUT_FEE.version; settlementBps: 0; withdrawalBps: 30;
+  splitBps: { bank: 2000; buyback: 2000; team: 6000 };
+};
 
 /** Uses the existing engine's asset valuation and winner/tie ordering. The
  * pool-share payout is separate from the practice GC rank-weighted rewards. */
@@ -64,5 +78,5 @@ export function planBasketSettlement(input: {
     return { lot, allocations, allocatedAtoms: allocated.toString(), remainingAtoms: (positive(lot.tokenAtoms) - allocated).toString(), feeAtoms: "0" as const };
   });
   return { version: "holdings-basket-v1", matchId: input.matchId, roomId: input.roomId, revision: input.revision, stateHash: input.stateHash, winnerId: state.winnerId,
-    feePolicy: { version: "no-match-or-withdrawal-fee-v1", settlementBps: 0, withdrawalBps: 0 }, holdings, totalEligibleUnits: total.toString(), acceptedUsd, pools };
+    feePolicy: { ...PAYOUT_FEE, splitBps: { ...PAYOUT_FEE.splitBps } }, holdings, totalEligibleUnits: total.toString(), acceptedUsd, pools };
 }

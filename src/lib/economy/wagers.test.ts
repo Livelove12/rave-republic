@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import type { Sql } from "../db.ts";
 import { emptyLobby, reduce } from "../game/engine.ts";
-import { SPL_TOKEN_PROGRAM, verifyFinalizedSplMovement, type WagerRpc } from "../solana/helius-wagers.server.ts";
+import { SPL_TOKEN_PROGRAM, TOKEN_2022_PROGRAM, isSupportedTokenProgram, verifyFinalizedSplMovement, verifyWagerMint, type WagerRpc } from "../solana/helius-wagers.server.ts";
 import { readWagerPrice, validateWagerPrice } from "../solana/wager-prices.server.ts";
 import { exactTokenAtoms, parseUsd, displayUsd } from "./wager-values.ts";
 import { acceptWagerDeposit, assertWagerRoomFunded, cancelWagerRoom, configureRoomWager, issueWagerQuote, processWagerRefunds, supportedWagerTokens, wagerStartingPlayers,
@@ -123,6 +123,30 @@ test("accepted rates and full deposit metadata are permanent and retries do not 
     await assert.rejects(f.sql.query("UPDATE wager_entry_quotes SET payload='{}'"), /immutable/);
     await assert.rejects(f.sql.query("UPDATE room_wager_terms SET entry_usd_micros=1"), /immutable/);
     assert.equal((await f.sql.query("SELECT * FROM room_seats")).length, 1);
+  } finally { await f.db.close(); }
+});
+
+test("prices published during a quote request use completion time without extending expiry", async () => {
+  const f = await setup();
+  try {
+    let clock = NOW;
+    f.adapters.now = () => clock;
+    const original = f.adapters.readPrice;
+    f.adapters.readPrice = async (token, now) => {
+      const price = await original(token, now);
+      clock = NOW + 4000;
+      return { ...price, publishedAt: NOW + 2000 };
+    };
+    const quote = await f.quote();
+    assert.equal(quote.issuedAt, NOW + 4000);
+    assert.equal(quote.expiresAt, NOW + 30_000);
+    const [stored] = await f.sql.query<{ payload: WagerQuote }>("SELECT payload FROM wager_entry_quotes WHERE id=$1", [quote.id]);
+    assert.deepEqual(stored!.payload, quote);
+    f.adapters.readPrice = async token => ({ ...await original(token, NOW), publishedAt: clock + 1 });
+    await assert.rejects(f.quote(), /future/);
+    f.adapters.readPrice = async token => ({ ...await original(token, NOW), publishedAt: clock - 30_001 });
+    await assert.rejects(f.quote(), /Stale/);
+    assert.equal((await f.sql.query("SELECT id FROM wager_entry_quotes")).length, 1);
   } finally { await f.db.close(); }
 });
 
@@ -265,6 +289,15 @@ test("Jupiter pricing preserves exact decimal bytes and Helius corroborates mint
   const value = await readWagerPrice(token, rpc, NOW, { apiKey: "test-only", fetcher: (async () => response()) as typeof fetch });
   assert.deepEqual(value.price, { numerator: "20000000000000001", denominator: "100000000000000000" });
   assert.equal(value.source, "jupiter-v3");
+  // A fresh block can be published after the request starts. Read the injected
+  // clock after I/O, while still rejecting genuinely future and stale prices.
+  let clock = NOW;
+  const freshRpc = (async (method: string, params: unknown[]) => method === "getBlockTime" ? (NOW + 2000) / 1000 : rpc(method, params)) as WagerRpc;
+  const delayedFetch = (async () => { clock = NOW + 4000; return response(); }) as typeof fetch;
+  const fresh = await readWagerPrice(token, freshRpc, () => clock, { apiKey: "test-only", fetcher: delayedFetch });
+  assert.equal(fresh.publishedAt, NOW + 2000);
+  await assert.rejects(readWagerPrice(token, freshRpc, () => NOW + 1000, { apiKey: "test-only", fetcher: delayedFetch }), /future/);
+  await assert.rejects(readWagerPrice(token, freshRpc, () => NOW + 32_001, { apiKey: "test-only", fetcher: delayedFetch }), /Stale/);
   await assert.rejects(readWagerPrice(token, rpc, NOW, { apiKey: "test-only", fetcher: (async () => new Response("{}")) as typeof fetch }), /no reliable/);
   await assert.rejects(readWagerPrice(token, (async (method: string, params: unknown[]) => method === "getBlockTime" ? (NOW - 31_000) / 1000 : rpc(method, params)) as WagerRpc, NOW,
     { apiKey: "test-only", fetcher: (async () => response()) as typeof fetch }), /Stale/);
@@ -292,4 +325,34 @@ test("accepted-token dropdown is house first, then USDT, then USDC", async () =>
     assert.deepEqual((await supportedWagerTokens(sql, "mainnet-beta")).map(t => t.symbol), ["HOUSE", "USDT", "USDC"]);
     assert.equal((await supportedWagerTokens(sql, "mainnet-beta"))[0]!.house, true);
   } finally { await db.close(); }
+});
+
+test("Token-2022 mints verify against their recorded program and never drift", async () => {
+  const owner = (program: string, decimals = 6, type = "mint", initialized = true) => (async () => ({
+    value: { owner: program, data: { parsed: { type, info: { decimals, isInitialized: initialized } } } },
+  })) as WagerRpc;
+  const token2022 = owner(TOKEN_2022_PROGRAM);
+  assert.equal(await verifyWagerMint(token2022, address(1), 6), TOKEN_2022_PROGRAM);
+  assert.equal(await verifyWagerMint(token2022, address(1), 6, TOKEN_2022_PROGRAM), TOKEN_2022_PROGRAM);
+  assert.equal(await verifyWagerMint(owner(SPL_TOKEN_PROGRAM), address(1), 6, SPL_TOKEN_PROGRAM), SPL_TOKEN_PROGRAM);
+  // The recorded program is binding: a classic row may not resolve to a Token-2022 mint.
+  await assert.rejects(verifyWagerMint(token2022, address(1), 6, SPL_TOKEN_PROGRAM), /mint\/program\/decimals mismatch/);
+  await assert.rejects(verifyWagerMint(token2022, address(1), 9, TOKEN_2022_PROGRAM), /mint\/program\/decimals mismatch/);
+  await assert.rejects(verifyWagerMint(owner(TOKEN_2022_PROGRAM, 6, "account"), address(1), 6), /mint\/program\/decimals mismatch/);
+  await assert.rejects(verifyWagerMint(owner(TOKEN_2022_PROGRAM, 6, "mint", false), address(1), 6), /mint\/program\/decimals mismatch/);
+  await assert.rejects(verifyWagerMint(owner("11111111111111111111111111111111"), address(1), 6), /mint\/program\/decimals mismatch/);
+  await assert.rejects(verifyWagerMint(token2022, address(1), 6, "11111111111111111111111111111111"), /Unsupported token program/);
+  assert.equal(isSupportedTokenProgram(SPL_TOKEN_PROGRAM) && isSupportedTokenProgram(TOKEN_2022_PROGRAM), true);
+  assert.equal(isSupportedTokenProgram("11111111111111111111111111111111"), false);
+});
+
+test("entering a wager charges no platform fee; the deposit is the exact USD equivalent", async () => {
+  const f = await setup();
+  try {
+    const q = await f.quote();
+    assert.equal(q.tokenAtoms, exactTokenAtoms(q.terms.entry_usd_micros, q.price.price, q.token.decimals));
+    for (const field of ["fee", "feeAtoms", "entryFee", "platformFee"]) {
+      assert.equal(field in (q as unknown as Record<string, unknown>), false, `quote must not carry ${field}`);
+    }
+  } finally { await f.db.close(); }
 });

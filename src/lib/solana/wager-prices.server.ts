@@ -27,7 +27,7 @@ function decimalPrice(value: string): Fraction {
  * price's block time. They are not represented as two independent price feeds.
  * Devnet tokens have no real USD market value and cannot borrow mainnet prices. */
 export async function readWagerPrice(token: { network: SolanaNetwork; mint: string; decimals: number }, rpc: WagerRpc,
-  now = Date.now(), options: { apiKey?: string; fetcher?: typeof fetch } = {}): Promise<WagerPrice> {
+  now: number | (() => number) = Date.now, options: { apiKey?: string; fetcher?: typeof fetch } = {}): Promise<WagerPrice> {
   if (token.network !== "mainnet-beta") throw new Error("Live USD wagering prices require mainnet assets");
   await verifyWagerNetwork(rpc, token.network);
   await verifyWagerMint(rpc, token.mint, token.decimals);
@@ -50,6 +50,8 @@ export async function readWagerPrice(token: { network: SolanaNetwork; mint: stri
   const [published, current] = await Promise.all([rpc<number | null>("getBlockTime", [row.blockId]), rpc<number>("getSlot", [{ commitment: "confirmed" }])]);
   if (!Number.isSafeInteger(published) || !Number.isSafeInteger(current) || row.blockId > current || current - row.blockId > 100) throw new Error("Market price source slot is stale or unverified");
   const result: WagerPrice = { source: "jupiter-v3", mint: token.mint, price: decimalPrice(row.usdPrice), sourceSlot: row.blockId, publishedAt: published! * 1000 };
-  validateWagerPrice(result, token.mint, now);
+  // RPC and pricing may span several blocks. Compare against completion time,
+  // not the instant before those requests; numeric clocks support fixed tests.
+  validateWagerPrice(result, token.mint, typeof now === "function" ? now() : now);
   return result;
 }
