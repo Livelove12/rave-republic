@@ -26,6 +26,7 @@
     "check:game-ui": "node scripts/game-smoke.mjs",
     "check:multiplayer-ui": "node scripts/multiplayer-smoke.mjs",
     "test:economy": "node --experimental-strip-types --test src/lib/economy/ledger.test.ts src/lib/economy/cards.test.ts src/lib/economy/protocol.test.ts src/lib/economy/overdraft.test.ts src/lib/economy/advance.test.ts src/lib/economy/unlocks.test.ts",
+    "test:game-points": "node --experimental-transform-types --test src/lib/economy/game-point-ledger.test.ts",
     "test:security": "node --experimental-strip-types --test src/lib/game/action-validation.test.ts src/lib/solana/wallet-proof.test.ts src/lib/economy/automation.test.ts src/lib/economy/job-auth.test.ts src/lib/economy/jobs.test.ts",
     "check:integrity": "node scripts/integrity-smoke.mjs",
     "check:economy-ui": "node scripts/economy-smoke.mjs",
