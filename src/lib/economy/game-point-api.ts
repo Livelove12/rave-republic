@@ -12,17 +12,21 @@ import { auditGamePointAccount, listGamePointEntries, readGamePointBalance } fro
 export const getGamePointAccount = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
   .handler(async ({ context }) => {
-    const { getSql } = await import("@/lib/db");
-    const sql = await getSql();
-    // `ensurePlayer` normally creates the wallet on first account visit; before
-    // that, report an empty account instead of inventing points.
-    const balance = await readGamePointBalance(sql, context.userId);
-    if (!balance.exists) {
-      return { ...balance, entries: [], audit: null };
-    }
-    const [entries, audit] = await Promise.all([
-      listGamePointEntries(sql, context.userId, { limit: 50 }),
-      auditGamePointAccount(sql, context.userId),
-    ]);
-    return { ...balance, entries, audit };
+    const { withSqlTransaction } = await import("@/lib/db");
+    return withSqlTransaction(async (sql) => {
+      // Balance, history and audit describe the same committed snapshot, even
+      // when gameplay commits a new entry between these queries.
+      await sql.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
+      // `ensurePlayer` normally creates the wallet on first account visit; before
+      // that, report an empty account instead of inventing points.
+      const balance = await readGamePointBalance(sql, context.userId);
+      if (!balance.exists) {
+        return { ...balance, entries: [], audit: null };
+      }
+      const [entries, audit] = await Promise.all([
+        listGamePointEntries(sql, context.userId, { limit: 50 }),
+        auditGamePointAccount(sql, context.userId),
+      ]);
+      return { ...balance, entries, audit };
+    });
   });

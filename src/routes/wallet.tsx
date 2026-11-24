@@ -4,13 +4,14 @@ import { Shell } from "@/components/rave/shell.tsx";
 import { RedirectToSignIn } from "@/lib/auth/gates";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
 import { UNLOCKS, bankerTier, canHostCustom } from "@/lib/economy/unlocks.ts";
-import { getMyWallet, listChainTx } from "@/lib/rave/api.ts";
-import type { ChainTxView, WalletView } from "@/lib/rave/types.ts";
+import { getMyWallet } from "@/lib/rave/api.ts";
+import { getGamePointAccount } from "@/lib/economy/game-point-api.ts";
+import type { GamePointEntry } from "@/lib/economy/game-point-ledger.server.ts";
+import type { WalletView } from "@/lib/rave/types.ts";
 import { SolanaWallet } from "@/components/rave/solana-wallet.tsx";
 import { EmbeddedWallet } from "@/components/rave/embedded-wallet";
 import { PlayerIdentity } from "@/components/rave/player-identity";
 import { SignInSettings } from "@/components/rave/sign-in-settings";
-import { shortKey } from "@/lib/solana/encoding.ts";
 import { Lock } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -18,15 +19,32 @@ export const Route = createFileRoute("/wallet")({ component: WalletPage });
 
 function WalletPage() {
   const { user, isPending } = useCurrentUserState();
+  const userId = user?.id;
   const [wallet, setWallet] = useState<WalletView | null>(null);
-  const [txs, setTxs] = useState<ChainTxView[]>([]);
+  const [txs, setTxs] = useState<GamePointEntry[]>([]);
   const [err, setErr] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!user) return;
-    void getMyWallet().then(setWallet).catch((e: unknown) => setErr(e instanceof Error ? e.message : "Could not load practice wallet"));
-    void listChainTx().then(setTxs).catch((e: unknown) => setErr(e instanceof Error ? e.message : "Could not load practice history"));
-  }, [user]);
+    if (!userId) return;
+    let active = true;
+    setWallet(null);
+    setTxs([]);
+    setErr(null);
+    void (async () => {
+      const wallet = await getMyWallet();
+      const points = await getGamePointAccount();
+      if (!points.exists || !points.reconciled || !points.audit?.consistent) {
+        throw new Error("Could not verify your game points. Please refresh to try again.");
+      }
+      if (active) {
+        setWallet({ ...wallet, gc: points.balance });
+        setTxs(points.entries);
+      }
+    })().catch((e: unknown) => {
+      if (active) setErr(e instanceof Error ? e.message : "Could not load game points. Please refresh to try again.");
+    });
+    return () => { active = false; };
+  }, [userId]);
 
   if (isPending)
     return (
@@ -161,23 +179,25 @@ function WalletPage() {
         </section>
 
         <section className="account-panel mt-6 rounded-2xl p-6">
-          <h2 className="account-label text-[11px]">Practice ledger history · not on-chain</h2>
+          <h2 className="account-label text-[11px]">Game point history</h2>
+          <p className="mt-2 text-xs text-muted">Latest 50 balance changes · non-redeemable GC</p>
           <ul className="mt-4 space-y-3">
             {txs.length === 0 ? <li className="text-sm text-muted">No practice movements yet. Play a table to start the ledger.</li> : null}
             {txs.map((tx) => (
-              <li key={tx.signature} className="border-b border-[#d5ad45]/15 pb-3 font-mono text-[11px] last:border-0">
-                <p className="text-gold">{tx.ix}</p>
-                <p className="mt-1 text-sage">{tx.memo}</p>
-                <p className="mt-1 text-muted">
-                  Simulation ID {shortKey(tx.signature)} · local sequence {tx.slot}
-                  {tx.gcDelta ? ` · ${tx.gcDelta > 0 ? "+" : ""}${tx.gcDelta} GC` : ""}
+              <li key={tx.id} className="border-b border-[#d5ad45]/15 pb-3 text-xs last:border-0">
+                <p className="text-gold">{tx.description}</p>
+                <p className="mt-1 text-sage tabular-nums">{tx.delta > 0 ? "+" : ""}{formatGc(tx.delta)} GC · Balance {formatGc(tx.balanceAfter)} GC</p>
+                <p className="mt-1 break-words text-muted">
+                  <time dateTime={tx.createdAt}>{new Date(tx.createdAt).toLocaleString()}</time>
+                  {tx.roomId ? ` · Room ${tx.roomId}` : ""}
+                  {tx.matchId ? ` · Match ${tx.matchId}` : ""}
                 </p>
               </li>
             ))}
           </ul>
         </section>
         <p className="mt-6 text-xs leading-relaxed text-muted">
-          Practice GC movement is recorded in the app database, not on a public network. The identifiers above are simulated and must never receive funds. Real-token wagers need a reviewed escrow program and verified settlement before launch.
+          Every GC balance change is recorded in your game point history. GC cannot be sold, withdrawn or converted, and stays separate from external wallet assets.
         </p>
         <Link to="/" className="mt-4 inline-flex min-h-11 items-center text-xs tracking-[0.2em] text-muted uppercase">
           Back to the floor

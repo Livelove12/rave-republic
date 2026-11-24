@@ -62,7 +62,7 @@ export interface AppendGamePointInput {
   description: string;
   source: string;
   /** Retrying the same logical operation must reuse this key. */
-  idempotencyKey?: string | null;
+  idempotencyKey: string;
   roomId?: string | null;
   matchId?: string | null;
   eventId?: string | null;
@@ -226,15 +226,14 @@ export async function appendGamePointEntry(
     throw new GamePointLedgerError("invalid", "kind must be credit, debit or adjustment");
   }
   const delta = integer(input.delta, "delta");
+  if (Math.abs(delta) > 2_147_483_647) throw new GamePointLedgerError("invalid", "Amount exceeds the game point limit");
   if (delta === 0) throw new GamePointLedgerError("invalid", "Amount must not be zero");
   if ((kind === "credit" && delta < 0) || (kind === "debit" && delta > 0)) {
     throw new GamePointLedgerError("invalid", "Kind does not match the amount");
   }
   const description = text(input.description, "description", MAX_DESCRIPTION);
   const source = text(input.source, "source", MAX_SOURCE);
-  const idempotencyKey = input.idempotencyKey == null
-    ? null
-    : text(input.idempotencyKey, "idempotencyKey", MAX_KEY);
+  const idempotencyKey = text(input.idempotencyKey, "idempotencyKey", MAX_KEY);
   const roomId = input.roomId == null ? null : text(input.roomId, "roomId", 200);
   const matchId = input.matchId == null ? null : text(input.matchId, "matchId", 200);
   const eventId = input.eventId == null ? null : text(input.eventId, "eventId", 200);
@@ -292,7 +291,7 @@ export async function readGamePointBalance(
     version: Number(row.version),
     updatedAt: iso(row.updated_at),
     projectedBalance: projected,
-    reconciled: projected === null || projected === balance,
+    reconciled: projected === balance,
     exists: true,
   };
 }
@@ -368,6 +367,6 @@ export async function auditGamePointAccount(
     ledgerSum,
     entryCount: Number(row.entry_count),
     consistent: balance === ledgerSum,
-    projected: projected === null || projected === balance,
+    projected: projected === balance,
   };
 }

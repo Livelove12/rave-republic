@@ -34,7 +34,7 @@ export function Shell({ children, gc, backdrop = "sky" }: { children: ReactNode;
             </span>
             <span className="font-display text-sm tracking-[0.22em] text-white uppercase sm:text-base">Rave Republic</span>
           </Link>
-          <nav className="flex w-full items-center justify-center gap-1 text-[11px] font-black tracking-[0.14em] uppercase sm:w-auto sm:justify-start">
+          <nav className="flex w-full flex-wrap items-center justify-center gap-1 text-[11px] font-black tracking-[0.14em] uppercase sm:w-auto sm:justify-start">
             <Link to="/" className="inline-flex min-h-11 items-center px-2 text-sky-100">
               Floor
             </Link>
@@ -46,7 +46,7 @@ export function Shell({ children, gc, backdrop = "sky" }: { children: ReactNode;
                 Account{typeof gc === "number" ? ` · ${gc}` : ""}
               </Link>
             ) : null}
-            <div className="max-w-[42vw] truncate">
+            <div className="flex w-full min-w-0 justify-center sm:w-auto">
               {isPending ? <div className="h-8 w-24 animate-pulse rounded-full bg-white/20" /> : <UserButton />}
             </div>
           </nav>

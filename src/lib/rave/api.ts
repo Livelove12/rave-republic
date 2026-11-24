@@ -267,6 +267,12 @@ async function readWallet(sql: Sql, userId: string): Promise<WalletRow | null> {
   return rows[0] ?? null;
 }
 
+async function lockWallets(sql: Sql, ids: string[]) {
+  for (const id of [...new Set(ids)].sort()) {
+    await sql.query("select user_id from wallets where user_id = $1 for update", [id]);
+  }
+}
+
 async function ensureProtocol(sql: Sql) {
   await sql.query(
     `insert into wallets (user_id, display_name, gc_balance, solana_pubkey)
@@ -388,6 +394,7 @@ async function expireOne(sql: Sql, room: RoomRow) {
   if (await wagerTerms(sql, room.id)) { await cancelWagerRoom(sql, room.id); return; }
   const seats = await loadSeats(sql, room.id);
   const humans = seats.filter((s) => !s.is_bot);
+  await lockWallets(sql, humans.map((s) => s.user_id));
   const entry = Number(room.entry_gc);
   const slot = await nextSlot(sql);
   const balances: PlayerSnap[] = [];
@@ -449,9 +456,9 @@ async function settleSeatAdvance(sql: Sql, room: RoomRow, seat: SeatRow) {
     await recordGc(sql, PROTOCOL_USER, before, before + fee, {
       source: "house_fee",
       description: `Advance fee for room ${room.id}`,
-      idempotencyKey: `room:${room.id}:advance-fee`,
+      idempotencyKey: `room:${room.id}:advance-fee:${seat.user_id}`,
       roomId: room.id,
-      metadata: { ix: "SettleAdvance", fee },
+      metadata: { ix: "SettleAdvance", fee, playerId: seat.user_id },
     });
   }
 }
@@ -485,8 +492,7 @@ export const updateMyProfile = createServerFn({ method: "POST" })
     name: String(d.name ?? "Player").slice(0, 18) || "Player",
     token: tokenZ.parse(d.token),
   }))
-  .handler(async ({ context, data }) => {
-    const sql = await db();
+  .handler(async ({ context, data }) => roomTransaction(async (sql) => {
     await ensurePlayer(sql, context.userId, data.name, data.token);
     await sql.query("update wallets set display_name = $2, token = $3 where user_id = $1", [
       context.userId,
@@ -495,7 +501,7 @@ export const updateMyProfile = createServerFn({ method: "POST" })
     ]);
     const row = await readWallet(sql, context.userId);
     return viewWallet(row!);
-  });
+  }));
 
 export const linkSolanaWallet = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
@@ -620,6 +626,7 @@ async function seatPlayer(
   if (room.status !== "open") return { ok: false as const, error: "Room is locked" };
   const used = new Set(seats.map((s) => s.token));
   const tok = used.has(token) ? (TOKENS_CYCLE.find((t) => !used.has(t)) ?? token) : token;
+  await lockWallets(sql, [userId]);
   const w = await readWallet(sql, userId);
   if (!w) return { ok: false as const, error: "No wallet" };
   const slot = await nextSlot(sql);
@@ -876,8 +883,6 @@ export const leaveRoom = createServerFn({ method: "POST" })
     const room = await getRoomRow(sql, data.id, true);
     if (!room) return { ok: false as const, error: "Room not found" };
     if (room.status !== "open") return { ok: false as const, error: "Match already locked" };
-    const w = await readWallet(sql, context.userId);
-    if (!w) return { ok: false as const, error: "No wallet" };
     const seats = await loadSeats(sql, room.id);
     const mine = seats.find((s) => s.user_id === context.userId && !s.is_bot);
     const { wagerTerms, cancelWagerRoom } = await import("@/lib/economy/wagers.server.ts");
@@ -887,6 +892,11 @@ export const leaveRoom = createServerFn({ method: "POST" })
       return { ok: true as const };
     }
     if (!mine) return { ok: false as const, error: "You are not seated" };
+    // Leaving can expire the room and refund every remaining player. Acquire
+    // the whole set before the first mutation, in the same order as settlement.
+    await lockWallets(sql, seats.filter((s) => !s.is_bot).map((s) => s.user_id));
+    const w = await readWallet(sql, context.userId);
+    if (!w) return { ok: false as const, error: "No wallet" };
     const slot = await nextSlot(sql);
     const leave = applyLeave(
       {
@@ -1038,8 +1048,7 @@ async function settleIfNeeded(sql: Sql, room: RoomRow, matchId: string, state: G
   const settled = applySettleMatch(state, room.stake_tier as StakeTier, slot, room.id);
   if (!settled.ok) return { state, payouts: null, pot: 0, house: 0, sig: null };
   // Stable lock order also prevents concurrent matches from losing wallet credits.
-  const walletIds = [...new Set([PROTOCOL_USER, ...state.players.filter((p) => !p.isBot).map((p) => p.id)])].sort();
-  for (const id of walletIds) await sql.query("select user_id from wallets where user_id = $1 for update", [id]);
+  await lockWallets(sql, [PROTOCOL_USER, ...state.players.filter((p) => !p.isBot).map((p) => p.id)]);
   for (const p of settled.payouts.filter((x) => !x.isBot)) {
     const w = await readWallet(sql, p.userId);
     if (!w) continue;

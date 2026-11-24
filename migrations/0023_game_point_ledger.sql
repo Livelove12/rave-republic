@@ -26,13 +26,14 @@ create table if not exists game_point_entries (
   balance_after integer not null check (balance_after >= 0),
   description text not null check (char_length(btrim(description)) between 1 and 240),
   source text not null check (char_length(source) between 1 and 64),
-  idempotency_key text check (idempotency_key is null or char_length(idempotency_key) between 1 and 200),
+  idempotency_key text not null check (char_length(btrim(idempotency_key)) between 1 and 200),
   room_id text,
   match_id text,
   event_id text,
   metadata jsonb not null default '{}'::jsonb,
   created_at timestamptz not null default now(),
   constraint game_point_entries_amount_matches_delta check (amount = abs(delta)),
+  constraint game_point_entries_balance_matches_delta check (balance_after::bigint = balance_before::bigint + delta),
   constraint game_point_entries_kind_matches_sign check (
     (kind = 'credit' and delta > 0)
     or (kind = 'debit' and delta < 0)
@@ -119,6 +120,7 @@ create or replace function append_game_point_entry(
   p_metadata jsonb default '{}'::jsonb
 ) returns game_point_entries
 language plpgsql
+set rave.game_point_write = 'on'
 as $$
 declare
   v_entry game_point_entries;
@@ -129,7 +131,7 @@ begin
   if p_delta is null or p_delta = 0 then
     raise exception 'Game point entry must change the balance';
   end if;
-  if p_kind not in ('credit', 'debit', 'adjustment') then
+  if p_kind is null or p_kind not in ('credit', 'debit', 'adjustment') then
     raise exception 'Invalid game point entry kind';
   end if;
   if (p_kind = 'credit' and p_delta < 0) or (p_kind = 'debit' and p_delta > 0) then
@@ -141,22 +143,28 @@ begin
   if p_source is null or btrim(p_source) = '' then
     raise exception 'Game point entry needs a source';
   end if;
+  if p_idempotency_key is null or btrim(p_idempotency_key) = '' then
+    raise exception 'Game point entry needs an idempotency key';
+  end if;
 
   if p_idempotency_key is not null then
     select * into v_entry
       from game_point_entries
      where account_id = p_account_id and idempotency_key = p_idempotency_key;
     if found then
-      if v_entry.delta <> p_delta or v_entry.kind <> p_kind then
+      if row(v_entry.delta, v_entry.kind, v_entry.description, v_entry.source,
+             v_entry.room_id, v_entry.match_id, v_entry.event_id, v_entry.metadata)
+         is distinct from row(p_delta, p_kind, btrim(p_description), btrim(p_source),
+                              p_room_id, p_match_id, p_event_id, coalesce(p_metadata, '{}'::jsonb)) then
         raise exception 'Game point idempotency conflict';
       end if;
       return v_entry;
     end if;
   end if;
 
-  insert into game_point_balances (account_id, balance, version)
-  select user_id, gc_balance, 0 from wallets where user_id = p_account_id
-  on conflict (account_id) do nothing;
+  -- All gameplay paths lock wallets first. Match that order to avoid a
+  -- wallet/balance lock inversion with a concurrent gameplay transaction.
+  perform 1 from wallets where user_id = p_account_id for update;
 
   select balance, version into v_balance, v_version
     from game_point_balances where account_id = p_account_id for update;
@@ -171,7 +179,10 @@ begin
       from game_point_entries
      where account_id = p_account_id and idempotency_key = p_idempotency_key;
     if found then
-      if v_entry.delta <> p_delta or v_entry.kind <> p_kind then
+      if row(v_entry.delta, v_entry.kind, v_entry.description, v_entry.source,
+             v_entry.room_id, v_entry.match_id, v_entry.event_id, v_entry.metadata)
+         is distinct from row(p_delta, p_kind, btrim(p_description), btrim(p_source),
+                              p_room_id, p_match_id, p_event_id, coalesce(p_metadata, '{}'::jsonb)) then
         raise exception 'Game point idempotency conflict';
       end if;
       return v_entry;
@@ -182,8 +193,6 @@ begin
   if v_after < 0 then
     raise exception 'Insufficient game points';
   end if;
-
-  perform set_config('rave.game_point_write', 'on', true);
 
   insert into game_point_entries (
     account_id, seq, kind, amount, delta, balance_before, balance_after,
@@ -225,7 +234,7 @@ begin
 
   return new;
 end;
-$$ language plpgsql;
+$$ language plpgsql set rave.game_point_write = 'on';
 
 do $$ begin
   if not exists (select 1 from pg_trigger where tgname = 'wallets_seed_game_point_account') then
@@ -242,76 +251,72 @@ end $$;
 -- because migrations run in a single transaction.
 drop trigger if exists game_point_balances_guard on game_point_balances;
 drop trigger if exists game_point_wallet_guard on wallets;
+drop trigger if exists game_point_entries_insert_guard on game_point_entries;
 
 insert into game_point_balances (account_id, balance, version)
-select user_id, gc_balance, 0 from wallets
+select user_id, 0, 0 from wallets
 on conflict (account_id) do nothing;
 
--- Import the legacy tx_log as read-only history. Deltas come from the recorded
--- before/after balances, because legacy `amount` was the operation size (a GM
--- lock stored a positive amount while the balance went down).
-insert into game_point_entries (
-  account_id, seq, kind, amount, delta, balance_before, balance_after,
-  description, source, idempotency_key, room_id, metadata, created_at
-)
-select
-  s.user_id,
-  s.rn,
-  case when s.d > 0 then 'credit' else 'debit' end,
-  abs(s.d),
-  s.d,
-  s.before_balance,
-  s.after_balance,
-  'Legacy ' || s.tx_type,
-  'legacy',
-  'legacy:tx:' || s.id,
-  s.room_id,
-  jsonb_build_object('legacy', true, 'txType', s.tx_type, 'legacyAmount', s.amount),
-  s.created_at
-from (
-  select
-    t.*,
-    row_number() over (partition by t.user_id order by t.created_at, t.id) as rn,
-    (t.after_balance - t.before_balance) as d
-  from tx_log t
-) s
-where s.d <> 0
-  and exists (select 1 from game_point_balances b where b.account_id = s.user_id)
-  and not exists (select 1 from game_point_entries e where e.account_id = s.user_id)
-on conflict (account_id, seq) do nothing;
-
--- Continue after the imported history.
-update game_point_balances b
-   set version = coalesce((select max(e.seq) from game_point_entries e where e.account_id = b.account_id), 0),
-       balance = coalesce((select sum(e.delta) from game_point_entries e where e.account_id = b.account_id), 0);
-
--- The legacy wallet balance is what players currently see; reconcile the
--- ledger to it once, with an explicit adjustment entry rather than a silent
--- overwrite.
+-- Preserve recorded history, explicitly bridging missing opening balances and
+-- gaps. A truncated legacy history may start with a debit; summing those deltas
+-- without an opening adjustment would create a negative running balance.
 do $$
 declare
   r record;
+  t record;
+  v_balance integer;
+  v_seq bigint;
+  v_delta integer;
 begin
   for r in
-    select b.account_id, b.balance as ledger_balance, w.gc_balance as wallet_balance
-      from game_point_balances b
-      join wallets w on w.user_id = b.account_id
-     where b.balance <> w.gc_balance
+    select w.user_id as account_id, w.gc_balance as wallet_balance
+      from wallets w
+     where not exists (select 1 from game_point_entries e where e.account_id = w.user_id)
   loop
-    perform append_game_point_entry(
-      r.account_id,
-      'adjustment',
-      r.wallet_balance - r.ledger_balance,
-      'Reconcile with legacy wallet balance',
-      'migration',
-      'migration:reconcile:' || r.account_id
-    );
+    v_balance := 0;
+    v_seq := 0;
+    for t in select * from tx_log where user_id = r.account_id
+               and after_balance <> before_balance order by created_at, id
+    loop
+      if t.before_balance <> v_balance then
+        v_seq := v_seq + 1;
+        v_delta := t.before_balance - v_balance;
+        insert into game_point_entries (
+          account_id, seq, kind, amount, delta, balance_before, balance_after,
+          description, source, idempotency_key, metadata, created_at
+        ) values (
+          r.account_id, v_seq, 'adjustment', abs(v_delta), v_delta, v_balance, t.before_balance,
+          'Reconcile gap in legacy history', 'migration', 'migration:gap:' || t.id,
+          jsonb_build_object('legacyTxId', t.id), t.created_at
+        );
+      end if;
+      v_seq := v_seq + 1;
+      v_delta := t.after_balance - t.before_balance;
+      insert into game_point_entries (
+        account_id, seq, kind, amount, delta, balance_before, balance_after,
+        description, source, idempotency_key, room_id, metadata, created_at
+      ) values (
+        r.account_id, v_seq, case when v_delta > 0 then 'credit' else 'debit' end,
+        abs(v_delta), v_delta, t.before_balance, t.after_balance,
+        left('Legacy ' || t.tx_type, 240), 'legacy', 'legacy:tx:' || t.id, t.room_id,
+        jsonb_build_object('legacy', true, 'txType', t.tx_type, 'legacyAmount', t.amount,
+                           'legacyMetadata', t.metadata), t.created_at
+      );
+      v_balance := t.after_balance;
+    end loop;
+    update game_point_balances set balance = v_balance, version = v_seq where account_id = r.account_id;
+    if v_balance <> r.wallet_balance then
+      perform append_game_point_entry(
+        r.account_id, 'adjustment', r.wallet_balance - v_balance,
+        'Reconcile with legacy wallet balance', 'migration', 'migration:reconcile:' || r.account_id
+      );
+    end if;
   end loop;
 end $$;
 
 do $$ begin
   if not exists (select 1 from pg_trigger where tgname = 'game_point_balances_guard') then
-    create trigger game_point_balances_guard before update or delete on game_point_balances
+    create trigger game_point_balances_guard before insert or update or delete on game_point_balances
       for each row execute function guard_game_point_balance_write();
   end if;
   if not exists (select 1 from pg_trigger where tgname = 'game_point_wallet_guard') then
@@ -319,3 +324,12 @@ do $$ begin
       for each row execute function guard_game_point_wallet_balance();
   end if;
 end $$;
+
+create trigger game_point_entries_insert_guard before insert on game_point_entries
+  for each row execute function guard_game_point_balance_write();
+drop trigger if exists game_point_entries_no_truncate on game_point_entries;
+create trigger game_point_entries_no_truncate before truncate on game_point_entries
+  for each statement execute function prevent_game_point_history_mutation();
+drop trigger if exists game_point_balances_no_truncate on game_point_balances;
+create trigger game_point_balances_no_truncate before truncate on game_point_balances
+  for each statement execute function prevent_game_point_history_mutation();

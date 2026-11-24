@@ -42,7 +42,7 @@ function entry(overrides: Partial<{
   kind: "credit" | "debit" | "adjustment";
   description: string;
   source: string;
-  idempotencyKey: string | null;
+  idempotencyKey: string;
   roomId: string | null;
   matchId: string | null;
   metadata: Record<string, unknown>;
@@ -118,6 +118,10 @@ test("a replayed operation is applied once, but a conflicting replay is rejected
 
     assert.equal(replay.id, first.id);
     assert.equal((await readGamePointBalance(f.sql, "alice")).balance, 175);
+    for (const changed of [{ roomId: "OTHER" }, { description: "Different reason" }, { metadata: { rank: 2 } }]) {
+      await assert.rejects(appendGamePointEntry(f.sql, entry({ delta: 75, idempotencyKey: "settle:1", ...changed })),
+        /Duplicate game point transaction/);
+    }
     assert.equal((await listGamePointEntries(f.sql, "alice")).length, 2); // opening + one credit
 
     await assert.rejects(
@@ -219,6 +223,8 @@ test("unknown accounts and malformed operations are rejected before writing", as
       entry({ delta: 5, kind: "debit" }),
       entry({ description: "   " }),
       entry({ delta: 1.5 }),
+      entry({ idempotencyKey: " " }),
+      entry({ delta: 2_147_483_648 }),
     ]) {
       await assert.rejects(
         appendGamePointEntry(f.sql, bad),
@@ -228,6 +234,53 @@ test("unknown accounts and malformed operations are rejected before writing", as
   } finally {
     await f.db.close();
   }
+});
+
+test("append restores write guards within an outer transaction and rollback removes all effects", async () => {
+  const f = await fixture();
+  try {
+    await wallet(f.db, "alice", 10);
+    await f.db.transaction(async (tx) => {
+      await appendGamePointEntry(sqlFor(tx), entry());
+      await tx.query("SAVEPOINT guard_check");
+      await assert.rejects(tx.query("update wallets set gc_balance=999 where user_id='alice'"), /maintained by the ledger/);
+      await tx.query("ROLLBACK TO SAVEPOINT guard_check");
+      assert.equal((await readGamePointBalance(sqlFor(tx), "alice")).balance, 110);
+    });
+    await assert.rejects(f.db.transaction(async (tx) => {
+      await appendGamePointEntry(sqlFor(tx), entry({ idempotencyKey: "rolled-back" }));
+      throw new Error("rollback operation");
+    }), /rollback operation/);
+    assert.equal((await readGamePointBalance(f.sql, "alice")).balance, 110);
+    assert.equal((await listGamePointEntries(f.sql, "alice")).length, 2);
+    await assert.rejects(f.db.query("insert into game_point_entries select 999, account_id, 3, kind, amount, delta, balance_before, balance_after, description, source, 'forged', room_id, match_id, event_id, metadata, created_at from game_point_entries limit 1"), /maintained by the ledger/);
+    await assert.rejects(f.db.query("truncate game_point_entries"), /append-only/);
+  } finally { await f.db.close(); }
+});
+
+test("legacy missing openings and discontinuities get explicit adjustments with a continuous audit trail", async () => {
+  const f = await fixture(async (db) => {
+    await wallet(db, "legacy", 70);
+    await db.exec(`insert into tx_log(user_id,tx_type,amount,before_balance,after_balance,created_at) values
+      ('legacy','lock',20,100,80,'2026-01-01'),
+      ('legacy','void',0,80,80,'2026-01-02'),
+      ('legacy','lock',30,90,60,'2026-01-03')`);
+  });
+  try {
+    const history = (await listGamePointEntries(f.sql, "legacy")).reverse();
+    assert.deepEqual(history.map((e) => e.delta), [100, -20, 10, -30, 10]);
+    let balance = 0;
+    for (const [index, e] of history.entries()) {
+      assert.equal(e.seq, index + 1);
+      assert.equal(e.balanceBefore, balance);
+      balance += e.delta;
+      assert.equal(e.balanceAfter, balance);
+    }
+    assert.equal(balance, 70);
+    assert.equal((await auditGamePointAccount(f.sql, "legacy")).consistent, true);
+    await f.db.exec(f.ledgerMigration);
+    assert.equal((await listGamePointEntries(f.sql, "legacy")).length, 5);
+  } finally { await f.db.close(); }
 });
 
 test("migration imports legacy tx_log, reconciles drift and is repeatable", async () => {

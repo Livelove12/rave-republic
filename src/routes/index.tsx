@@ -17,6 +17,7 @@ export const Route = createFileRoute("/")({ component: Home });
 
 function Home() {
   const { user, isPending } = useCurrentUserState();
+  const userId = user?.id;
   const [wallet, setWallet] = useState<WalletView | null>(null);
   const [demo, setDemo] = useState<DemoConfig | null>(null);
   const [setup, setSetup] = useState(false);
@@ -25,14 +26,14 @@ function Home() {
   const quit = useSession((s) => s.quit);
 
   useEffect(() => {
-    if (!user) {
-      setWallet(null);
-      return;
-    }
+    setWallet(null);
+    if (!userId) return;
+    let active = true;
     void getMyWallet()
-      .then(setWallet)
-      .catch(() => setWallet(null));
-  }, [user]);
+      .then((value) => { if (active) setWallet(value); })
+      .catch(() => { if (active) setWallet(null); });
+    return () => { active = false; };
+  }, [userId]);
 
   function startDemo(config: DemoConfig) {
     const you = config.seats.find((s) => s.human) ?? config.seats[0]!;
