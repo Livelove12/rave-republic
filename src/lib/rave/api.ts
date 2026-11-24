@@ -259,6 +259,14 @@ async function recordGc(
     roomId: context.roomId ?? null,
     matchId: context.matchId ?? null,
     metadata: context.metadata,
+    provenance: {
+      classification: context.source === "wallet_initialization" ? "promotional"
+        : ["match_payout", "room_refund", "room_expiry"].includes(context.source) ? "match_settlement" : "game_spend",
+      gameId: "monopoly",
+      ...(context.source === "wallet_initialization" ? {} : {
+        originatingPlayerId: typeof context.metadata?.playerId === "string" ? context.metadata.playerId : userId,
+      }),
+    },
   });
 }
 

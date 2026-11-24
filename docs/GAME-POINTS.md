@@ -126,6 +126,64 @@ description. It exists for migration reconciliation and support corrections.
 Adjustments still go through the same lock, idempotency and append-only rules;
 no admin path may mutate a balance directly.
 
+## Balance provenance
+
+`0024_game_point_provenance.sql` adds accounting origin without changing a single
+historical entry. GC is still practice credit; provenance never grants staking,
+overdraft, loan, reward or external-asset eligibility.
+
+| Table | Role |
+| --- | --- |
+| `game_point_provenance` | One immutable row per entry: classification, original reference, source/destination, originating player, game and transfer link. |
+| `game_point_lots` | Original credits and transfer-carried child lots. A lot is never relabelled. |
+| `game_point_consumptions` | Which lot amounts each debit consumed (deterministic FIFO). |
+| `game_point_transfers` | One paired sender/recipient transfer operation. |
+| `game_point_integrity_issues` | Read-only diagnostics: missing provenance, broken sequence/balance chain, bad lot lineage, invalid consumption and unpaired transfers. |
+
+Classifications are `promotional`, `game_earned`, `match_settlement`,
+`administrative_adjustment`, `internal_transfer`, `game_spend` and
+`legacy_unknown`. `legacy_unknown` is explicit: imported history is not guessed
+into a category.
+
+Every new entry records the original transaction reference (its idempotency key,
+or an explicit `originalReference`), the associated room/match/event, the
+originating player where relevant, and whether it is an `in` or `out` leg. The
+browser never supplies any of these fields.
+
+### Player transfers
+
+`transfer_game_points()` is one SQL statement: it locks both wallets in
+canonical username order, checks spendable GC (balance minus existing collateral
+locks), inserts one transfer row, then appends the sender debit and recipient
+credit. Errors roll back the transfer, both entries and all lots. The deferred
+pair trigger rejects a committed transfer that does not have exactly one `out`
+and one `in` leg.
+
+The recipient's existing lots are untouched. The transferred amount is carried
+as child lots of the sender's original lots, so a recipient with mixed origins
+keeps each origin's remaining amount instead of having the whole balance
+attributed to the latest sender. Multiple hops and circular transfers retain the
+root origin.
+
+The authenticated sender is always the session user. The recipient is resolved
+from an active, chosen username; no account id or balance is accepted from the
+browser. `sendGamePoints` uses a client operation id as the idempotency key so an
+uncertain retry cannot post twice, and applies the shared per-player rate limit.
+
+### Reconciliation
+
+`auditPointProvenance()` checks that the ledger balance, entry count/version,
+wallet projection and remaining lot total agree, and collects integrity issues.
+`record_game_point_provenance()` refuses to append when existing lots do not sum
+to the entry's `balance_before`, so detected corruption blocks further movement
+rather than silently compounding. An operator repair requires a reviewed,
+explicit correction; provenance rows, lots, consumptions and transfers reject
+`UPDATE`, `DELETE` and `TRUNCATE`.
+
+The wallet screen shows the current balance split by original credit, each
+entry's classification and counterparty, and whether origins reconcile. This is
+internal accounting only and must not be presented as ownership of a token.
+
 ## Migration and backfill
 
 `0023` seeds one balance row per wallet, imports legacy `tx_log` rows as
@@ -150,14 +208,19 @@ new account also has exactly one starting transaction.
    entry.
 5. Idempotency keys are derived from the operation's natural identity, not from
    a timestamp or random value.
-6. GC never becomes withdrawable, transferable off-platform or convertible.
+6. GC never becomes withdrawable, redeemable or convertible. On-platform
+   player-to-player transfers are internal bookkeeping and preserve origin.
+7. Every entry has exactly one provenance row; a credit's lots sum to its delta
+   and a debit consumes exactly `-delta` across existing lots.
 
 ## Tests
 
-`npm run test:game-points` (PGlite, real migrations `0002` + `0023`) covers
-history fields, replay payload conflicts, queued appends, overdraw rejection,
-function-scoped guards, rollback, append-only history, malformed input, incomplete
-legacy backfill, repeatability and opening entries.
+`npm run test:game-points` (PGlite, real migrations `0002`, `0023` and `0024`)
+covers history fields, replay payload conflicts, queued appends, overdraw
+rejection, function-scoped guards, rollback, append-only history, malformed
+input, incomplete legacy backfill, repeatability, opening entries, provenance
+lots, multi-hop and circular transfers, conflicting transfer replays, forged
+provenance, reconciliation and privileged corruption detection.
 
 For actual multi-connection contention, run
 `GAME_POINT_TEST_DATABASE_URL=<disposable-postgres-url> node --test scripts/game-point-postgres.test.mjs`.
