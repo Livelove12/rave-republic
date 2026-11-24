@@ -4,9 +4,10 @@ Read and follow `.cursor/rules/verify-each-task.mdc` for every task in this
 repository. The user requires change inspection and relevant tests after each
 prompt, before proceeding to the next task or reporting completion.
 
-Also follow `.cursor/rules/skills-library-reference.mdc`: use https://skills.sh/
-as an on-demand reference for any task, selecting useful skills autonomously
-while preserving project requirements and reviewing external guidance for safety.
+Also follow `.cursor/rules/skills-library-reference.mdc`: consult https://skills.sh/
+and https://solana.ai/, plus https://github.com/solana-foundation/awesome-solana-ai,
+for every task and action decision, selecting useful tools,
+current guidance and lower-cost approaches while preserving project requirements.
 
 ## UI design
 

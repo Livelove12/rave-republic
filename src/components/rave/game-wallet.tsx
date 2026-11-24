@@ -13,7 +13,7 @@ export function GameWallet({ wallet, selfId }: { wallet: GameWalletView; selfId:
         <div>
           <h2 className="font-bold">One currency for every player</h2>
           <p>{wallet.startingUnits.toLocaleString()} starting Monopoly units represent the locked {wallet.entryUsd} entry reference. Purchases, rent, auctions and trades all use Monopoly units, never SPL amounts.</p>
-          <ul className="mt-2" aria-label="Player game balances">{wallet.players.map(player => <li key={player.id}>{player.name}: {player.monopolyUnits} Monopoly · {player.usdReference.display} reference</li>)}</ul>
+          <ul className="mt-2" aria-label="Player game balances">{wallet.players.map(player => <li key={player.id}>{player.name}{player.username ? ` (@${player.username})` : ""}: {player.monopolyUnits} Monopoly · {player.usdReference.display} reference</li>)}</ul>
           <p className="mt-2">Your original contribution: {wallet.contributionUsd}. Retained entry pot: {wallet.poolUsd} at accepted deposit rates—not a current market valuation. Pending refunds are reserved within this pot.</p>
         </div>
         <div>

@@ -5,6 +5,7 @@ import { isSolanaAddress, formatUnits, type SolanaNetwork } from "../solana/netw
 import { isWagerSignature, isSupportedTokenProgram, verifyFinalizedSplMovement, type WagerRpc } from "../solana/helius-wagers.server.ts";
 import { MAX_WAGER_PRICE_AGE_MS, validateWagerPrice, type WagerPrice } from "../solana/wager-prices.server.ts";
 import { assertEqualUsd, displayUsd, exactTokenAtoms, fraction, positive } from "./wager-values.ts";
+import { loadUsernamesById, resolveRoomAccount } from "../rave/player-identity.server.ts";
 
 type Database = Pick<Sql, "query">;
 export interface ApprovedWagerToken {
@@ -170,6 +171,7 @@ export async function acceptWagerDeposit(sql: Database, adapters: WagerAdapters,
   if (movement.slot !== receipt.slot || movement.blockTime !== receipt.blockTime) throw new Error("Escrow receipt and finalized Helius evidence disagree");
   return adapters.transaction(async tx => {
     await tx.query("SELECT pg_advisory_xact_lock(hashtext($1)::bigint)", [input.userId]);
+    await resolveRoomAccount(tx, input.userId);
     if (await replay(tx)) return { accepted: false, entryUsd: displayUsd(quote.terms.entry_usd_micros) };
     const verifiedAt = Math.max(now, (adapters.now ?? Date.now)());
     if (verifiedAt >= quote.expiresAt || receipt.blockTime > verifiedAt) throw new Error("Quote expired during finality verification; escrow reconciliation/refund is required");
@@ -205,10 +207,11 @@ export async function assertWagerRoomFunded(sql: Database, roomId: string, seats
     || !rows.some(r => r.user_id === s.user_id && r.usd_micros === terms.entry_usd_micros))) throw new Error("Every player must fund exactly the same verified USD entry before the game starts");
   return terms;
 }
-export async function wagerStartingPlayers(sql: Database, roomId: string, seats: Array<{ user_id: string; name: string; token: TokenId; is_bot: boolean; extra_mm?: number; advance_principal?: number }>) {
+export async function wagerStartingPlayers(sql: Database, roomId: string, seats: Array<{ user_id: string; name: string; username?: string; token: TokenId; is_bot: boolean; extra_mm?: number; advance_principal?: number }>) {
   if (!await assertWagerRoomFunded(sql, roomId, seats)) throw new Error("Not a funded USD wager room");
   const rows = await sql.query<{ user_id: string; wallet: string }>("SELECT user_id,receipt->>'wallet' AS wallet FROM wager_deposits WHERE room_id=$1", [roomId]);
-  return seats.map(seat => ({ id: seat.user_id, name: seat.name, token: seat.token, isBot: false,
+  const usernames = await loadUsernamesById(sql, seats.map(seat => seat.user_id));
+  return seats.map(seat => ({ id: seat.user_id, name: seat.name, ...(usernames[seat.user_id] || seat.username ? { username: usernames[seat.user_id] ?? seat.username } : {}), token: seat.token, isBot: false,
     wallet: rows.find(r => r.user_id === seat.user_id)!.wallet, startingCash: STARTING_CASH }));
 }
 /** Reuses the room lifecycle transaction. This queues exact-asset refunds, never

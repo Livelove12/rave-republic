@@ -73,6 +73,8 @@ export function HouseRulesSlide({
   value,
   players,
   online,
+  canEdit,
+  playerLimit,
   onCancel,
   onAccept,
 }: {
@@ -83,17 +85,24 @@ export function HouseRulesSlide({
     onPropose: (rules: HouseRuleSettings) => void;
     onAccept: () => void;
   };
+  canEdit?: boolean;
+  playerLimit?: number;
   onCancel: () => void;
   onAccept: (next: HouseRuleSettings) => void;
 }) {
   const [draft, setDraft] = useState(value);
   const [marks, setMarks] = useState<string[]>([]);
+  const editable = canEdit ?? !online;
+  const maxBankruptcies = Math.max(1, Math.min(4, (playerLimit ?? players.length) - 1));
   const serverStamp = rulesStamp(value);
   useEffect(() => {
     setDraft(value);
     // Only reset the editor when the server sheet actually changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [serverStamp]);
+  useEffect(() => {
+    if (editable) setDraft(current => ({ ...current, bankruptcyLimit: Math.min(current.bankruptcyLimit ?? 0, maxBankruptcies) }));
+  }, [editable, maxBankruptcies, serverStamp]);
   const signers = players.filter((p) => p.human);
   const stamp = JSON.stringify(draft);
   const dirty = rulesStamp(draft) !== serverStamp;
@@ -102,6 +111,7 @@ export function HouseRulesSlide({
   const nextName = nextIndex >= 0 ? signers[nextIndex]!.name : signers[0]?.name;
 
   function set<K extends keyof HouseRuleSettings>(key: K, next: HouseRuleSettings[K]) {
+    if (!editable) return;
     setDraft((d) => ({ ...d, [key]: next }));
   }
 
@@ -134,12 +144,16 @@ export function HouseRulesSlide({
             <h1 className="font-display text-xl font-black tracking-widest text-[#f0f8ff] uppercase sm:text-2xl">House rules</h1>
           </div>
         </div>
-        <p className="mb-3 text-center text-[11px] leading-snug font-bold text-[#163042]">
+        <p className="mb-3 text-center text-[11px] leading-snug font-bold text-[#dbeaf2]">
           {online
-            ? "Each player accepts on their own screen. Propose a change and every signature clears."
-            : signers.length < 2
-              ? "Only human seats sign. Mark a second seat Human if someone else is at the table."
-              : "Both of you have to accept this exact sheet. Change a rule and every signature clears."}
+            ? editable
+              ? "You set the table rules. Propose a change and every signature clears; the match starts after every human accepts."
+              : "Only the host can set or edit the rules. Review this sheet and accept when you are ready."
+            : !editable
+              ? "Only the host can set or edit the rules. Review this sheet while waiting."
+              : signers.length < 2
+                ? "Only human seats sign. Mark a second seat Human if someone else is at the table."
+                : "Both of you have to accept this exact sheet. Change a rule and every signature clears."}
         </p>
         <ul className="mb-3 grid grid-cols-2 gap-1.5">
           {players.map((p, i) => {
@@ -155,6 +169,19 @@ export function HouseRulesSlide({
           })}
         </ul>
 
+        <section className="skeuo-rule-row mb-4 rounded-lg p-3" aria-labelledby="ending-title">
+          <label id="ending-title" htmlFor="ending-rule" className="block font-display text-sm uppercase">Winning / end-game criteria</label>
+          <select id="ending-rule" className="account-field mt-2 min-h-11 w-full rounded px-3" disabled={!editable}
+            value={draft.bankruptcyLimit ?? 0} onChange={event => set("bankruptcyLimit", Number(event.target.value))}>
+            <option value={0}>Last man standing</option>
+            {Array.from({ length: maxBankruptcies }, (_, index) => index + 1).map(count => (
+              <option key={count} value={count}>After {count} bankrupt {count === 1 ? "player" : "players"}</option>
+            ))}
+          </select>
+          <p className="mt-2 text-xs leading-relaxed">At the bankruptcy limit, the remaining player with the highest net worth wins; seat order breaks ties. Forfeits count as eliminations. The limit is capped at one fewer than the starting players. Timed and turn limits still apply.</p>
+          <p className="mt-2 text-xs leading-relaxed">Forfeit: cash + unmortgaged deeds at mortgage value + buildings at half cost are split equally among the remaining players (including bots) and the bank. Mortgaged deeds pay nothing again; cards return to their decks. Whole-MM change stays with the bank.</p>
+        </section>
+
         <section className="mb-4 space-y-2">
           {ROWS.map((row) => (
             <article key={row.key} className="skeuo-rule-row flex items-center justify-between gap-2 rounded-lg p-1.5">
@@ -165,7 +192,8 @@ export function HouseRulesSlide({
                     <button
                       key={String(opt.value)}
                       type="button"
-                      className={`min-h-11 rounded py-1.5 text-xs tracking-wide ${on ? "skeuo-btn-selected font-black" : "skeuo-btn-unselected font-bold"}`}
+                      disabled={!editable}
+                      className={`min-h-11 rounded py-1.5 text-xs tracking-wide disabled:cursor-not-allowed disabled:opacity-40 ${on ? "skeuo-btn-selected font-black" : "skeuo-btn-unselected font-bold"}`}
                       onClick={() => set(row.key, opt.value as never)}
                     >
                       {opt.label}
@@ -188,7 +216,8 @@ export function HouseRulesSlide({
                 <button
                   key={row.key}
                   type="button"
-                  className="skeuo-rule-row flex min-h-11 w-full items-center gap-2.5 rounded-lg p-1.5 text-left"
+                  disabled={!editable}
+                  className="skeuo-rule-row flex min-h-11 w-full items-center gap-2.5 rounded-lg p-1.5 text-left disabled:cursor-not-allowed disabled:opacity-40"
                   onClick={() => set(row.key, !on as never)}
                 >
                   <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded ${on ? "skeuo-checkbox-active" : "skeuo-checkbox-inactive"}`}>
@@ -203,7 +232,7 @@ export function HouseRulesSlide({
           <section className="skeuo-rule-row flex flex-col justify-between rounded-xl p-3">
             <div className="flex items-center gap-3">
               <div className="flex flex-col items-center gap-1">
-                <button type="button" className="skeuo-btn-unselected min-h-8 rounded px-2 py-1 text-[11px] font-black" onClick={() => set("turnLimit", draft.turnLimit + 10)}>
+                <button type="button" disabled={!editable} className="skeuo-btn-unselected min-h-8 rounded px-2 py-1 text-[11px] font-black disabled:cursor-not-allowed disabled:opacity-40" onClick={() => set("turnLimit", draft.turnLimit + 10)}>
                   +10
                 </button>
                 <span className="text-cyan-300">▲</span>
@@ -211,7 +240,8 @@ export function HouseRulesSlide({
                 <span className="text-cyan-300">▼</span>
                 <button
                   type="button"
-                  className="skeuo-btn-unselected min-h-8 rounded px-2 py-1 text-[11px] font-black"
+                  disabled={!editable}
+                  className="skeuo-btn-unselected min-h-8 rounded px-2 py-1 text-[11px] font-black disabled:cursor-not-allowed disabled:opacity-40"
                   onClick={() => set("turnLimit", Math.max(0, draft.turnLimit - 10))}
                 >
                   -10
@@ -222,7 +252,7 @@ export function HouseRulesSlide({
                 <p className="text-[10px] leading-tight text-slate-300">0 means play until one player is left.</p>
               </div>
             </div>
-            <button type="button" className="skeuo-btn-unselected mt-3 min-h-11 w-full rounded-lg py-2 text-xs font-extrabold tracking-wider uppercase" onClick={() => setDraft(OFFICIAL_RULES)}>
+            <button type="button" disabled={!editable} className="skeuo-btn-unselected mt-3 min-h-11 w-full rounded-lg py-2 text-xs font-extrabold tracking-wider uppercase disabled:cursor-not-allowed disabled:opacity-40" onClick={() => setDraft(OFFICIAL_RULES)}>
               Reset to official rules
             </button>
           </section>
@@ -230,30 +260,40 @@ export function HouseRulesSlide({
       </main>
 
       <footer className="fixed inset-x-0 bottom-0 z-40 border-t-2 border-[#54738f] bg-gradient-to-t from-[#202e3b] via-[#2d3f50] to-[#3a5166] p-2.5 pb-4 shadow-[0_-5px_15px_rgba(0,0,0,0.5)]">
-        <div className="mx-auto grid w-full max-w-xl grid-cols-3 gap-2.5">
-          <button type="button" className="skeuo-btn-secondary min-h-11 rounded-lg py-2.5 text-xs font-bold tracking-wider text-slate-900 uppercase" onClick={onCancel}>
-            Cancel
-          </button>
-          <button
-            type="button"
-            className="skeuo-btn-cyan col-span-2 min-h-11 rounded-lg py-2.5 text-sm font-black tracking-wider text-slate-950 uppercase disabled:opacity-50"
-            disabled={Boolean(online && !dirty && online.youAccepted)}
-            onClick={() => {
-              if (!online) {
-                if (agreed) onAccept(draft);
-                else acceptMine();
-                return;
-              }
-              if (dirty) online.onPropose(draft);
-              else online.onAccept();
-            }}
-          >
-            {online ? (dirty ? "Propose rules" : online.youAccepted ? "Waiting on the table" : "I accept") : agreed ? "Lock rules" : `${nextName ?? "Player"}, accept`}
-          </button>
-        </div>
-        <p className="mt-1 text-center text-[9px] font-semibold tracking-widest text-slate-300 uppercase">
-          {online ? "The match starts only after every human accepts." : agreed ? "Both signatures match. Lock them in." : "The table uses only the rules everyone accepted."}
-        </p>
+        {!online && !editable ? (
+          <div className="mx-auto w-full max-w-xl">
+            <button type="button" className="skeuo-btn-secondary min-h-11 w-full rounded-lg py-2.5 text-xs font-bold tracking-wider text-slate-900 uppercase" onClick={onCancel}>
+              Close
+            </button>
+          </div>
+        ) : (
+          <>
+            <div className="mx-auto grid w-full max-w-xl grid-cols-3 gap-2.5">
+              <button type="button" className="skeuo-btn-secondary min-h-11 rounded-lg py-2.5 text-xs font-bold tracking-wider text-slate-900 uppercase" onClick={onCancel}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="skeuo-btn-cyan col-span-2 min-h-11 rounded-lg py-2.5 text-sm font-black tracking-wider text-slate-950 uppercase disabled:opacity-50"
+                disabled={Boolean(online && !dirty && online.youAccepted)}
+                onClick={() => {
+                  if (!online) {
+                    if (agreed) onAccept(draft);
+                    else acceptMine();
+                    return;
+                  }
+                  if (dirty) online.onPropose(draft);
+                  else online.onAccept();
+                }}
+              >
+                {online ? (dirty ? "Propose rules" : online.youAccepted ? "Waiting on the table" : "I accept") : agreed ? "Lock rules" : `${nextName ?? "Player"}, accept`}
+              </button>
+            </div>
+            <p className="mt-1 text-center text-[9px] font-semibold tracking-widest text-slate-300 uppercase">
+              {online ? "The match starts only after every human accepts." : agreed ? "Both signatures match. Lock them in." : "The table uses only the rules everyone accepted."}
+            </p>
+          </>
+        )}
       </footer>
     </div>
   );

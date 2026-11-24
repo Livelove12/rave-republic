@@ -52,16 +52,19 @@ export const sendGamePoints = createServerFn({ method: "POST" })
     requestId: z.string().uuid(),
   }))
   .handler(async ({ context, data }) => {
-    const { withSqlTransaction } = await import("@/lib/db");
-    const { limitPlayerRequest, readPlayerAccount } = await import("@/lib/player/accounts.server");
+    const { getSql, withSqlTransaction } = await import("@/lib/db");
+    const { limitPlayerRequest, readPlayerAccount, recordAccountAuditEvent } = await import("@/lib/player/accounts.server");
     const { normalizeUsername } = await import("@/lib/player/usernames");
+    const outerSql = await getSql();
+    await readPlayerAccount(outerSql, context.userId);
+    // Count failed probes/transfers against the rate limit outside the rollbackable transaction.
+    await limitPlayerRequest(outerSql, context.userId, "game-point-transfer", 20, 60);
     return withSqlTransaction(async (sql) => {
       const sender = await readPlayerAccount(sql, context.userId);
-      await limitPlayerRequest(sql, context.userId, "game-point-transfer", 20, 60);
       const username = normalizeUsername(data.username);
       const [recipient] = await sql.query<{ player_id: string }>(
         `SELECT p.player_id FROM player_accounts p JOIN wallets w ON w.user_id=p.player_id
-          WHERE p.username=$1 AND p.status='active' AND p.username_chosen`,
+          WHERE p.username=$1 AND p.status='active' AND p.username_chosen FOR SHARE OF p`,
         [username],
       );
       if (!recipient) throw new Error("No player with that username");
@@ -72,6 +75,10 @@ export const sendGamePoints = createServerFn({ method: "POST" })
         amount: data.amount,
         idempotencyKey: `send:${data.requestId}`,
         description: `Transfer @${sender.username} to @${username}`,
+      });
+      await recordAccountAuditEvent(sql, context.userId, "game-point-transfer", {
+        transferId: transfer.id,
+        amount: transfer.amount,
       });
       return { ...transfer, recipientUsername: username };
     });

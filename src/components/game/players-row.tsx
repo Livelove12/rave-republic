@@ -138,6 +138,7 @@ export function PlayersRow({
                 <div className="classic-player-id">
                   <p className="classic-player-name">
                     <PlayerName name={p.name} editable={mine} onRename={(next) => onRename(p.id, next)} />
+                    {!p.isBot && p.username ? <span className="classic-you">@{p.username}</span> : null}
                     {mine ? <span className="classic-you">(You)</span> : null}
                     {p.inJail ? <span className="classic-jail-chip">In Jail</span> : null}
                   </p>
@@ -187,6 +188,7 @@ export function PlayersRow({
               <TokenPlate player={p} />
               <p className="classic-compact-name">
                 <PlayerName name={p.name} editable={mine} onRename={(next) => onRename(p.id, next)} />
+                {!p.isBot && p.username ? <span className="classic-you">@{p.username}</span> : null}
                 {mine ? <span className="classic-you">(You)</span> : null}
                 {p.inJail ? <span className="classic-jail-chip">In Jail</span> : null}
               </p>

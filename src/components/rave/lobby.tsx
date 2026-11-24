@@ -126,7 +126,7 @@ export function Lobby({ wallet, onWallet }: { wallet: WalletView; onWallet: (w: 
                     {r.wager ? `USD entry ${r.wager.entryUsd}` : TIERS[r.stakeTier].label} · {r.id}
                   </p>
                   <p className="mt-1 text-xs text-slate-200">
-                    {r.seats.length}/{r.playerLimit} seated · {r.wager ? `${r.wager.entryUsd} each · equal $1,500 starting balance` : `${r.entryGc ? `${r.entryGc} GC door` : "free"} · vault ${r.vaultGc} GC`} · {r.status}
+                    {r.seats.length}/{r.playerLimit} seated{r.creatorUsername ? ` · @${r.creatorUsername}` : ""} · {r.wager ? `${r.wager.entryUsd} each · equal $1,500 starting balance` : `${r.entryGc ? `${r.entryGc} GC door` : "free"} · vault ${r.vaultGc} GC`} · {r.status}
                   </p>
                 </div>
                 {r.status === "open" && !r.youSeated ? (
@@ -245,6 +245,7 @@ export function Lobby({ wallet, onWallet }: { wallet: WalletView; onWallet: (w: 
               <option value={2}>2</option>
               <option value={3}>3</option>
               <option value={4}>4</option>
+              <option value={5}>5</option>
             </select>
           </label>
           <label className="mt-3 block text-xs text-slate-200">

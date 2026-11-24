@@ -99,7 +99,7 @@ function Home() {
   }
 
   return (
-    <Shell gc={wallet.gc}>
+    <Shell gc={wallet.gc} username={wallet.username}>
       <div className="rave-landing mx-auto max-w-5xl p-3"><PublicLobby onCreate={() => { setOnlineSetup(true); setSetup(true); }} /></div>
       <Lobby wallet={wallet} onWallet={setWallet} />
     </Shell>

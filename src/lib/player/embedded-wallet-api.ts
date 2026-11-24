@@ -16,6 +16,10 @@ export const syncMyGameWallet = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
   .handler(async ({ context }) => {
     const { getSql, withSqlTransaction } = await import("../db");
+    const { limitPlayerRequest, readPlayerAccount } = await import("./accounts.server");
     const { ensureGameWallet } = await import("./embedded-wallets.server");
-    return ensureGameWallet(await getSql(), withSqlTransaction, context.playerId);
+    const sql = await getSql();
+    await readPlayerAccount(sql, context.playerId);
+    await limitPlayerRequest(sql, context.playerId, "game-wallet-sync", 10, 60);
+    return ensureGameWallet(sql, withSqlTransaction, context.playerId);
   });

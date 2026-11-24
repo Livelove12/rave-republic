@@ -9,7 +9,7 @@ export function MatchPanel({ state, selfId, busy, send }: { state: GameState; se
     <p className="text-xs">Ranked by current net worth; tied totals share a rank. Eliminated players follow active players. Final settlement uses the existing match rules.</p>
     {!state.insights?.fromStart && <p className="text-xs">Historical counters cover activity recorded since tracking began in this saved match.</p>}
     <ol>{standings(state).map((p) => <li key={p.id} className="mt-3">
-      <strong>#{p.rank} {p.name}{p.id === selfId ? " · You" : ""}{p.bankrupt ? " · Eliminated" : ""}</strong>
+      <strong>#{p.rank} {p.name}{p.username ? ` (@${p.username})` : ""}{p.id === selfId ? " · You" : ""}{p.bankrupt ? " · Eliminated" : ""}</strong>
       <p className="text-sm">Net worth {money(p.netWorth)} · Gameplay cash {money(p.cash)}</p>
       <p className="text-sm">{p.properties} properties · {p.districts} districts · {p.auctionWins} auction wins</p>
       <p className="text-sm">Rent paid {money(p.rentPaid)} · collected {money(p.rentCollected)}</p>

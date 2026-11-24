@@ -4,11 +4,11 @@ import { Shell } from "@/components/rave/shell.tsx";
 import { RedirectToSignIn } from "@/lib/auth/gates";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
 import { UNLOCKS, bankerTier, canHostCustom } from "@/lib/economy/unlocks.ts";
-import { getMyWallet } from "@/lib/rave/api.ts";
+import { getMyWallet, listMyMatchHistory } from "@/lib/rave/api.ts";
 import { getGamePointAccount, sendGamePoints } from "@/lib/economy/game-point-api.ts";
 import type { GamePointClassification, GamePointEntry } from "@/lib/economy/game-point-ledger.server.ts";
 import type { PointOrigin } from "@/lib/economy/game-point-provenance.server.ts";
-import type { WalletView } from "@/lib/rave/types.ts";
+import type { MatchHistoryEntry, WalletView } from "@/lib/rave/types.ts";
 import { SolanaWallet } from "@/components/rave/solana-wallet.tsx";
 import { EmbeddedWallet } from "@/components/rave/embedded-wallet";
 import { PlayerIdentity } from "@/components/rave/player-identity";
@@ -23,6 +23,7 @@ function WalletPage() {
   const userId = user?.id;
   const [wallet, setWallet] = useState<WalletView | null>(null);
   const [txs, setTxs] = useState<GamePointEntry[]>([]);
+  const [matches, setMatches] = useState<MatchHistoryEntry[]>([]);
   const [origins, setOrigins] = useState<PointOrigin[]>([]);
   const [provenance, setProvenance] = useState<Record<string, ProvenanceRow>>({});
   const [provenanceOk, setProvenanceOk] = useState<boolean | null>(null);
@@ -38,6 +39,7 @@ function WalletPage() {
     let active = true;
     setWallet(null);
     setTxs([]);
+    setMatches([]);
     setOrigins([]);
     setProvenance({});
     setProvenanceOk(null);
@@ -45,14 +47,18 @@ function WalletPage() {
     setNotice(null);
     setSendError(null);
     void (async () => {
-      const wallet = await getMyWallet();
-      const points = await getGamePointAccount();
+      const [wallet, points, history] = await Promise.all([
+        getMyWallet(),
+        getGamePointAccount(),
+        listMyMatchHistory(),
+      ]);
       if (!points.exists || !points.reconciled || !points.audit?.consistent) {
         throw new Error("Could not verify your game points. Please refresh to try again.");
       }
       if (active) {
         setWallet({ ...wallet, gc: points.balance });
         setTxs(points.entries);
+        setMatches(history);
         setOrigins(points.origins);
         setProvenance(Object.fromEntries(points.provenance.map((row) => [String(row.entry_id), row])));
         setProvenanceOk(points.provenanceAudit?.consistent ?? null);
@@ -115,13 +121,15 @@ function WalletPage() {
 
 
   return (
-    <Shell gc={wallet.gc} backdrop="felt">
+    <Shell gc={wallet.gc} username={wallet.username} backdrop="felt">
       <main className="mx-auto max-w-3xl px-4 py-10">
-        <p className="account-label text-[11px]">Account</p>
-        <h1 className="account-title mt-2 text-4xl">Game account</h1>
-        <p className="mt-3 max-w-lg text-sm leading-relaxed text-sage">
-          One player identity for your games, sign-in methods and automatic game wallet. GC is practice credit; MM is match cash. Neither can be sold, withdrawn or converted.
-        </p>
+        <header className="classic-page-head">
+          <p className="account-label text-[11px]">Account{wallet.username ? ` · @${wallet.username}` : ""}</p>
+          <h1 className="account-title mt-2 text-4xl">Game account</h1>
+          <p className="mt-3 max-w-lg text-sm leading-relaxed text-sage">
+            One player identity for your games, sign-in methods and automatic game wallet. GC is practice credit; MM is match cash. Neither can be sold, withdrawn or converted.
+          </p>
+        </header>
 
         {!user.isDevFallback && <EmbeddedWallet />}
 
@@ -294,6 +302,38 @@ function WalletPage() {
           </ul>
         </section>
 
+        <section className="account-panel mt-6 rounded-2xl p-6" aria-label="Match history">
+          <h2 className="account-label text-[11px]">Match history</h2>
+          <p className="mt-2 text-xs text-muted">Recent tables linked to your player account</p>
+          <ul className="mt-4 space-y-3">
+            {matches.length === 0 ? <li className="text-sm text-muted">No recorded matches yet. Join a room to build your history.</li> : null}
+            {matches.map((m) => (
+              <li key={m.matchId} className="border-b border-[#d5ad45]/15 pb-3 text-xs last:border-0">
+                <p className="flex flex-wrap items-baseline justify-between gap-2 text-gold">
+                  <span>
+                    Room {m.roomId} · {m.stakeTier}
+                    {m.status === "live" ? " · Live" : m.won ? " · Won" : m.forfeited ? " · Forfeited" : m.rank ? ` · #${m.rank}` : " · Settled"}
+                  </span>
+                  {m.status === "live" ? (
+                    <Link to="/play/$code" params={{ code: m.roomId }} className="underline">
+                      Rejoin
+                    </Link>
+                  ) : m.gcPayout > 0 ? (
+                    <span className="tabular-nums">+{formatGc(m.gcPayout)} GC</span>
+                  ) : null}
+                </p>
+                <p className="mt-1 break-words text-sage">
+                  {m.players.map((p) => `${p.name}${p.username ? ` (@${p.username})` : ""}${p.isBot ? " [Bot]" : ""}`).join(", ")}
+                </p>
+                <p className="mt-1 text-muted">
+                  <time dateTime={m.endedAt ?? m.startedAt}>{new Date(m.endedAt ?? m.startedAt).toLocaleString()}</time>
+                  {m.winnerName ? ` · Winner ${m.winnerName}${m.winnerUsername ? ` (@${m.winnerUsername})` : ""}` : ""}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </section>
+
         <section className="account-panel mt-6 rounded-2xl p-6">
           <h2 className="account-label text-[11px]">Game point history</h2>
           <p className="mt-2 text-xs text-muted">Latest 50 balance changes · non-redeemable GC</p>
@@ -320,12 +360,14 @@ function WalletPage() {
             ))}
           </ul>
         </section>
-        <p className="mt-6 text-xs leading-relaxed text-muted">
-          Every GC balance change is recorded in your game point history. GC cannot be sold, withdrawn or converted, and stays separate from external wallet assets.
-        </p>
-        <Link to="/" className="mt-4 inline-flex min-h-11 items-center text-xs tracking-[0.2em] text-muted uppercase">
-          Back to the floor
-        </Link>
+        <footer className="classic-page-foot">
+          <p className="mt-6 text-xs leading-relaxed text-muted">
+            Every GC balance change is recorded in your game point history. GC cannot be sold, withdrawn or converted, and stays separate from external wallet assets.
+          </p>
+          <Link to="/" className="mt-4 inline-flex min-h-11 items-center text-xs tracking-[0.2em] text-muted uppercase">
+            Back to the floor
+          </Link>
+        </footer>
       </main>
     </Shell>
   );

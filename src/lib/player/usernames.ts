@@ -4,6 +4,8 @@ export const RESERVED_USERNAMES = new Set([
   "admin", "administrator", "root", "support", "help", "moderator", "system",
   "protocol", "bank", "treasury", "rave", "raverepublic", "official", "security",
   "null", "undefined", "deleted", "anonymous",
+  "staff", "dev", "bot", "owner", "founder", "ceo",
+  "helpdesk", "billing", "wallet", "escrow", "house", "dealer",
 ]);
 
 /** ASCII handles intentionally avoid Unicode confusables and locale folding. */
@@ -16,8 +18,16 @@ export function normalizeUsername(value: unknown): string {
   return username;
 }
 
+export function usernameFormatAllowed(username: string): boolean {
+  return !username.includes("__") && !username.endsWith("_");
+}
+
 export function usernameReserved(username: string): boolean {
-  return RESERVED_USERNAMES.has(username) || /^(p_|admin_|support_|system_|rave_)/.test(username);
+  return (
+    RESERVED_USERNAMES.has(username) ||
+    /^(p_|admin_|support_|system_|rave_|raverepublic_|moderator_|official_|security_|treasury_|bank_|staff_|bot_|dev_)/.test(username) ||
+    /_(admin|support|official|moderator|staff|security|system|treasury|bank|bot)$/.test(username)
+  );
 }
 
 export function usernamePrefix(value: unknown): string {

@@ -1,4 +1,5 @@
 import { assetValue } from "../game/rules.ts";
+import { bankruptcyEndingReached, validVoluntaryForfeit } from "../game/end-game.ts";
 import { STARTING_CASH, type GameState } from "../game/types.ts";
 import type { SolanaNetwork } from "../solana/network.ts";
 import type { WagerPrice } from "../solana/wager-prices.server.ts";
@@ -45,17 +46,18 @@ export function planBasketSettlement(input: {
   const alive = state.players.filter(p => !p.bankrupt && !p.forfeited);
   const timed = state.mode === "timed" && state.timedEndsAt !== null && state.lastUpdated >= state.timedEndsAt;
   const turns = (state.houseRules.turnLimit ?? 0) > 0 && (state.turnsPlayed ?? 0) >= state.houseRules.turnLimit! * state.players.length;
-  if (alive.length !== 1 && !timed && !turns) throw new Error("Game ending does not match existing engine rules");
+  if (alive.length !== 1 && !timed && !turns && !bankruptcyEndingReached(state)) throw new Error("Game ending does not match existing engine rules");
   const ranked = [...alive].sort((a, b) => assetValue(state, b) - assetValue(state, a));
   if (ranked[0]?.id !== state.winnerId) throw new Error("Winner does not match authoritative holdings");
   const holdings = state.players.map(player => {
-    const raw = assetValue(state, player), forfeited = player.inactivity?.forfeitedHoldings ?? 0;
+    const raw = assetValue(state, player), forfeited = player.voluntaryForfeit?.holdings.total ?? player.inactivity?.forfeitedHoldings ?? 0;
     if (![raw, forfeited].every(n => Number.isSafeInteger(n) && n >= 0)) throw new Error("Invalid final holdings");
     if (player.forfeited && !player.bankrupt) throw new Error("Forfeiture cleanup is incomplete");
-    if (player.forfeited && (!player.inactivity || player.inactivity.consecutiveAutoTurns < 3 || player.inactivity.forfeitedHoldings !== player.inactivity.holdings.total
+    if (player.voluntaryForfeit && !validVoluntaryForfeit(state, player)) throw new Error("Voluntary forfeiture record is inconsistent");
+    if (player.forfeited && !player.voluntaryForfeit && (!player.inactivity || player.inactivity.consecutiveAutoTurns < 3 || player.inactivity.forfeitedHoldings !== player.inactivity.holdings.total
       || !Number.isSafeInteger(player.inactivity.forfeitedAt) || player.inactivity.holdings.capturedAt > player.inactivity.forfeitedAt!)) throw new Error("Original forfeiture valuation is missing or inconsistent");
     return { userId: player.id, finalUnits: String(raw), eligibleUnits: player.bankrupt || player.forfeited ? "0" : String(raw),
-      forfeitedUnits: player.forfeited ? String(forfeited) : "0", forfeitureSnapshot: player.forfeited ? player.inactivity?.holdings ?? null : null,
+      forfeitedUnits: player.forfeited ? String(forfeited) : "0", forfeitureSnapshot: player.forfeited ? player.voluntaryForfeit ?? player.inactivity?.holdings ?? null : null,
       reason: player.forfeited ? "forfeited" : player.bankrupt ? "bankrupt" : "eligible" };
   });
   const total = holdings.reduce((sum, h) => sum + BigInt(h.eligibleUnits), 0n);

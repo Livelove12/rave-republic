@@ -11,8 +11,9 @@
 - **External wallet:** existing optional Phantom proof in `verified_wallets`.
   This is the connection used for wagers, not the embedded game wallet. The two
   address namespaces cannot overlap.
-- **Game points:** existing `wallets.gc_balance` and practice ledger. Neither GC
-  nor match cash is token collateral or a withdrawable provider balance.
+- **Game points:** append-only `game_point_entries` with `game_point_balances`
+  and the guarded `wallets.gc_balance` projection (see `GAME-POINTS.md`). Neither
+  GC nor match cash is token collateral or a withdrawable provider balance.
 
 ## Automatic lifecycle and recovery
 
@@ -66,8 +67,10 @@ funds are enabled; restoring an app session is not blanket spending authority.
 1. Sign in at <https://dashboard.privy.io> and create a Rave Republic app. Prefer
    a separate test app first. Do not enable funding, cross-app wallet access,
    delegated signers or key export for this integration.
-2. Request **Custom authentication** under **Integrations → Built-in**. Privy's
-   current docs say JWT custom authentication requires the **Scale** plan. Do
+2. Request **Custom authentication** under **Integrations → Built-in**. The app's
+   dashboard showed a **Scale** requirement on 2026-11-23. The public pricing
+   page checked on 2026-11-24 lists JWT authentication under Developer features;
+   confirm actual app entitlement with Privy before enabling provisioning. Do
    not upgrade or purchase a plan without the owner's approval.
 3. In **User management → Authentication → JWT integration**, use the existing
    game authentication authority and `sub` as the ID claim. For the intended
@@ -115,6 +118,23 @@ do not enter a `/callback/google` URL for the current broker implementation.
 
 `main` deploys nothing; the public Vercel production branch remains `testing`.
 Never deploy an auth-enabled build without usable production sign-in/recovery.
+
+### Provisioning checkpoint (2026-11-24)
+
+Privy app and deny-all policy have been created. Vercel Production contains the
+Privy credentials/policy ID and stable `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`
+and `APP_ORIGIN`. Embedded wallet provisioning remains disabled. Production
+email sender/API credentials and Google broker credentials are still required.
+
+The owner requested a cheaper wallet option. Crossmint's
+[published pricing](https://www.crossmint.com/pricing) offers 5,000 monthly active
+embedded wallets free, then $0.01 per additional active wallet. Its
+[bring-your-own-auth guide](https://docs.crossmint.com/wallets/guides/bring-your-own-auth.md)
+documents custom JWT integration. This is a candidate, not a verified drop-in
+replacement: confirm Solana signing/export restrictions and production account
+entitlement before changing providers. No provider switch or paid upgrade has
+been made. Privy's [pricing page](https://www.privy.io/pricing) and the observed
+dashboard entitlement differ, so reconfirm that first to avoid needless migration.
 
 ## References consulted
 

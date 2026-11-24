@@ -42,7 +42,7 @@ export function propertyActivity(g: GameState, spaceId: number, e: PropertyActiv
  * Traded counts deeds entering OR leaving a player's portfolio, once per deal. */
 export function standings(g: GameState) {
   const rows = g.players.map((p, seat) => ({
-    id: p.id, name: p.name, seat, bankrupt: p.bankrupt,
+    id: p.id, name: p.name, username: p.username, seat, bankrupt: p.bankrupt,
     cash: p.cash, netWorth: assetValue(g, p), properties: ownedSpaceIds(g, p.id).length,
     districts: (Object.keys(COLOR_HEX) as ColorGroup[]).filter((c) => hasMonopoly(g, p.id, c)).length,
     ...emptyCounters(), ...g.insights?.players[p.id], rank: 0,

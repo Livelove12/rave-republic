@@ -65,6 +65,8 @@ export function RoomWait({ code }: { code: string }) {
   const mins = Math.floor(remaining / 60000);
   const secs = Math.floor((remaining % 60000) / 1000);
   const showAdvance = room.seats.some((s) => seatAdvanceDrawn(s));
+  const botCount = room.seats.filter((s) => s.isBot).length;
+  const humanCount = room.seats.length - botCount;
 
   if (room.status === "expired" || room.status === "cancelled") return (
     <main className="mx-auto max-w-xl px-4 py-10">
@@ -120,73 +122,86 @@ export function RoomWait({ code }: { code: string }) {
 
   return (
     <main className="mx-auto max-w-xl px-4 py-10">
-      <p className="text-xs tracking-[0.35em] text-gold uppercase">Waiting room</p>
-      <h1 className="font-display mt-2 text-4xl tracking-[0.18em] uppercase">{room.id}</h1>
-      <p className="mt-2 text-sm text-muted">
-        {room.wager ? `USD entry ${room.wager.entryUsd}` : `${TIERS[room.stakeTier].label} · ${room.entryGc ? `${formatGc(room.entryGc)} GC door` : "Street drip"}`} · {room.seats.length}/{room.playerLimit}{" "}
-        seated
-      </p>
-      <p className="mt-1 text-sm text-muted">
-        {!room.wager ? `Vault ${formatGc(room.vaultGc)} GC · ` : ""}{room.seats.length >= room.playerLimit ? "Table full — ready for the existing start process" : `Creator inactivity limit ${mins}:${String(secs).padStart(2, "0")}`}
-      </p>
+      <header className="classic-page-head">
+        <p className="text-xs tracking-[0.35em] text-gold uppercase">Waiting room</p>
+        <h1 className="font-display mt-2 text-4xl tracking-[0.18em] uppercase">{room.id}</h1>
+        <p className="mt-2 text-sm text-muted">
+          {room.wager ? `USD entry ${room.wager.entryUsd}` : `${TIERS[room.stakeTier].label} · ${room.entryGc ? `${formatGc(room.entryGc)} GC door` : "Street drip"}`} · {room.seats.length}/{room.playerLimit}{" "}
+          seated
+        </p>
+        <p className="mt-1 text-sm text-muted">
+          {!room.wager ? `Vault ${formatGc(room.vaultGc)} GC · ` : ""}{room.seats.length >= room.playerLimit ? "Table full — ready for the existing start process" : `Creator inactivity limit ${mins}:${String(secs).padStart(2, "0")}`}
+        </p>
+      </header>
       {room.wager ? <WagerEntry room={room} /> : null}
-      <ul className="mt-8 space-y-2">
-        {room.seats.map((s) => (
-          <li key={s.userId} className="flex items-center gap-3 rounded-2xl bg-felt-2 px-4 py-3">
-            <span className={`flex h-10 w-10 items-center justify-center rounded-full ${s.isBot ? "gold-ring-wait" : "gold-ring"}`}>
-              <TokenGlyph token={s.token} className="h-6 w-6" />
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block font-display tracking-widest uppercase">{s.name}</span>
-              <span className="text-xs text-slate-300">{s.isBot ? "Computer" : s.rulesAccepted ? "Accepted the rules" : "Has not accepted"}</span>
-            </span>
-            {showAdvance && seatAdvanceDrawn(s) ? (
-              <span className="rounded-full bg-gold px-2 py-1 text-[10px] tracking-wide text-felt uppercase">Advance</span>
-            ) : null}
-          </li>
-        ))}
-        {Array.from({ length: Math.max(0, room.playerLimit - room.seats.length) }).map((_, i) => (
-          <li key={`empty-${i}`} className="rounded-2xl border border-dashed border-ink/15 px-4 py-3 text-sm text-muted">
-            Open seat
-          </li>
-        ))}
-      </ul>
-      {error ? <p className="mt-4 text-sm text-danger">{error}</p> : null}
-      <div className="mt-8 flex flex-col gap-2">
-        {room.youSeated && !room.youAccepted ? (
-          <button type="button" className="aqua-btn min-h-11 rounded-lg py-3" disabled={busy} onClick={() => void accept()}>
-            I accept the rules
+      <section className="account-panel mt-6 rounded-2xl p-5">
+        <p className="account-panel-inset rounded-lg px-3 py-2 text-xs leading-relaxed text-[#c9f0e6]" role="status">
+          {botCount > 0
+            ? room.youHost
+              ? `${botCount} bot${botCount === 1 ? "" : "s"} at the table · ${humanCount}/${room.playerLimit} human player${humanCount === 1 ? "" : "s"} seated`
+              : `The host added ${botCount} bot${botCount === 1 ? "" : "s"} · ${humanCount}/${room.playerLimit} human player${humanCount === 1 ? "" : "s"} seated`
+            : room.youHost
+              ? "Empty seats stay open for players. Only you, the host, can fill them with bots."
+              : "Waiting for players or for the host to fill empty seats with bots."}
+        </p>
+        <ul className="mt-4 space-y-2">
+          {room.seats.map((s) => (
+            <li key={s.userId} className="flex items-center gap-3 rounded-2xl bg-felt-2 px-4 py-3">
+              <span className={`flex h-10 w-10 items-center justify-center rounded-full ${s.isBot ? "gold-ring-wait" : "gold-ring"}`}>
+                <TokenGlyph token={s.token} className="h-6 w-6" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block font-display tracking-widest uppercase">{s.name}</span>
+                <span className="text-xs text-[#a9d9cf]">
+                  {!s.isBot && s.username ? `@${s.username} · ` : ""}
+                  {s.isBot ? "Bot · filled by the host" : s.rulesAccepted ? "Accepted the rules" : "Has not accepted"}
+                </span>
+              </span>
+              {showAdvance && seatAdvanceDrawn(s) ? (
+                <span className="rounded-full bg-gold px-2 py-1 text-[10px] tracking-wide text-felt uppercase">Advance</span>
+              ) : null}
+            </li>
+          ))}
+          {Array.from({ length: Math.max(0, room.playerLimit - room.seats.length) }).map((_, i) => (
+            <li key={`empty-${i}`} className="rounded-2xl border border-dashed border-[#8ed8d1]/40 px-4 py-3 text-sm text-[#a9d9cf]">
+              Open seat{room.youHost ? " · fill with bots below" : ""}
+            </li>
+          ))}
+        </ul>
+        {error ? <p className="mt-4 text-sm text-[#ffb4a8]" role="alert">{error}</p> : null}
+        <div className="mt-6 flex flex-col gap-2">
+          <button type="button" className="slate-btn min-h-11 rounded-lg py-3" disabled={busy} onClick={() => setRulesOpen(true)}>
+            {room.youSeated && !room.youAccepted ? "Review & accept house rules" : "House rules"}
           </button>
-        ) : null}
-        <button type="button" className="slate-btn min-h-11 rounded-lg py-3" disabled={busy} onClick={() => setRulesOpen(true)}>
-          House rules
-        </button>
-        {room.youHost && room.status === "open" ? (
-          <>
-            <button type="button" className="slate-btn min-h-11 rounded-lg py-3" disabled={busy || !!room.wager} onClick={() => void bots()}>
-              Fill with bots
-            </button>
-            <button
-              type="button"
-              className="aqua-btn min-h-11 rounded-lg py-3"
-              disabled={busy || room.seats.length < 2 || (room.seats.filter((s) => !s.isBot).length >= 2 && !room.rulesReady)}
-              onClick={() => void start()}
-            >
-              {room.seats.filter((s) => !s.isBot).length >= 2 && !room.rulesReady ? "Waiting on accepts" : "Start match"}
-            </button>
-          </>
-        ) : (
-          <p className="text-sm text-slate-200">
-            {room.rulesReady ? "Everyone accepted. Waiting for the host to start." : "Waiting until every player accepts the rules."}
-          </p>
-        )}
-        <button type="button" className="bar-end min-h-11 rounded-lg py-3" disabled={busy} onClick={() => void leave()}>
-          Leave room
-        </button>
-      </div>
+          {room.youHost && room.status === "open" ? (
+            <>
+              <button type="button" className="slate-btn min-h-11 rounded-lg py-3" disabled={busy || !!room.wager} onClick={() => void bots()}>
+                Fill with bots
+              </button>
+              <button
+                type="button"
+                className="aqua-btn min-h-11 rounded-lg py-3"
+                disabled={busy || room.seats.length < 2 || (room.seats.filter((s) => !s.isBot).length >= 2 && !room.rulesReady)}
+                onClick={() => void start()}
+              >
+                {room.seats.filter((s) => !s.isBot).length >= 2 && !room.rulesReady ? "Waiting on accepts" : "Start match"}
+              </button>
+            </>
+          ) : (
+            <p className="text-sm text-[#c9f0e6]">
+              {room.rulesReady ? "Everyone accepted. Waiting for the host to start." : "Waiting until every player accepts the rules."}
+            </p>
+          )}
+          <button type="button" className="bar-end min-h-11 rounded-lg py-3" disabled={busy} onClick={() => void leave()}>
+            Leave room
+          </button>
+        </div>
+      </section>
       {rulesOpen ? (
         <HouseRulesSlide
           value={room.houseRules}
+          canEdit={room.youHost}
+          playerLimit={room.playerLimit}
           players={room.seats.map((s) => ({ name: s.name, human: !s.isBot, accepted: s.rulesAccepted }))}
           online={{
             youAccepted: room.youAccepted,
