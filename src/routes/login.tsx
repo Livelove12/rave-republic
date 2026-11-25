@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { GROK_PROVIDERS, adoptPreviewSession, authClient, authEnabled, signIn, signInWithLinkedWallet } from "@/lib/auth/client";
 import { ClassicSkyline } from "@/components/game/classic/classic-chrome.tsx";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 export const Route = createFileRoute("/login")({ component: Login });
 
@@ -16,6 +16,22 @@ function Login() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [activeProviderIds, setActiveProviderIds] = useState<string[] | null>(null);
+  useEffect(() => {
+    if (!authEnabled) return;
+    let alive = true;
+    void authClient.$fetch<{ providers: string[] }>("/providers-status")
+      .then((res) => {
+        if (alive && !res.error && Array.isArray(res.data?.providers)) {
+          setActiveProviderIds(res.data.providers);
+        }
+      })
+      .catch(() => { /* Keep default provider list on transient error */ });
+    return () => { alive = false; };
+  }, []);
+  const visibleProviders = activeProviderIds
+    ? GROK_PROVIDERS.filter((p) => activeProviderIds.includes(p.providerId))
+    : GROK_PROVIDERS;
   async function run(work: () => Promise<void>) {
     setBusy(true); setError(""); setNotice("");
     try { await work(); } catch (err) { setError(err instanceof Error ? err.message : "Something went wrong. Please try again."); }
@@ -60,7 +76,7 @@ function Login() {
         </p>
         <div className="mt-5 flex flex-col gap-2">
           {authEnabled ? (
-            GROK_PROVIDERS.map((p) => (
+            visibleProviders.map((p) => (
               <button
                 key={p.providerId}
                 type="button"

@@ -5,19 +5,27 @@
 ### Required for Production (Auth + Database)
 | Variable | Scope | Purpose |
 | --- | --- | --- |
-| `DATABASE_URL` | Server only | PostgreSQL / Neon connection string. Required for durable accounts, ledger, and matches. |
+| `DATABASE_URL` | Server only | PostgreSQL / Neon connection string (Neon free tier = \$0). Required for durable accounts, ledger, and matches. |
 | `VITE_AUTH_ENABLED` | Build + Server | Must be `true` in production. Setting `false` with `DATABASE_URL` fails closed. |
-| `BETTER_AUTH_URL` | Server | Exact canonical HTTPS origin (e.g. `https://play.raverepublic.app`). Used for OAuth callbacks and email link origin verification. |
-| `BETTER_AUTH_SECRET` | Server only | High-entropy 32+ byte random secret. Rotating invalidates active sessions. |
-| `GROK_AUTH_ISSUER` | Server | Grok auth broker issuer URL. |
-| `GROK_AUTH_CLIENT_ID` / `GROK_AUTH_CLIENT_SECRET` | Server only | Per-app broker OAuth client credentials. Broker must whitelist `https://<origin>/api/auth/callback/grok-google` and `.../grok-x`. |
+| `BETTER_AUTH_URL` | Server | Exact canonical HTTPS origin (e.g. `https://raverepublicstart.vercel.app`). Auto-falls back to Vercel's `VERCEL_PROJECT_PRODUCTION_URL` / `VERCEL_URL` if unset. |
+| `BETTER_AUTH_SECRET` | Server only | High-entropy 32+ byte random secret (`openssl rand -hex 32`). Rotating invalidates active sessions. |
 
-### Required for Email Verification & Password Recovery
-| Variable | Scope | Purpose |
-| --- | --- | --- |
-| `RESEND_API_KEY` | Server only | Resend API key for transactional verification and reset emails. |
-| `AUTH_EMAIL_FROM` | Server only | Verified sender address on an authorized sending domain. |
-| `APP_ORIGIN` | Server (fallback) | Fallback origin if `BETTER_AUTH_URL` is unset. |
+### Google Sign-In — Choose Either Path
+- **Option A — Direct Free Google OAuth (Recommended, \$0 forever, no broker required):**
+  - `GOOGLE_CLIENT_ID` (Server only)
+  - `GOOGLE_CLIENT_SECRET` (Server only)
+  - Authorized redirect URI in Google Cloud Console: `https://<your-vercel-domain>/api/auth/callback/grok-google` (and `http://localhost:8080/api/auth/callback/grok-google` for local dev).
+  - Automatically hides the unconfigured X button on `/login` and `/wallet` via `/api/auth/providers-status`.
+- **Option B — Grok Auth Broker Federation:**
+  - `GROK_AUTH_ISSUER`, `GROK_AUTH_CLIENT_ID`, `GROK_AUTH_CLIENT_SECRET` (enables both Google and X via the broker).
+
+### Required for Email Verification & Password Recovery (Choose One Free Tier)
+- **Option A — Brevo Free Tier (Recommended, \$0, 300 emails/day, works with Gmail & NO custom domain):**
+  - `BREVO_API_KEY` (Server only — Brevo SMTP & API key)
+  - `AUTH_EMAIL_FROM` (Server only — any verified sender email in Brevo, including a free Gmail address)
+- **Option B — Resend Free Tier (\$0, 3,000 emails/month; custom domain required to email external players):**
+  - `RESEND_API_KEY` (Server only)
+  - `AUTH_EMAIL_FROM` (Server only — verified domain address, or `onboarding@resend.dev` for self-testing)
 
 ### Optional — Automatic Embedded Game Wallets (Privy)
 | Variable | Scope | Purpose |

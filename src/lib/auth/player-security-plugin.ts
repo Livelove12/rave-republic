@@ -9,7 +9,12 @@ import { limitPlayerRequest, readPlayerAccount, recordAccountAuditEvent } from "
 import { assertFreshAuthentication, authBinding, FRESH_AUTH_MS, verifyWalletLogin, walletLoginMessage, type WalletLoginChallenge } from "./player-security.ts";
 
 type Db = Pick<Sql, "query">;
-export type PlayerSecurityStorage = { database(): Promise<Db>; transaction<T>(work: (sql: Db) => Promise<T>): Promise<T> };
+export type PlayerSecurityStorage = {
+  database(): Promise<Db>;
+  transaction<T>(work: (sql: Db) => Promise<T>): Promise<T>;
+  activeProviders?: () => string[];
+  emailDeliveryConfigured?: () => boolean;
+};
 type StoredChallenge = { id: string; player_id: string | null; binding_hash: string; pubkey: string; provider: string; message: string; issued_at: Date | string; expires_at: Date | string; used_at: Date | string | null };
 
 /** Existing Better Auth owns all sessions and credentials. This plugin adds
@@ -195,6 +200,13 @@ export function playerSecurity(storage: PlayerSecurityStorage) {
           [session.user.id],
         );
         return ctx.json({ enabled: Boolean(row) });
+      }),
+      providersStatus: createAuthEndpoint("/providers-status", { method: "GET" }, async ctx => {
+        // Non-secret runtime capability flags so UI only displays configured OAuth providers.
+        return ctx.json({
+          providers: storage.activeProviders ? storage.activeProviders() : ["grok-google", "grok-x"],
+          emailDeliveryConfigured: storage.emailDeliveryConfigured ? storage.emailDeliveryConfigured() : false,
+        });
       }),
     },
   } satisfies BetterAuthPlugin;
