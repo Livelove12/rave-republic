@@ -33,6 +33,11 @@ export function Shell({ children, gc, username }: { children: ReactNode; gc?: nu
         </div>
       </header>
       <div className="relative z-10">{children}</div>
+      <footer className="relative z-10 mx-auto max-w-5xl px-4 py-6 text-center text-xs text-muted">
+        <Link to="/privacy" className="hover:text-gold">Privacy Policy</Link>
+        <span className="mx-2" aria-hidden="true">·</span>
+        <Link to="/terms" className="hover:text-gold">Terms of Service</Link>
+      </footer>
     </div>
   );
 }
