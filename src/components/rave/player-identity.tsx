@@ -7,7 +7,7 @@ import type { TokenId } from "@/lib/game/types";
 const field = "account-field mt-1 min-h-11 w-full rounded-lg px-3";
 const label = "account-label block text-[11px]";
 
-export function PlayerIdentity() {
+export function PlayerIdentity({ onUsernameChanged }: { onUsernameChanged?: (username: string) => void } = {}) {
   const [account, setAccount] = useState<PlayerAccount | null>(null);
   const [loading, setLoading] = useState(true);
   const [username, setUsername] = useState("");
@@ -51,7 +51,7 @@ export function PlayerIdentity() {
         if (!confirmed) return;
       }
       const saved = await registerUsername({ data: { username: username.trim(), expectedVersion: account.version } });
-      setAccount(saved); setUsername(saved.username); setNotice("Username saved. Your player ID and game history are unchanged.");
+      setAccount(saved); setUsername(saved.username); onUsernameChanged?.(saved.username); setNotice("Username saved. Your player ID and game history are unchanged.");
     }); }}>
       <label className="block">
         <span className={label}>Username</span>

@@ -10,6 +10,7 @@ import { z } from "zod";
 import { authMiddleware } from "@/lib/auth/middleware";
 import { auditGamePointAccount, listGamePointEntries, readGamePointBalance } from "./game-point-ledger.server.ts";
 import { auditPointProvenance, listPointProvenance, readPointOrigins, transferGamePoints } from "./game-point-provenance.server.ts";
+import { loadUsernamesById } from "@/lib/rave/player-identity.server.ts";
 
 export const getGamePointAccount = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
@@ -23,7 +24,7 @@ export const getGamePointAccount = createServerFn({ method: "GET" })
       // that, report an empty account instead of inventing points.
       const balance = await readGamePointBalance(sql, context.userId);
       if (!balance.exists) {
-        return { ...balance, entries: [], audit: null, origins: [], provenance: [], provenanceAudit: null };
+        return { ...balance, entries: [], audit: null, origins: [], provenance: [], provenanceAudit: null, playerUsernames: {} as Record<string, string> };
       }
       const [entries, audit, origins, provenance, provenanceAudit] = await Promise.all([
         listGamePointEntries(sql, context.userId, { limit: 50 }),
@@ -32,7 +33,17 @@ export const getGamePointAccount = createServerFn({ method: "GET" })
         listPointProvenance(sql, context.userId),
         auditPointProvenance(sql, context.userId),
       ]);
-      return { ...balance, entries, audit, origins, provenance, provenanceAudit };
+      const referencedIds: string[] = [];
+      for (const origin of origins) {
+        if (origin.originatingPlayerId) referencedIds.push(origin.originatingPlayerId);
+      }
+      for (const row of provenance) {
+        if (row.source_type === "player" && row.source_id) referencedIds.push(row.source_id);
+        if (row.destination_type === "player" && row.destination_id) referencedIds.push(row.destination_id);
+        if (row.originating_player_id) referencedIds.push(row.originating_player_id);
+      }
+      const playerUsernames = await loadUsernamesById(sql, referencedIds);
+      return { ...balance, entries, audit, origins, provenance, provenanceAudit, playerUsernames };
     });
   });
 

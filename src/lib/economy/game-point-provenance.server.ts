@@ -59,6 +59,8 @@ export async function transferGamePoints(sql: Database, input: {
     if (/idempotency conflict/i.test(message)) throw new GamePointLedgerError("duplicate", "Conflicting game point transfer");
     if (/insufficient game points/i.test(message)) throw new GamePointLedgerError("insufficient", "Insufficient game points");
     if (/unknown game point account/i.test(message)) throw new GamePointLedgerError("unknown-account", "Unknown game point account");
+    if (/player account is unavailable/i.test(message)) throw new GamePointLedgerError("invalid", "Player account is unavailable");
+    if (/invalid game point transfer/i.test(message)) throw new GamePointLedgerError("invalid", "Invalid game point transfer");
     throw new GamePointLedgerError("unavailable", "Game point transfer could not be recorded");
   }
 }

@@ -26,6 +26,7 @@ function WalletPage() {
   const [matches, setMatches] = useState<MatchHistoryEntry[]>([]);
   const [origins, setOrigins] = useState<PointOrigin[]>([]);
   const [provenance, setProvenance] = useState<Record<string, ProvenanceRow>>({});
+  const [playerUsernames, setPlayerUsernames] = useState<Record<string, string>>({});
   const [provenanceOk, setProvenanceOk] = useState<boolean | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [to, setTo] = useState("");
@@ -42,13 +43,16 @@ function WalletPage() {
     setMatches([]);
     setOrigins([]);
     setProvenance({});
+    setPlayerUsernames({});
     setProvenanceOk(null);
     setErr(null);
     setNotice(null);
     setSendError(null);
     void (async () => {
-      const [wallet, points, history] = await Promise.all([
-        getMyWallet(),
+      // Ensure the wallet and opening ledger entry commit before opening
+      // the repeatable-read snapshot in getGamePointAccount().
+      const loadedWallet = await getMyWallet();
+      const [points, history] = await Promise.all([
         getGamePointAccount(),
         listMyMatchHistory(),
       ]);
@@ -56,11 +60,12 @@ function WalletPage() {
         throw new Error("Could not verify your game points. Please refresh to try again.");
       }
       if (active) {
-        setWallet({ ...wallet, gc: points.balance });
+        setWallet({ ...loadedWallet, gc: points.balance });
         setTxs(points.entries);
         setMatches(history);
         setOrigins(points.origins);
         setProvenance(Object.fromEntries(points.provenance.map((row) => [String(row.entry_id), row])));
+        setPlayerUsernames(points.playerUsernames ?? {});
         setProvenanceOk(points.provenanceAudit?.consistent ?? null);
       }
     })().catch((e: unknown) => {
@@ -89,6 +94,7 @@ function WalletPage() {
       setTxs(points.entries);
       setOrigins(points.origins);
       setProvenance(Object.fromEntries(points.provenance.map((row) => [String(row.entry_id), row])));
+      setPlayerUsernames(points.playerUsernames ?? {});
       setProvenanceOk(points.provenanceAudit.consistent);
       setNotice(`Sent ${formatGc(sent.amount)} GC to @${sent.recipientUsername}.`);
       setTo("");
@@ -229,7 +235,11 @@ function WalletPage() {
                   {origin.matchId ? ` · Match ${origin.matchId}` : ""}
                   {origin.eventId ? ` · Event ${origin.eventId}` : ""}
                 </p>
-                {origin.originatingPlayerId ? <p className="mt-1 text-sage">Originating player {origin.originatingPlayerId}</p> : null}
+                {origin.originatingPlayerId ? (
+                  <p className="mt-1 text-sage">
+                    Originating player {formatActorLabel(origin.originatingPlayerId, "player", userId, playerUsernames)}
+                  </p>
+                ) : null}
               </li>
             ))}
           </ul>
@@ -240,7 +250,13 @@ function WalletPage() {
           </p>
         </section>
 
-        {!user.isDevFallback && <><PlayerIdentity key={`profile-${user.id}`} /><SignInSettings key={`auth-${user.id}`} /></>}
+        {!user.isDevFallback && <>
+          <PlayerIdentity
+            key={`profile-${user.id}`}
+            onUsernameChanged={(next) => setWallet((current) => (current ? { ...current, username: next } : current))}
+          />
+          <SignInSettings key={`auth-${user.id}`} />
+        </>}
         <details className="account-panel mt-6 rounded-2xl p-5 sm:p-6"><summary className="min-h-11 cursor-pointer font-display text-xl tracking-[0.12em] text-gold uppercase">External wallet · optional, for wagers</summary><p className="mt-2 text-sm leading-relaxed text-sage">The external wallet you connect for wagers stays separate from your game wallet and player identity. Connecting does not move money or sign you in. No external wallet is needed for practice play. Real-token wagers remain gated until the payment launch checks pass.</p><div className="mt-4"><SolanaWallet /></div></details>
 
         <section className="account-panel mt-6 rounded-2xl p-6">
@@ -351,8 +367,12 @@ function WalletPage() {
                 {provenance[String(tx.id)] ? (
                   <p className="mt-1 break-words text-sage">
                     {classificationLabel(provenance[String(tx.id)]!.classification)}
-                    {provenance[String(tx.id)]!.source_id ? ` · From ${provenance[String(tx.id)]!.source_id}` : ""}
-                    {provenance[String(tx.id)]!.destination_id ? ` · To ${provenance[String(tx.id)]!.destination_id}` : ""}
+                    {provenance[String(tx.id)]!.source_id
+                      ? ` · From ${formatActorLabel(provenance[String(tx.id)]!.source_id, provenance[String(tx.id)]!.source_type, userId, playerUsernames)}`
+                      : ""}
+                    {provenance[String(tx.id)]!.destination_id
+                      ? ` · To ${formatActorLabel(provenance[String(tx.id)]!.destination_id, provenance[String(tx.id)]!.destination_type, userId, playerUsernames)}`
+                      : ""}
                     {provenance[String(tx.id)]!.transfer_id ? ` · Transfer ${provenance[String(tx.id)]!.transfer_id}` : ""}
                   </p>
                 ) : null}
@@ -376,10 +396,26 @@ function WalletPage() {
 type ProvenanceRow = {
   entry_id: number | string;
   classification: GamePointClassification;
+  source_type?: string;
   source_id: string;
+  destination_type?: string;
   destination_id: string;
   transfer_id: string | null;
 };
+
+function formatActorLabel(
+  id: string,
+  type: string | undefined,
+  selfId: string | undefined,
+  usernames: Record<string, string>,
+): string {
+  if (id === selfId) return usernames[id] ? `You (@${usernames[id]})` : "You";
+  if (id === "protocol") return "Rave Treasury";
+  if (type === "player" || usernames[id]) {
+    return usernames[id] ? `@${usernames[id]}` : "Player";
+  }
+  return id;
+}
 
 const CLASSIFICATION_LABELS: Record<GamePointClassification, string> = {
   promotional: "Promotional",
