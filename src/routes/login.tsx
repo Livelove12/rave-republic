@@ -196,6 +196,11 @@ function Login() {
         <div className="mt-5 text-center">
           <Link to="/" className="inline-flex min-h-11 items-center text-xs tracking-[0.2em] text-sage uppercase">Back to the floor</Link>
         </div>
+        <div className="mt-2 flex items-center justify-center gap-3 text-xs text-muted">
+          <Link to="/privacy" className="hover:text-gold">Privacy Policy</Link>
+          <span aria-hidden="true">·</span>
+          <Link to="/terms" className="hover:text-gold">Terms of Service</Link>
+        </div>
       </section>
     </main>
   );
