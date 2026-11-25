@@ -52,11 +52,12 @@ export async function verifyBasketCustody(rpc: WagerRpc, request: {
 export async function verifyBasketWithdrawalMovement(rpc: WagerRpc, request: {
   network: SolanaNetwork; signature: string; slot: number; program: string; mint: string; decimals: number;
   amount: string; feeAtoms: string; destination: string; vaults: Array<{ account: string; owner: string; atoms: string }>;
+  feeCustodyOverride?: { account: string; owner: string };
 }): Promise<void> {
   const tx = await finalizedBasketTransaction(rpc, request.signature, request.network, request.program);
   if (tx.slot !== request.slot || !isSolanaAddress(request.destination)) throw new Error("Withdrawal finality/identity mismatch");
   await verifyWagerMint(rpc, request.mint, request.decimals);
-  const feeCustody = basketFeeCustody(request.program, request.mint);
+  const feeCustody = request.feeCustodyOverride ?? basketFeeCustody(request.program, request.mint);
   if (request.destination === feeCustody.owner) throw new Error("Withdrawal destination cannot be fee custody");
   const grouped = new Map<string, { owner: string; atoms: bigint }>();
   for (const vault of request.vaults) {

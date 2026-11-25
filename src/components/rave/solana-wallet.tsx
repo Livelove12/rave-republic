@@ -69,7 +69,7 @@ export function SolanaWallet({ wagerAsset }: { wagerAsset?: { network: "devnet" 
     setError(null);
     try {
       const provider = getPhantom();
-      if (!provider) throw new Error("Phantom not found. Install it or open this page in Phantom’s browser.");
+      if (!provider) throw new Error("No compatible Solana wallet found. Install a Solana wallet extension or open this page in your wallet’s browser.");
       const connection = await provider.connect();
       if (!isSolanaAddress(connection.publicKey.toString())) throw new Error("Wallet returned an invalid Solana address");
       if (attempt === request.current) setAddress(connection.publicKey.toString());
@@ -133,7 +133,7 @@ export function SolanaWallet({ wagerAsset }: { wagerAsset?: { network: "devnet" 
           </div>
         </>
       ) : (
-        <button type="button" className="classic-btn mt-4" disabled={busy || !!configError} onClick={() => void connect()}>{busy ? "Connecting…" : "Connect Phantom"}</button>
+        <button type="button" className="classic-btn mt-4" disabled={busy || !!configError} onClick={() => void connect()}>{busy ? "Connecting…" : "Connect wallet"}</button>
       )}
       {!mint ? <p className="mt-3 text-xs text-slate-200">Project token mint not configured. No token purchase or deposit is available.</p> : null}
       <div className="mt-4 border-t border-slate-500/40 pt-3">

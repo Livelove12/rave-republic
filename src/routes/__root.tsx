@@ -12,7 +12,7 @@ export const Route = createRootRoute({
       { name: "viewport", content: "width=device-width, initial-scale=1" },
       { title: APP_NAME },
       { name: "theme-color", content: "#0c1e18" },
-      { name: "description", content: "Rave Republic — play the floor, earn GC, settle on Solana." },
+      { name: "description", content: "Rave Republic — classic tabletop property trading settled on Solana." },
     ],
     links: [
       { rel: "icon", type: "image/svg+xml", href: "/favicon.svg" },

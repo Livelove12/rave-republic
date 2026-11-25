@@ -53,35 +53,57 @@ export function explorerAddress(address: string, network: SolanaNetwork): string
   return `https://explorer.solana.com/address/${address}${network === "devnet" ? "?cluster=devnet" : ""}`;
 }
 
+export function explorerTx(signature: string, network: SolanaNetwork): string {
+  if (!/^[1-9A-HJ-NP-Za-km-z]{64,96}$/.test(signature)) throw new Error("Invalid Solana transaction signature");
+  return `https://explorer.solana.com/tx/${signature}${network === "devnet" ? "?cluster=devnet" : ""}`;
+}
+
 export interface ChainBalances {
   sol: string;
   token: string | null;
   slot: number;
 }
 
+export interface ChainTransactionSummary {
+  signature: string;
+  slot: number;
+  blockTime: number | null;
+  ok: boolean;
+  memo: string | null;
+}
+
+async function solanaRpc<T>(config: NetworkConfig, method: string, params: unknown[], signal?: AbortSignal): Promise<T> {
+  const response = await fetch(config.rpcUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) throw new Error(`Solana RPC unavailable (${response.status}). Try refreshing.`);
+  const body = await response.json() as { error?: { message: string }; result?: T };
+  if (body.error || body.result === undefined) throw new Error(body.error?.message || "Invalid Solana RPC response");
+  return body.result;
+}
+
+async function verifyGenesis(config: NetworkConfig, signal?: AbortSignal): Promise<void> {
+  // Don't trust a provider URL or label alone: prove which chain it serves.
+  const genesis = await solanaRpc<string>(config, "getGenesisHash", [], signal);
+  if (genesis !== GENESIS[config.network]) throw new Error("RPC network mismatch. Wallet balances were not loaded.");
+}
+
 export async function readChainBalances(config: NetworkConfig, owner: string, signal?: AbortSignal): Promise<ChainBalances> {
   if (!isSolanaAddress(owner)) throw new Error("Invalid wallet address");
-  async function rpc<T>(method: string, params: unknown[]): Promise<T> {
-    const response = await fetch(config.rpcUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000),
-    });
-    if (!response.ok) throw new Error(`Solana RPC unavailable (${response.status}). Try refreshing.`);
-    const body = await response.json() as { error?: { message: string }; result?: T };
-    if (body.error || body.result === undefined) throw new Error(body.error?.message || "Invalid Solana RPC response");
-    return body.result;
-  }
-  // Don't trust a provider URL or label alone: prove which chain it serves.
-  const genesis = await rpc<string>("getGenesisHash", []);
-  if (genesis !== GENESIS[config.network]) throw new Error("RPC network mismatch. Wallet balances were not loaded.");
-  const balance = await rpc<{ context: { slot: number }; value: number }>("getBalance", [owner, { commitment: "confirmed" }]);
+  await verifyGenesis(config, signal);
+  const balance = await solanaRpc<{ context: { slot: number }; value: number }>(
+    config, "getBalance", [owner, { commitment: "confirmed" }], signal,
+  );
   if (!Number.isSafeInteger(balance.value) || balance.value < 0) throw new Error("Invalid SOL balance");
   let token: string | null = null;
   if (config.mint) {
     type TokenAccount = { account: { data: { parsed: { info: { mint: string; owner: string; tokenAmount: { amount: string; decimals: number } } } } } };
-    const accounts = await rpc<{ value: TokenAccount[] }>("getTokenAccountsByOwner", [owner, { mint: config.mint }, { encoding: "jsonParsed", commitment: "confirmed" }]);
+    const accounts = await solanaRpc<{ value: TokenAccount[] }>(
+      config, "getTokenAccountsByOwner", [owner, { mint: config.mint }, { encoding: "jsonParsed", commitment: "confirmed" }], signal,
+    );
     let total = 0n;
     let decimals: number | null = null;
     for (const entry of accounts.value) {
@@ -94,6 +116,25 @@ export async function readChainBalances(config: NetworkConfig, owner: string, si
     token = formatUnits(total, decimals ?? 0);
   }
   return { sol: formatUnits(BigInt(balance.value), 9), token, slot: balance.context.slot };
+}
+
+export async function readRecentSignatures(
+  config: NetworkConfig, owner: string, limit = 10, signal?: AbortSignal,
+): Promise<ChainTransactionSummary[]> {
+  if (!isSolanaAddress(owner)) throw new Error("Invalid wallet address");
+  await verifyGenesis(config, signal);
+  type RpcSignatureRow = { signature: string; slot: number; blockTime?: number | null; err: unknown; memo?: string | null };
+  const bounded = Math.max(1, Math.min(20, Math.floor(limit)));
+  const rows = await solanaRpc<RpcSignatureRow[]>(
+    config, "getSignaturesForAddress", [owner, { limit: bounded, commitment: "confirmed" }], signal,
+  );
+  return rows.map((row) => ({
+    signature: row.signature,
+    slot: row.slot,
+    blockTime: row.blockTime ?? null,
+    ok: row.err === null,
+    memo: typeof row.memo === "string" && row.memo.trim() ? row.memo.trim() : null,
+  }));
 }
 
 /** Intentionally fail closed until an audited escrow + verifier is integrated. */

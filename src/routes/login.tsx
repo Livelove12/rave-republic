@@ -17,6 +17,7 @@ function Login() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [activeProviderIds, setActiveProviderIds] = useState<string[] | null>(null);
+  const [providersResolved, setProvidersResolved] = useState(!authEnabled);
   useEffect(() => {
     if (!authEnabled) return;
     let alive = true;
@@ -26,7 +27,10 @@ function Login() {
           setActiveProviderIds(res.data.providers);
         }
       })
-      .catch(() => { /* Keep default provider list on transient error */ });
+      .catch(() => { /* Keep default provider list on transient error */ })
+      .finally(() => {
+        if (alive) setProvidersResolved(true);
+      });
     return () => { alive = false; };
   }, []);
   const visibleProviders = activeProviderIds
@@ -76,17 +80,21 @@ function Login() {
         </p>
         <div className="mt-5 flex flex-col gap-2">
           {authEnabled ? (
-            visibleProviders.map((p) => (
-              <button
-                key={p.providerId}
-                type="button"
-                disabled={busy}
-                onClick={() => void run(() => signIn(p.providerId, { callbackURL: "/wallet", errorCallbackURL: "/login" }))}
-                className="classic-btn min-h-12 w-full rounded-lg px-4 font-display text-sm tracking-[0.12em] uppercase"
-              >
-                Continue with {p.label}
-              </button>
-            ))
+            !providersResolved ? (
+              <div className="dash-skeleton h-12 w-full rounded-lg" role="status" aria-label="Loading sign-in options" />
+            ) : (
+              visibleProviders.map((p) => (
+                <button
+                  key={p.providerId}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void run(() => signIn(p.providerId, { callbackURL: "/wallet", errorCallbackURL: "/login" }))}
+                  className="classic-btn min-h-12 w-full rounded-lg px-4 font-display text-sm tracking-[0.12em] uppercase"
+                >
+                  Continue with {p.label}
+                </button>
+              ))
+            )
           ) : (
             <p className="text-sm text-muted">Sign-in is disabled.</p>
           )}

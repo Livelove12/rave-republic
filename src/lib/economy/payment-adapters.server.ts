@@ -1,13 +1,22 @@
 import type { AutomationAdapters } from "./automation.server.ts";
+import { createMainnetVaultAdapters, readMainnetVaultConfig } from "./mainnet-vault-adapter.server.ts";
 import { PAYMENT_BLOCKER } from "./readiness.ts";
 import { heliusWagerRpc } from "../solana/helius-wagers.server.ts";
 import { readWagerPrice } from "../solana/wager-prices.server.ts";
 
-/** There is deliberately no mock signer or generic treasury-transfer fallback.
- * Replace this only with the reviewed escrow program's verifier/dispatcher once
- * its deployment, mint, instruction ABI and settlement authority are approved.
- */
+/** Returns the active Mainnet House-Vault adapter when explicitly configured,
+ * otherwise remains fail-closed with no mock signer or treasury fallback. */
 export function paymentAdapters(): AutomationAdapters {
+  const transaction: AutomationAdapters["transaction"] = async (work) => {
+    const { withSqlTransaction } = await import("../db.ts");
+    return withSqlTransaction(work);
+  };
+
+  const mainnetCfg = readMainnetVaultConfig();
+  if (mainnetCfg) {
+    return createMainnetVaultAdapters(mainnetCfg, transaction!);
+  }
+
   const blocked = async (): Promise<never> => { throw new Error(PAYMENT_BLOCKER); };
   return {
     enabled: false,
@@ -20,19 +29,13 @@ export function paymentAdapters(): AutomationAdapters {
     overdrafts: {
       enabled: false, asset: null, onchainIdempotency: false,
       submit: blocked, confirm: blocked,
-      transaction: async work => {
-        const { withSqlTransaction } = await import("../db.ts");
-        return withSqlTransaction(work);
-      },
+      transaction,
     },
     baskets: {
       enabled: false, network: null, escrowProgram: null, onchainIdempotency: false,
       rpc: blocked, verifySettlement: blocked, submitWithdrawal: blocked, confirmWithdrawal: blocked,
       readPrice: token => readWagerPrice(token, heliusWagerRpc(token.network)),
-      transaction: async work => {
-        const { withSqlTransaction } = await import("../db.ts");
-        return withSqlTransaction(work);
-      },
+      transaction,
     },
     wagering: {
       enabled: false,
@@ -45,10 +48,7 @@ export function paymentAdapters(): AutomationAdapters {
       confirmRefund: blocked,
       readPrice: token => readWagerPrice(token, heliusWagerRpc(token.network)),
       verifyDeposit: blocked,
-      transaction: async (work) => {
-        const { withSqlTransaction } = await import("../db.ts");
-        return withSqlTransaction(work);
-      },
+      transaction,
     },
   };
 }

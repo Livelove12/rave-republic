@@ -34,14 +34,21 @@ export interface PhantomProvider {
   connect: () => Promise<{ publicKey: { toString: () => string } }>;
   disconnect?: () => Promise<void>;
   signMessage?: (message: Uint8Array, display?: "utf8" | "hex") => Promise<{ signature: Uint8Array; publicKey: { toString(): string } }>;
+  signAndSendTransaction?: (transaction: unknown) => Promise<{ signature: string } | string>;
   on?: (event: "accountChanged" | "disconnect", listener: (key?: { toString(): string } | null) => void) => void;
   removeListener?: (event: "accountChanged" | "disconnect", listener: (key?: { toString(): string } | null) => void) => void;
 }
 
 export function getPhantom(): PhantomProvider | null {
   if (typeof window === "undefined") return null;
-  const host = window as unknown as { solana?: PhantomProvider; phantom?: { solana?: PhantomProvider } };
-  const provider = host.phantom?.solana ?? host.solana;
-  if (provider?.isPhantom) return provider;
+  const host = window as unknown as {
+    solana?: PhantomProvider;
+    solflare?: PhantomProvider;
+    phantom?: { solana?: PhantomProvider };
+  };
+  const candidates = [host.phantom?.solana, host.solflare, host.solana];
+  for (const provider of candidates) {
+    if (provider && typeof provider.connect === "function") return provider;
+  }
   return null;
 }

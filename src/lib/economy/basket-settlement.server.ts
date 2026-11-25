@@ -40,6 +40,7 @@ export interface BasketAdapters {
   submitWithdrawal(operation: BasketWithdrawalOperation): Promise<{ signature: string }>;
   confirmWithdrawal(operation: BasketWithdrawalOperation): Promise<BasketWithdrawalConfirmation>;
   readPrice?(asset: { network: SolanaNetwork; mint: string; decimals: number }, now: number): Promise<WagerPrice>;
+  feeCustody?(mint: string): { account: string; owner: string };
 }
 function ready(adapter: BasketAdapters) {
   if (!adapter.enabled || !adapter.onchainIdempotency || adapter.network !== "mainnet-beta" || !adapter.escrowProgram || !isSolanaAddress(adapter.escrowProgram)) throw new Error("Reviewed multi-asset escrow integration is disabled");
@@ -202,6 +203,7 @@ export async function runBasketAutomation(sql: Sql, adapter: BasketAdapters, now
         if (confirmation.source !== "solana-basket-escrow" || confirmation.finalized !== true || confirmation.operationHash !== withdrawalOperationHash(op) || (op.signature !== null && op.signature !== confirmation.signature)) throw new Error("Withdrawal authorization mismatch");
         await verifyBasketWithdrawalMovement(adapter.rpc, { network: op.network, signature: confirmation.signature, slot: confirmation.slot, program: op.escrowProgram,
           mint: op.mint, decimals: op.decimals, amount: op.amount, feeAtoms: op.feeAtoms, destination: op.destination,
+          feeCustodyOverride: adapter.feeCustody?.(op.mint),
           vaults: op.items.map(i => ({ account: i.vaultTokenAccount, owner: i.vaultOwner, atoms: i.atoms })) });
       } else if (confirmation.terminal !== true) throw new Error("Withdrawal failure is not terminal");
       const changed = await adapter.transaction(async tx => {

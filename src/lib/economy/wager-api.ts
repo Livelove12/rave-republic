@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { authMiddleware } from "@/lib/auth/middleware";
+import { deriveAssociatedTokenAddress } from "@/lib/solana/spl-transfer.ts";
 import { assertPaymentReadiness, paymentReadiness } from "./readiness.ts";
 
 const roomId = z.string().regex(/^[A-Z0-9]{1,8}$/);
@@ -24,7 +25,16 @@ export const quoteWagerEntry = createServerFn({ method: "POST" })
     const { issueWagerQuote } = await import("./wagers.server.ts");
     const adapter = paymentAdapters().wagering;
     if (!adapter) throw new Error("Wager escrow unavailable");
-    return issueWagerQuote(await getSql(), adapter!, { ...data, userId: context.userId });
+    const quote = await issueWagerQuote(await getSql(), adapter!, { ...data, userId: context.userId });
+    return {
+      ...quote,
+      vaultOwner: quote.terms.escrow_program,
+      vaultTokenAccount: deriveAssociatedTokenAddress(
+        quote.terms.escrow_program,
+        quote.token.mint,
+        quote.token.token_program,
+      ),
+    };
   });
 export const commitWagerEntry = createServerFn({ method: "POST" })
   .middleware([authMiddleware])

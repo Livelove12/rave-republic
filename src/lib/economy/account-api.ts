@@ -79,3 +79,20 @@ export const getBasketMarketValues = createServerFn({ method: "GET" })
     await withSqlTransaction(sql => reserveBasketMarketRefresh(sql, context.userId, now));
     return readBasketMarketValues(await getSql(), paymentAdapters().baskets ?? {}, context.userId, now);
   });
+
+export const syncMainnetSettlements = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .handler(async ({ context }) => {
+    if (context.userId === "dev-user") {
+      return { synced: false as const, confirmed: 0, pending: 0 };
+    }
+    const { paymentAdapters } = await import("./payment-adapters.server.ts");
+    const adapter = paymentAdapters().baskets;
+    if (!adapter?.enabled) {
+      return { synced: false as const, confirmed: 0, pending: 0 };
+    }
+    const { getSql } = await import("../db.ts");
+    const { runBasketAutomation } = await import("./basket-settlement.server.ts");
+    const result = await runBasketAutomation(await getSql(), adapter, Date.now());
+    return { synced: true as const, ...result };
+  });

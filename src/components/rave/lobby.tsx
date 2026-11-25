@@ -1,58 +1,96 @@
+import { RaveBaron } from "@/components/game/classic/mascot.tsx";
 import { TokenGlyph, TOKEN_LABEL } from "@/components/game/token-glyph.tsx";
-import { canDrawAdvance, formatGc, advanceUnlockAt, withAdvance } from "@/components/rave/advance.ts";
+import { withAdvance } from "@/components/rave/advance.ts";
+import { useGameWallet } from "@/components/rave/game-wallet-provider";
+import { classifyLobbyRoom, mapAccountRoomToLobby } from "@/components/rave/lobby-rooms.ts";
+import { PublicLobby } from "@/components/rave/public-lobby.tsx";
+import { RoomListingRow } from "@/components/rave/room-listing.tsx";
 import { TOKENS, type TokenId } from "@/lib/game/types.ts";
-import { createRoom, dropInStreet, joinRoom, listRooms, updateMyProfile } from "@/lib/rave/api.ts";
-import { getWagerConfiguration } from "@/lib/economy/wager-api.ts";
-import { TIER_ORDER, TIERS, type Ruleset, type StakeTier } from "@/lib/rave/constants.ts";
+import { dropInStreet, joinRoom, listRooms, updateMyProfile } from "@/lib/rave/api.ts";
 import type { RoomView, WalletView } from "@/lib/rave/types.ts";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { Lock } from "lucide-react";
-import { useEffect, useState } from "react";
+import { AlertCircle, ArrowRight, Play, Plus, RefreshCw, Wallet } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
 
-export function Lobby({ wallet, onWallet }: { wallet: WalletView; onWallet: (w: WalletView) => void }) {
+export function Lobby({
+  wallet,
+  onWallet,
+  onCreatePractice,
+}: {
+  wallet: WalletView;
+  onWallet: (w: WalletView) => void;
+  onCreatePractice: () => void;
+}) {
   const nav = useNavigate();
+  const gameWallet = useGameWallet();
   const [rooms, setRooms] = useState<RoomView[]>([]);
+  const [roomsLoading, setRoomsLoading] = useState(true);
+  const [roomsError, setRoomsError] = useState<string | null>(null);
+  const [lobbyTab, setLobbyTab] = useState<"account" | "practice">("account");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [tier, setTier] = useState<StakeTier>("street");
-  const [limit, setLimit] = useState(4);
-  const [ruleset, setRuleset] = useState<Ruleset>("classic");
   const [joinCode, setJoinCode] = useState("");
   const [name, setName] = useState(wallet.name);
   const [token, setToken] = useState<TokenId>(wallet.token);
-  const [advance, setAdvance] = useState(false);
-  const [wagerEnabled, setWagerEnabled] = useState(false);
-  const [usdEntry, setUsdEntry] = useState("");
+  const [profileSaved, setProfileSaved] = useState(false);
 
   useEffect(() => {
-    let live = true;
-    void getWagerConfiguration().then(result => { if (live) setWagerEnabled(result.payments.enabled); }).catch(() => {});
-    return () => { live = false; };
+    setName(wallet.name);
+    setToken(wallet.token);
+  }, [wallet.name, wallet.token]);
+
+  const pullRooms = useCallback(async () => {
+    try {
+      const rows = await listRooms();
+      setRooms(rows);
+      setRoomsError(null);
+    } catch (err) {
+      setRoomsError(err instanceof Error ? err.message : "Could not load account rooms.");
+    } finally {
+      setRoomsLoading(false);
+    }
   }, []);
 
-  const unlockAt = advanceUnlockAt(wallet);
-  const advanceOpen = canDrawAdvance(wallet);
-  const advanceOn = advanceOpen && advance;
-
   useEffect(() => {
     let live = true;
-    const pull = () => {
-      void listRooms().then((rows) => {
-        if (live) setRooms(rows);
-      });
+    let inFlight = false;
+    const pull = (force = false) => {
+      if (inFlight || (!force && typeof document !== "undefined" && document.hidden)) return;
+      inFlight = true;
+      void listRooms()
+        .then((rows) => {
+          if (live) {
+            setRooms(rows);
+            setRoomsError(null);
+          }
+        })
+        .catch((err) => {
+          if (live) setRoomsError(err instanceof Error ? err.message : "Could not load account rooms.");
+        })
+        .finally(() => {
+          inFlight = false;
+          if (live) setRoomsLoading(false);
+        });
     };
-    pull();
-    const t = window.setInterval(pull, 2500);
+    const onVisibility = () => {
+      if (!document.hidden) pull(true);
+    };
+    pull(true);
+    const timer = window.setInterval(() => pull(false), 4000);
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       live = false;
-      window.clearInterval(t);
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, []);
 
-  async function persistIdentity() {
-    if (name === wallet.name && token === wallet.token) return;
-    const next = await updateMyProfile({ data: { name, token } });
+  async function persistIdentity(nextName = name, nextToken = token) {
+    if (nextName === wallet.name && nextToken === wallet.token) return;
+    const next = await updateMyProfile({ data: { name: nextName, token: nextToken } });
     onWallet(next);
+    setProfileSaved(true);
+    window.setTimeout(() => setProfileSaved(false), 1800);
   }
 
   async function playNow() {
@@ -60,32 +98,14 @@ export function Lobby({ wallet, onWallet }: { wallet: WalletView; onWallet: (w: 
     setError(null);
     try {
       await persistIdentity();
-      const res = await dropInStreet({ data: withAdvance({ name, token }, advanceOn) });
+      const res = await dropInStreet({ data: withAdvance({ name, token }, false) });
       if (!res.ok) {
         setError(res.error);
         return;
       }
       await nav({ to: "/play/$code", params: { code: res.roomId } });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not start");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function host() {
-    setBusy(true);
-    setError(null);
-    try {
-      await persistIdentity();
-      const res = await createRoom({ data: withAdvance({ tier: usdEntry ? "street" as const : tier, playerLimit: limit, ruleset, name, token, ...(usdEntry ? { wagerEntryUsd: usdEntry } : {}) }, usdEntry ? false : advanceOn) });
-      if (!res.ok) {
-        setError(res.error);
-        return;
-      }
-      await nav({ to: "/room/$code", params: { code: res.room.id } });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not host");
+      setError(err instanceof Error ? err.message : "Could not start match.");
     } finally {
       setBusy(false);
     }
@@ -96,7 +116,7 @@ export function Lobby({ wallet, onWallet }: { wallet: WalletView; onWallet: (w: 
     setError(null);
     try {
       await persistIdentity();
-      const res = await joinRoom({ data: withAdvance({ id, name, token }, advanceOn) });
+      const res = await joinRoom({ data: withAdvance({ id, name, token }, false) });
       if (!res.ok) {
         setError(res.error);
         return;
@@ -104,183 +124,302 @@ export function Lobby({ wallet, onWallet }: { wallet: WalletView; onWallet: (w: 
       if (res.room.status === "live") await nav({ to: "/play/$code", params: { code: res.room.id } });
       else await nav({ to: "/room/$code", params: { code: res.room.id } });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not join");
+      setError(err instanceof Error ? err.message : "Could not join room.");
     } finally {
       setBusy(false);
     }
   }
 
+  const seatedRooms = rooms.filter((r) => r.youSeated);
+  const walletNeedsAttention = gameWallet.failed || gameWallet.state?.status === "retry" || gameWallet.state?.status === "revoked";
+  const notificationsCount = seatedRooms.length + (!wallet.username ? 1 : 0) + (walletNeedsAttention ? 1 : 0);
+
   return (
-    <main className="mx-auto grid max-w-5xl gap-6 px-3 py-6 lg:grid-cols-[minmax(0,1fr)_320px]">
-      <section>
-        <p className="text-[11px] font-black tracking-[0.35em] text-[#1e3a4c] uppercase">The floor</p>
-        <h1 className="font-display mt-1 text-4xl tracking-[0.14em] text-[#163042] uppercase">Open rooms</h1>
-        <div className="mt-5 grid gap-3">
-          {rooms.length === 0 ? (
-            <p className="sunken-recess rounded-2xl px-4 py-8 text-sm text-slate-200">No live doors. Host one, or drop into Street against the house bots.</p>
-          ) : (
-            rooms.map((r) => (
-              <article key={r.id} className="player-pod flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3">
-                <div>
-                  <p className="font-display tracking-[0.18em] uppercase">
-                    {r.wager ? `USD entry ${r.wager.entryUsd}` : TIERS[r.stakeTier].label} · {r.id}
-                  </p>
-                  <p className="mt-1 text-xs text-slate-200">
-                    {r.seats.length}/{r.playerLimit} seated{r.creatorUsername ? ` · @${r.creatorUsername}` : ""} · {r.wager ? `${r.wager.entryUsd} each · equal $1,500 starting balance` : `${r.entryGc ? `${r.entryGc} GC door` : "free"} · vault ${r.vaultGc} GC`} · {r.status}
-                  </p>
-                </div>
-                {r.status === "open" && !r.youSeated ? (
-                  <button type="button" className="aqua-btn min-h-11 rounded-md px-4 py-2 text-sm font-black uppercase" disabled={busy} onClick={() => void join(r.id)}>
-                    Join
-                  </button>
-                ) : (
-                  <Link
-                    to={r.status === "live" ? "/play/$code" : "/room/$code"}
-                    params={{ code: r.id }}
-                    className="slate-btn inline-flex min-h-11 items-center rounded-md px-4 py-2 text-sm font-black uppercase"
-                  >
-                    {r.youSeated ? "Rejoin" : "Watch"}
-                  </Link>
-                )}
-              </article>
-            ))
-          )}
+    <main className="mx-auto max-w-5xl space-y-5 px-3 py-5 sm:py-7">
+      <section className="classic-panel dash-hero p-5 sm:p-7" aria-label="Player dashboard">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full gold-ring">
+              <TokenGlyph token={token} className="h-6 w-6" />
+            </span>
+            <div className="min-w-0">
+              <p className="account-label text-[10px]">
+                {wallet.username ? `@${wallet.username}` : "Game account"}
+              </p>
+              <h1 className="account-title truncate text-3xl leading-none sm:text-4xl">
+                {wallet.name}
+              </h1>
+            </div>
+          </div>
+
+          <div className="mt-4 flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              id="start-game"
+              className="classic-btn classic-btn--green dash-cta-primary min-h-12 gap-2 px-5"
+              disabled={busy}
+              onClick={() => void playNow()}
+            >
+              <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+              <span>{busy ? "Opening table…" : "Play now"}</span>
+            </button>
+            <Link
+              to="/create"
+              className="classic-btn min-h-12 gap-1.5"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              <span>Create room</span>
+            </Link>
+            <Link to="/wallet" className="classic-btn min-h-12 gap-2">
+              <Wallet className="h-4 w-4" aria-hidden="true" />
+              <span>Wallet</span>
+            </Link>
+          </div>
+        </div>
+
+        <div className="hidden shrink-0 items-center gap-4 md:flex">
+          <dl className="account-panel-inset grid gap-2.5 rounded-xl px-4 py-3 text-right">
+            <div>
+              <dt className="account-label text-[10px]">Reputation</dt>
+              <dd className="font-mono text-lg font-semibold text-[#ffe66a] tabular-nums">{wallet.reputation}</dd>
+            </div>
+            <div>
+              <dt className="account-label text-[10px]">Wins / Games</dt>
+              <dd className="font-mono text-sm text-[#fbf9ee] tabular-nums">
+                {wallet.wins} / {wallet.totalGames}
+              </dd>
+            </div>
+          </dl>
+          <RaveBaron className="h-40 w-auto drop-shadow-[0_10px_18px_rgba(0,0,0,0.45)]" />
         </div>
       </section>
 
-      <aside className="flex flex-col gap-4">
-        <section className="pod-panel rounded-3xl p-5" aria-label="Multi-token USD entry">
-          <h2 className="text-sm font-bold">Multi-token USD entry</h2>
-          <p className="mt-2 text-xs">Approved SPL tokens can fund the same fixed USD entry. Each player still starts with $1,500 in virtual Monopoly money.</p>
-          <label className="mt-3 block text-xs">USD entry per player (leave empty for practice)
-            <input aria-label="USD entry per player" className="sunken-recess mt-1 min-h-11 w-full rounded-md px-2" inputMode="decimal" value={usdEntry} disabled={!wagerEnabled} onChange={event => setUsdEntry(event.target.value)} />
-          </label>
-          {!wagerEnabled ? <p className="mt-2 text-xs">Real wagering is not live. Approved mints, pricing credentials and reviewed escrow integration are required.</p> : null}
-        </section>
-        <section className="pod-panel rounded-3xl p-5">
-          <p className="text-[11px] font-black tracking-[0.28em] text-cyan-100 uppercase">Identity</p>
-          <label className="mt-3 block text-xs text-slate-200">
-            Name
-            <input
-              className="sunken-recess mt-1 min-h-11 w-full rounded-lg px-3 py-2.5 text-white"
-              value={name}
-              maxLength={18}
-              onChange={(e) => setName(e.target.value)}
-              onBlur={() => void persistIdentity()}
-              suppressHydrationWarning
-            />
-          </label>
-          <p className="mt-3 text-xs text-slate-200">Token</p>
-          <div className="mt-2 flex flex-wrap gap-2">
-            {TOKENS.map((t) => (
-              <button
-                key={t}
-                type="button"
-                aria-label={TOKEN_LABEL[t]}
-                onClick={() => {
-                  setToken(t);
-                  void updateMyProfile({ data: { name, token: t } }).then(onWallet);
-                }}
-                className={`flex h-12 w-12 items-center justify-center rounded-full ${token === t ? "gold-ring" : "gold-ring-wait"}`}
+      {notificationsCount > 0 ? (
+        <section className="space-y-2" aria-label="Game notifications">
+          {seatedRooms.map((r) => (
+            <div key={`seated-${r.id}`} className="classic-panel dash-notice px-4 py-3">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <AlertCircle className="h-4 w-4 shrink-0 text-[#8ef06a]" aria-hidden="true" />
+                <p className="truncate text-sm text-[#fbf9ee]">
+                  {r.status === "live" ? `Active match in room ${r.id}` : `Waiting in room ${r.id}`}
+                </p>
+              </div>
+              <Link
+                to={r.status === "live" ? "/play/$code" : "/room/$code"}
+                params={{ code: r.id }}
+                className="classic-btn classic-btn--green classic-btn--tiny shrink-0 gap-1 px-3"
               >
-                <TokenGlyph token={t} className="h-7 w-7" />
+                <span>Rejoin</span>
+                <ArrowRight className="h-3 w-3" aria-hidden="true" />
+              </Link>
+            </div>
+          ))}
+
+          {!wallet.username ? (
+            <div className="classic-panel dash-notice px-4 py-3">
+              <p className="text-sm text-[#d9f3ec]">Choose a @username so players can find you in lobbies and rankings.</p>
+              <Link to="/settings" className="classic-btn classic-btn--tiny shrink-0 px-3">
+                Set @username
+              </Link>
+            </div>
+          ) : null}
+
+          {walletNeedsAttention ? (
+            <div className="classic-panel dash-notice px-4 py-3" role="alert">
+              <p className="text-sm text-[#ffb4a8]">
+                {gameWallet.state?.status === "revoked"
+                  ? "Automatic game wallet access is paused."
+                  : "Could not finish automatic game wallet setup."}
+              </p>
+              <div className="flex items-center gap-2">
+                {gameWallet.state?.status !== "revoked" ? (
+                  <button type="button" className="classic-btn classic-btn--tiny px-3" onClick={gameWallet.retry}>
+                    Retry
+                  </button>
+                ) : null}
+                <Link to="/wallet" className="classic-btn classic-btn--tiny px-3">
+                  Wallet
+                </Link>
+              </div>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_280px]">
+        <section className="classic-panel p-4 sm:p-5" aria-label="Available rooms">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#8ed8d1]/30 pb-3">
+            <div className="dash-tabs" role="tablist" aria-label="Lobby views">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={lobbyTab === "account"}
+                className={`dash-tab ${lobbyTab === "account" ? "is-active" : ""}`}
+                onClick={() => setLobbyTab("account")}
+              >
+                Account tables ({rooms.length})
               </button>
-            ))}
+              <button
+                type="button"
+                role="tab"
+                aria-selected={lobbyTab === "practice"}
+                className={`dash-tab ${lobbyTab === "practice" ? "is-active" : ""}`}
+                onClick={() => setLobbyTab("practice")}
+              >
+                Public practice
+              </button>
+            </div>
+
+            {lobbyTab === "account" ? (
+              <div className="flex items-center gap-3">
+                <Link
+                  to="/lobby"
+                  className="text-xs font-semibold tracking-wider text-[#a9e9df] uppercase underline underline-offset-4 hover:text-[#fbf9ee]"
+                >
+                  Full lobby
+                </Link>
+                <button
+                  type="button"
+                  className="classic-btn classic-btn--tiny gap-1.5 px-3"
+                  aria-label="Refresh account rooms"
+                  onClick={() => void pullRooms()}
+                >
+                  <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                  <span>Refresh</span>
+                </button>
+              </div>
+            ) : (
+              <Link
+                to="/lobby"
+                className="text-xs font-semibold tracking-wider text-[#a9e9df] uppercase underline underline-offset-4 hover:text-[#fbf9ee]"
+              >
+                Full lobby
+              </Link>
+            )}
           </div>
-          <p className="cash-read mt-4 font-mono text-[11px]">
-            {formatGc(wallet.gc)} GC · {wallet.username ? `@${wallet.username}` : "Game account"}
-          </p>
+
+          {lobbyTab === "account" ? (
+            <div className="mt-4">
+              {roomsError ? (
+                <div className="account-panel-inset mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg px-3.5 py-2.5 text-sm text-[#ffb4a8]" role="alert">
+                  <span>{roomsError}</span>
+                  <button type="button" className="classic-btn classic-btn--tiny" onClick={() => void pullRooms()}>
+                    Retry
+                  </button>
+                </div>
+              ) : null}
+
+              {roomsLoading ? (
+                <div className="space-y-2.5" role="status" aria-label="Loading account rooms">
+                  <div className="dash-skeleton h-16 rounded-lg" />
+                  <div className="dash-skeleton h-16 rounded-lg" />
+                </div>
+              ) : rooms.length === 0 ? (
+                <div className="account-panel-inset flex flex-wrap items-center justify-between gap-3 rounded-lg px-4 py-6">
+                  <div>
+                    <p className="font-display text-base tracking-wide text-[#fbf9ee] uppercase">No open account tables</p>
+                    <p className="mt-0.5 text-xs text-[#a9e9df]/90">Open a room for invited players, or start a table vs bots.</p>
+                  </div>
+                  <Link to="/create" className="classic-btn classic-btn--tiny">
+                    Open table
+                  </Link>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {rooms.map((r) => {
+                    const mapped = mapAccountRoomToLobby(r);
+                    const classification = classifyLobbyRoom(mapped);
+                    return (
+                      <RoomListingRow
+                        key={mapped.id}
+                        room={mapped}
+                        classification={classification}
+                        busy={busy}
+                        onJoin={(target) => void join(target.code)}
+                      />
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="mt-4">
+              <PublicLobby onCreate={onCreatePractice} embedded hideCreateButton />
+            </div>
+          )}
         </section>
 
-        <button type="button" id="start-game" className="aqua-btn min-h-12 rounded-2xl py-4 text-sm font-black tracking-widest uppercase" disabled={busy} onClick={() => void playNow()}>
-          Sit down vs bots
-        </button>
-        <p className="text-xs leading-relaxed text-[#1e3a4c]">Zero entry. Protocol drip. Three house bots. GC settles when the last player stands.</p>
-
-        {advanceOpen ? (
-          <button
-            type="button"
-            role="switch"
-            aria-checked={advance}
-            onClick={() => setAdvance((v) => !v)}
-            className="sunken-recess flex min-h-11 items-center justify-between gap-3 rounded-2xl px-4 py-3 text-left text-slate-100"
-          >
-            <span className="min-w-0">
-              <span className="block font-display text-sm tracking-[0.18em] uppercase">GC Advance</span>
-              <span className="mt-1 block text-xs leading-relaxed text-slate-300">
-                Practice advance: up to 20% of spendable GC as match cash, with 2% interest. Principal and interest stay reserved until settlement. Practice GC cannot back a real-token overdraft.
-              </span>
-            </span>
-            <span className={`relative h-7 w-12 shrink-0 rounded-full ${advance ? "bg-gold" : "bg-felt-3"}`}>
-              <span
-                className={`absolute top-0.5 h-6 w-6 rounded-full bg-ink transition-transform ${advance ? "translate-x-5" : "translate-x-0.5"}`}
+        <aside className="flex flex-col gap-4">
+          <section className="classic-panel p-4 sm:p-5" aria-label="Join by room code">
+            <p className="account-label text-[10px]">Direct invite</p>
+            <h2 className="account-title mt-0.5 text-xl">Join by code</h2>
+            <form
+              className="mt-3 flex gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (joinCode.trim()) void join(joinCode.trim());
+              }}
+            >
+              <input
+                className="sunken-recess min-h-11 min-w-0 flex-1 rounded-lg px-3 font-mono text-sm text-white uppercase"
+                placeholder="Room code"
+                aria-label="Account room code"
+                value={joinCode}
+                onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
+                maxLength={8}
+                suppressHydrationWarning
               />
-            </span>
-          </button>
-        ) : (
-          <p className="sunken-recess flex min-h-11 items-center gap-2 rounded-2xl px-4 py-3 text-xs tracking-[0.14em] text-slate-200 uppercase">
-            <Lock className="h-4 w-4 shrink-0 text-gold" aria-hidden="true" />
-            Advance unlocks at {formatGc(unlockAt)} GC
-          </p>
-        )}
-
-        <section className="pod-panel rounded-3xl p-5">
-          <p className="text-[11px] font-black tracking-[0.28em] text-cyan-100 uppercase">Host a room</p>
-          <div className="mt-3 grid grid-cols-2 gap-2">
-            {TIER_ORDER.map((id) => (
               <button
-                key={id}
-                type="button"
-                onClick={() => setTier(id)}
-                className={`min-h-11 rounded-xl px-3 py-2 text-left text-xs ${tier === id ? "rule-pill-active" : "rule-pill-inactive"}`}
+                type="submit"
+                className="classic-btn min-h-11 shrink-0 px-3.5"
+                disabled={busy || !joinCode.trim()}
               >
-                <span className="font-display tracking-widest uppercase">{TIERS[id].label}</span>
-                <span className="mt-1 block opacity-80">{TIERS[id].entryGc ? `${TIERS[id].entryGc} GC` : "Free"}</span>
+                Join
               </button>
-            ))}
-          </div>
-          <label className="mt-3 block text-xs text-slate-200">
-            Seats
-            <select className="sunken-recess mt-1 min-h-11 w-full rounded-lg px-3 py-2 text-white" value={limit} onChange={(e) => setLimit(Number(e.target.value))}>
-              <option value={2}>2</option>
-              <option value={3}>3</option>
-              <option value={4}>4</option>
-              <option value={5}>5</option>
-            </select>
-          </label>
-          <label className="mt-3 block text-xs text-slate-200">
-            Ruleset
-            <select className="sunken-recess mt-1 min-h-11 w-full rounded-lg px-3 py-2 text-white" value={ruleset} onChange={(e) => setRuleset(e.target.value as Ruleset)}>
-              <option value="classic">Classic floor</option>
-              <option value="jackpot">Afters jackpot</option>
-            </select>
-          </label>
-          <button type="button" className="slate-btn mt-4 min-h-11 w-full rounded-lg py-3 text-sm font-black uppercase" disabled={busy} onClick={() => void host()}>
-            Open the door
-          </button>
-        </section>
+            </form>
+            {error ? (
+              <p className="mt-2.5 text-xs text-[#ffb4a8]" role="alert">
+                {error}
+              </p>
+            ) : null}
+          </section>
 
-        <form
-          className="flex gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (joinCode.trim()) void join(joinCode.trim());
-          }}
-        >
-          <input
-            className="sunken-recess min-h-11 min-w-0 flex-1 rounded-lg px-3 py-3 font-mono text-white uppercase"
-            placeholder="Room code"
-            value={joinCode}
-            onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-            maxLength={8}
-            suppressHydrationWarning
-          />
-          <button type="submit" className="slate-btn min-h-11 rounded-lg px-4 font-black uppercase" disabled={busy}>
-            Join
-          </button>
-        </form>
-        {error ? <p className="text-sm text-danger">{error}</p> : null}
-      </aside>
+          <section className="classic-panel p-4 sm:p-5" aria-label="Seat profile">
+            <div className="flex items-center justify-between gap-2">
+              <p className="account-label text-[10px]">Seat settings</p>
+              {profileSaved ? <span className="font-mono text-[11px] text-[#8ef06a]">Saved</span> : null}
+            </div>
+            <label className="mt-2.5 block text-xs text-[#d9f3ec]">
+              <span className="account-label text-[10px]">Table name</span>
+              <input
+                className="sunken-recess mt-1 min-h-11 w-full rounded-lg px-3 text-sm text-white"
+                value={name}
+                maxLength={18}
+                onChange={(e) => setName(e.target.value)}
+                onBlur={() => void persistIdentity()}
+                suppressHydrationWarning
+              />
+            </label>
+            <p className="account-label mt-3 text-[10px]">Game piece</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {TOKENS.map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  aria-label={TOKEN_LABEL[t]}
+                  onClick={() => {
+                    setToken(t);
+                    void persistIdentity(name, t);
+                  }}
+                  className={`flex h-11 w-11 items-center justify-center rounded-full ${token === t ? "gold-ring" : "gold-ring-wait"}`}
+                >
+                  <TokenGlyph token={t} className="h-6 w-6" />
+                </button>
+              ))}
+            </div>
+          </section>
+        </aside>
+      </div>
     </main>
   );
 }
