@@ -85,6 +85,7 @@ export function PlayConsole({
           <ClassicLogo variant="bar" />
           <span className="classic-mobile-turn">
             Turn · {turn?.name ?? "—"}
+            {turn && !turn.isBot && turn.username ? ` (@${turn.username})` : ""}
             {turn?.inJail ? " · Jail" : ""}
           </span>
           <span className="classic-mobile-clock">{elapsed(state.startedAt, now)}</span>
@@ -109,6 +110,7 @@ export function PlayConsole({
                   </span>
                   <span className="classic-mobile-player-name">
                     <PlayerName name={p.name} editable={p.id === selfId} onRename={(next) => onRename(p.id, next)} />
+                    {!p.isBot && p.username ? ` @${p.username}` : ""}
                     {p.id === selfId ? " (You)" : ""}
                   </span>
                 </div>

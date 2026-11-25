@@ -5,11 +5,16 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Sql } from "../db.ts";
 import { decodeWalletPublicKey } from "../solana/wallet-proof.ts";
-import { limitPlayerRequest, readPlayerAccount } from "../player/accounts.server.ts";
+import { limitPlayerRequest, readPlayerAccount, recordAccountAuditEvent } from "../player/accounts.server.ts";
 import { assertFreshAuthentication, authBinding, FRESH_AUTH_MS, verifyWalletLogin, walletLoginMessage, type WalletLoginChallenge } from "./player-security.ts";
 
 type Db = Pick<Sql, "query">;
-export type PlayerSecurityStorage = { database(): Promise<Db>; transaction<T>(work: (sql: Db) => Promise<T>): Promise<T> };
+export type PlayerSecurityStorage = {
+  database(): Promise<Db>;
+  transaction<T>(work: (sql: Db) => Promise<T>): Promise<T>;
+  activeProviders?: () => string[];
+  emailDeliveryConfigured?: () => boolean;
+};
 type StoredChallenge = { id: string; player_id: string | null; binding_hash: string; pubkey: string; provider: string; message: string; issued_at: Date | string; expires_at: Date | string; used_at: Date | string | null };
 
 /** Existing Better Auth owns all sessions and credentials. This plugin adds
@@ -38,6 +43,43 @@ export function playerSecurity(storage: PlayerSecurityStorage) {
               [id, session.user.id, authBinding(session.session.id), String(ctx.body?.provider ?? "")],
             );
             await addOAuthServerContext({ raveLinkIntent: id });
+          }
+        }),
+      }],
+      after: [{
+        matcher: (ctx) => [
+          "/unlink-account",
+          "/change-password",
+          "/set-password",
+          "/revoke-sessions",
+          "/revoke-other-sessions",
+          "/reset-password",
+        ].includes(ctx.path ?? ""),
+        handler: createAuthMiddleware(async ctx => {
+          const returned = ctx.context.returned;
+          if (!returned || returned instanceof APIError || (typeof returned === "object" && "status" in returned && Number((returned as { status?: number }).status) >= 400)) {
+            return;
+          }
+          const session = await getAuthoritativeSessionFromCtx(ctx).catch(() => null);
+          if (!session) return;
+          const kindMap: Record<string, string> = {
+            "/unlink-account": "sign-in-method-unlinked",
+            "/change-password": "password-changed",
+            "/set-password": "password-set",
+            "/revoke-sessions": "sessions-revoked",
+            "/revoke-other-sessions": "other-sessions-revoked",
+            "/reset-password": "password-reset",
+          };
+          const kind = kindMap[ctx.path ?? ""];
+          if (!kind) return;
+          const meta: Record<string, unknown> = {};
+          if (ctx.path === "/unlink-account" && typeof ctx.body?.providerId === "string") {
+            meta.provider = ctx.body.providerId.slice(0, 64);
+          }
+          try {
+            await recordAccountAuditEvent(await storage.database(), session.user.id, kind, meta);
+          } catch {
+            // Never expose raw DB errors or break completed auth revocation.
           }
         }),
       }],
@@ -91,6 +133,8 @@ export function playerSecurity(storage: PlayerSecurityStorage) {
         const origin = new URL(ctx.context.baseURL).origin;
         const browser = ctx.getCookie("__Host-rave-wallet-login");
         if (!browser || ctx.headers?.get("origin") !== origin) throw new APIError("FORBIDDEN", { message: "Wallet sign-in requires the original browser" });
+        // Rate-limit verify attempts outside the rollbackable transaction so brute-force probes still count.
+        await limitPlayerRequest(await storage.database(), authBinding(ctx.body.challengeId), "wallet-login-verify", 5, 300);
         const playerId = await storage.transaction(async sql => {
           const [row] = await sql.query<StoredChallenge>("SELECT * FROM player_auth_challenges WHERE id=$1 AND purpose='wallet-login' AND expires_at>clock_timestamp() FOR UPDATE", [ctx.body.challengeId]);
           if (!row || row.used_at !== null) throw new APIError("UNAUTHORIZED", { message: "Wallet sign-in failed. Request a new challenge" });
@@ -134,6 +178,7 @@ export function playerSecurity(storage: PlayerSecurityStorage) {
         if (!session) throw new APIError("UNAUTHORIZED", { message: "Sign in to manage wallet login" });
         try { assertFreshAuthentication(session.session.createdAt); }
         catch { throw new APIError("FORBIDDEN", { message: "Sign in again before changing wallet login" }); }
+        await limitPlayerRequest(await storage.database(), session.user.id, "wallet-login-permission", 10, 300);
         return ctx.json(await storage.transaction(async sql => {
           await readPlayerAccount(sql, session.user.id);
           // Lock the owner before changing grants/revoking sessions.
@@ -150,8 +195,18 @@ export function playerSecurity(storage: PlayerSecurityStorage) {
       }),
       walletLoginStatus: createAuthEndpoint("/wallet-login/status", { method: "GET", use: [sensitiveSessionMiddleware] }, async ctx => {
         const session = ctx.context.session;
-        const [row] = await (await storage.database()).query("SELECT 1 FROM player_wallet_logins l JOIN verified_wallets v ON v.user_id=l.player_id AND v.pubkey=l.pubkey WHERE l.player_id=$1", [session.user.id]);
+        const [row] = await (await storage.database()).query(
+          "SELECT 1 FROM player_wallet_logins l JOIN verified_wallets v ON v.user_id=l.player_id AND v.pubkey=l.pubkey JOIN player_accounts p ON p.player_id=l.player_id AND p.status='active' WHERE l.player_id=$1",
+          [session.user.id],
+        );
         return ctx.json({ enabled: Boolean(row) });
+      }),
+      providersStatus: createAuthEndpoint("/providers-status", { method: "GET" }, async ctx => {
+        // Non-secret runtime capability flags so UI only displays configured OAuth providers.
+        return ctx.json({
+          providers: storage.activeProviders ? storage.activeProviders() : ["grok-google", "grok-x"],
+          emailDeliveryConfigured: storage.emailDeliveryConfigured ? storage.emailDeliveryConfigured() : false,
+        });
       }),
     },
   } satisfies BetterAuthPlugin;

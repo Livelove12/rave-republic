@@ -5,6 +5,7 @@ import { displayUsd } from "./wager-values.ts";
 import { readBasketAccount } from "./basket-account.server.ts";
 import { addUsd, exactUsd, lotUsd, type ExactUsd } from "./basket-values.ts";
 import { wagerTerms } from "./wagers.server.ts";
+import { loadUsernamesById } from "../rave/player-identity.server.ts";
 import { gameMoneyPostings, gameUsdReference, gameplayBalances, nextGameBalances, openingGameBalances, playerAccount, sameBalances,
   type GameBalances, type GameMoneyPosting, type GameUsdReference } from "./game-currency.ts";
 
@@ -69,7 +70,7 @@ export async function recordGameCurrency(sql: Database, input: {
 
 export interface GameWalletView {
   revision: number; startingUnits: number; entryUsd: string; contributionUsd: string; poolUsd: string;
-  players: Array<{ id: string; name: string; monopolyUnits: string; usdReference: GameUsdReference }>;
+  players: Array<{ id: string; name: string; username?: string; monopolyUnits: string; usdReference: GameUsdReference }>;
   assets: Array<{ network: string; mint: string; symbol: string; decimals: number; depositedAtoms: string; refundReservedAtoms: string; refundedAtoms: string; retainedAtoms: string; withdrawalReservedAtoms: string; withdrawnAtoms: string }>;
   bank: { capitalSupplyBps: number; netGameUnits: string; usdReference: GameUsdReference; backingStatus: "not-verified" };
   entitlement: { status: "awaiting-verifier" | "not-configured" | "verified"; eligibleUsd: ExactUsd | null };
@@ -108,9 +109,10 @@ export async function readGameWallet(sql: Database, matchId: string, userId: str
     (CASE WHEN r.status='confirmed' THEN 0 ELSE d.token_atoms END-coalesce((SELECT sum(i.atoms) FROM basket_withdrawal_items i JOIN basket_withdrawals x ON x.id=i.withdrawal_id WHERE i.deposit_id=d.id AND x.status='confirmed'),0))::text AS remaining
     FROM wager_deposits d LEFT JOIN wager_refund_intents r ON r.deposit_id=d.id WHERE d.room_id=$1`, [terms.room_id]);
   const retainedUsd = retained.reduce((sum, lot) => addUsd(sum, lotUsd(lot.remaining, lot.atoms, lot.usd)), exactUsd(0n));
+  const usernames = await loadUsernamesById(sql, state.players.filter(p => !p.isBot).map(p => p.id));
   return {
     revision, startingUnits: STARTING_CASH, entryUsd: displayUsd(terms.entry_usd_micros), contributionUsd: displayUsd(contributions!.own), poolUsd: retainedUsd.display,
-    players: state.players.map(player => ({ id: player.id, name: player.name, monopolyUnits: balances[playerAccount(player.id)]!, usdReference: gameUsdReference(balances[playerAccount(player.id)]!, terms.entry_usd_micros) })),
+    players: state.players.map(player => ({ id: player.id, name: player.name, ...(usernames[player.id] || player.username ? { username: usernames[player.id] ?? player.username } : {}), monopolyUnits: balances[playerAccount(player.id)]!, usdReference: gameUsdReference(balances[playerAccount(player.id)]!, terms.entry_usd_micros) })),
     assets, bank: { capitalSupplyBps: ECONOMY_POLICY.bankSupplyReserveBps, netGameUnits: balances.bank!, usdReference: gameUsdReference(balances.bank!, terms.entry_usd_micros), backingStatus: "not-verified" },
     entitlement: { status: verified ? "verified" : settlement ? "awaiting-verifier" : "not-configured", eligibleUsd: basket?.availableReferenceUsd ?? null },
     withdrawals: { status: "disabled", platformFeeUsd: "0.30%", pending: basket?.withdrawals.filter(w => ["queued", "dispatching", "submitted"].includes(w.status)).length ?? 0,

@@ -13,14 +13,22 @@ export function SignInSettings() {
   const { data: current } = authClient.useSession();
   const [methods, setMethods] = useState<Method[]>([]);
   const [sessions, setSessions] = useState<Session[]>([]);
+  const [activeProviderIds, setActiveProviderIds] = useState<string[] | null>(null);
   const [walletEnabled, setWalletEnabled] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   async function refresh() {
-    const [accounts, active] = await Promise.all([authClient.listAccounts(), authClient.listSessions()]);
+    const [accounts, active, providersRes] = await Promise.all([
+      authClient.listAccounts(),
+      authClient.listSessions(),
+      authClient.$fetch<{ providers: string[] }>("/providers-status"),
+    ]);
     if (accounts.error || active.error) throw new Error("Could not load sign-in methods or sessions. Refresh and try again.");
     setMethods(accounts.data ?? []); setSessions(active.data ?? []);
+    if (!providersRes.error && Array.isArray(providersRes.data?.providers)) {
+      setActiveProviderIds(providersRes.data.providers);
+    }
     const wallet = await authClient.$fetch<{ enabled: boolean }>("/wallet-login/status");
     if (!wallet.error) setWalletEnabled(Boolean(wallet.data?.enabled));
   }
@@ -59,7 +67,7 @@ export function SignInSettings() {
       </li>;
     })}</ul>
     {methods.length < 2 && <p className="mt-2 text-xs leading-relaxed text-muted">Keep at least one sign-in method. Add another before removing this one.</p>}
-    <div className="mt-4 flex flex-wrap gap-3">{GROK_PROVIDERS.filter(provider => !methods.some(method => method.providerId === provider.providerId)).map(provider => <button key={provider.providerId} type="button" className="btn-emerald min-h-11 rounded-lg px-3 font-display text-sm tracking-[0.12em] uppercase" disabled={busy} onClick={() => void run(() => linkSignInProvider(provider.providerId))}>Link {provider.label}</button>)}</div>
+    <div className="mt-4 flex flex-wrap gap-3">{GROK_PROVIDERS.filter(provider => (!activeProviderIds || activeProviderIds.includes(provider.providerId)) && !methods.some(method => method.providerId === provider.providerId)).map(provider => <button key={provider.providerId} type="button" className="btn-emerald min-h-11 rounded-lg px-3 font-display text-sm tracking-[0.12em] uppercase" disabled={busy} onClick={() => void run(() => linkSignInProvider(provider.providerId))}>Link {provider.label}</button>)}</div>
     <button type="button" className="btn-gold mt-4 min-h-11 rounded-lg px-3 font-display text-sm tracking-[0.12em] uppercase" disabled={busy || !current?.user.emailVerified} onClick={() => void run(async () => {
       if (!current?.user.email) throw new Error("A verified recovery email is required before you can set a password.");
       const result = await authClient.requestPasswordReset({ email: current.user.email, redirectTo: "/reset-password" });

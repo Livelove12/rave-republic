@@ -17,6 +17,8 @@ import type { Sql } from "../db.ts";
 type Database = Pick<Sql, "query">;
 
 export type GamePointKind = "credit" | "debit" | "adjustment";
+export type GamePointClassification = "promotional" | "game_earned" | "match_settlement"
+  | "administrative_adjustment" | "internal_transfer" | "game_spend" | "legacy_unknown";
 
 export type GamePointLedgerErrorCode =
   | "invalid"
@@ -47,6 +49,7 @@ export interface GamePointEntry {
   balanceAfter: number;
   description: string;
   source: string;
+  transactionReference: string;
   roomId: string | null;
   matchId: string | null;
   eventId: string | null;
@@ -62,11 +65,17 @@ export interface AppendGamePointInput {
   description: string;
   source: string;
   /** Retrying the same logical operation must reuse this key. */
-  idempotencyKey?: string | null;
+  idempotencyKey: string;
   roomId?: string | null;
   matchId?: string | null;
   eventId?: string | null;
   metadata?: Record<string, unknown>;
+  provenance?: {
+    classification: Exclude<GamePointClassification, "internal_transfer">;
+    originalReference?: string;
+    originatingPlayerId?: string;
+    gameId?: string;
+  };
 }
 
 export interface GamePointBalance {
@@ -92,6 +101,7 @@ interface EntryRow {
   balance_after: number | string;
   description: string;
   source: string;
+  idempotency_key: string;
   room_id: string | null;
   match_id: string | null;
   event_id: string | null;
@@ -188,6 +198,7 @@ function mapEntry(row: EntryRow): GamePointEntry {
     balanceAfter: Number(row.balance_after),
     description: row.description,
     source: row.source,
+    transactionReference: row.idempotency_key,
     roomId: row.room_id,
     matchId: row.match_id,
     eventId: row.event_id,
@@ -226,19 +237,33 @@ export async function appendGamePointEntry(
     throw new GamePointLedgerError("invalid", "kind must be credit, debit or adjustment");
   }
   const delta = integer(input.delta, "delta");
+  if (Math.abs(delta) > 2_147_483_647) throw new GamePointLedgerError("invalid", "Amount exceeds the game point limit");
   if (delta === 0) throw new GamePointLedgerError("invalid", "Amount must not be zero");
   if ((kind === "credit" && delta < 0) || (kind === "debit" && delta > 0)) {
     throw new GamePointLedgerError("invalid", "Kind does not match the amount");
   }
   const description = text(input.description, "description", MAX_DESCRIPTION);
   const source = text(input.source, "source", MAX_SOURCE);
-  const idempotencyKey = input.idempotencyKey == null
-    ? null
-    : text(input.idempotencyKey, "idempotencyKey", MAX_KEY);
+  const idempotencyKey = text(input.idempotencyKey, "idempotencyKey", MAX_KEY);
   const roomId = input.roomId == null ? null : text(input.roomId, "roomId", 200);
   const matchId = input.matchId == null ? null : text(input.matchId, "matchId", 200);
   const eventId = input.eventId == null ? null : text(input.eventId, "eventId", 200);
   const metadata = boundedMetadata(input.metadata);
+  if (Object.keys(metadata).some((key) => key.startsWith("_gp_"))) {
+    throw new GamePointLedgerError("invalid", "Reserved provenance metadata");
+  }
+  if (input.source === "internal_transfer") {
+    throw new GamePointLedgerError("invalid", "Use the paired game point transfer operation");
+  }
+  if (input.provenance) {
+    if (!["promotional", "game_earned", "match_settlement", "administrative_adjustment", "game_spend", "legacy_unknown"].includes(input.provenance.classification)) {
+      throw new GamePointLedgerError("invalid", "Invalid point classification");
+    }
+    metadata._gp_classification = input.provenance.classification;
+    if (input.provenance.originalReference !== undefined) metadata._gp_original_reference = text(input.provenance.originalReference, "originalReference", MAX_KEY);
+    if (input.provenance.originatingPlayerId !== undefined) metadata._gp_originating_player_id = text(input.provenance.originatingPlayerId, "originatingPlayerId", 200);
+    if (input.provenance.gameId !== undefined) metadata._gp_game_id = text(input.provenance.gameId, "gameId", 200);
+  }
 
   try {
     const rows = await sql.query<EntryRow>(
@@ -292,7 +317,7 @@ export async function readGamePointBalance(
     version: Number(row.version),
     updatedAt: iso(row.updated_at),
     projectedBalance: projected,
-    reconciled: projected === null || projected === balance,
+    reconciled: projected === balance,
     exists: true,
   };
 }
@@ -368,6 +393,6 @@ export async function auditGamePointAccount(
     ledgerSum,
     entryCount: Number(row.entry_count),
     consistent: balance === ledgerSum,
-    projected: projected === null || projected === balance,
+    projected: projected === balance,
   };
 }

@@ -19,7 +19,7 @@ function elapsed(start: number, at: number) {
 function activityText(entry: PropertyActivity): string {
   switch (entry.kind) {
     case "rent": return `${entry.fromName} paid ${entry.toName}${entry.recovered ? " · bankruptcy recovery" : " · rent"}`;
-    case "owner": return `${entry.fromName} → ${entry.toName} · ${entry.via === "buy" ? "purchase" : entry.via === "respond_trade" ? "trade" : entry.via === "declare_bankruptcy" ? "bankruptcy" : entry.via === "start" ? "opening deal" : entry.via.startsWith("auction") ? "auction" : entry.via === "replace_slot" ? "seat change" : "ownership change"}`;
+    case "owner": return `${entry.fromName} → ${entry.toName} · ${entry.via === "buy" ? "purchase" : entry.via === "respond_trade" ? "trade" : entry.via === "declare_bankruptcy" ? "bankruptcy" : entry.via === "forfeit" ? "forfeit" : entry.via === "start" ? "opening deal" : entry.via.startsWith("auction") ? "auction" : entry.via === "replace_slot" ? "seat change" : "ownership change"}`;
     case "buildings": return `Buildings changed · ${buildings(entry.after)}`;
     case "mortgage": return entry.mortgaged ? "Mortgaged · rent paused" : "Mortgage cleared";
   }

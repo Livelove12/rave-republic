@@ -1,11 +1,33 @@
 ---
-description: Use skills.sh as an on-demand reference for project tasks
+description: Consult skills.sh and Solana.ai for efficient tools and current guidance
 alwaysApply: true
 ---
 
-# Skills library reference
+# Skills library and Solana AI references
 
-- The user selected https://skills.sh/ as a standing reference for any task.
+- The user selected https://skills.sh/ and https://solana.ai/ as standing
+  references for every task and action decision. Consult both for useful tools,
+  current knowledge, efficiency improvements and lower-cost approaches.
+- Access both at the start of each task; use the retrieved guidance throughout
+  its actions and refresh when the decision needs newer or different information.
+- Solana.ai links to the official developer MCP (https://mcp.solana.com),
+  https://github.com/solana-foundation/solana-dev-skill, and
+  https://github.com/solana-foundation/awesome-solana-ai. Prefer these primary
+  sources for Solana tooling; use skills.sh for database, UI and testing work.
+- The user explicitly added awesome-solana-ai as a skill library. Use its
+  Helius, Phantom Connect, Para wallet, Solana development and testing entries
+  when relevant. It is a community-contributed directory; verify each entry's
+  upstream documentation and compatibility before adopting it.
+- The developer MCP uses Streamable HTTP at https://mcp.solana.com/mcp,
+  with no API key required. Discover tools with `tools/list`; documentation
+  search was successfully exercised on 2026-11-23. This does not mean the MCP
+  is installed in the agent's persistent configuration.
+- Compare documented pricing, feature limits and integration costs before
+  claiming an alternative is cheaper. Pay-per-call services spend real funds;
+  retain the user's existing approval requirement for spending or upgrades.
+- A discovered tool is not automatically installed or connected. Verify actual
+  availability and report access failures accurately. Internal GC stays
+  non-redeemable and separate from wallets, trading and payment tools.
 - Before substantive work, consider relevant available skills first; consult
   the library when additional guidance would help. Do not make trivial tasks
   wait for unrelated searches or try to load the entire library.

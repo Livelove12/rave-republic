@@ -483,3 +483,64 @@ test("five simultaneous withdrawal requests cannot overspend the same entitlemen
     assert.equal(account.assets.find(a => a.mint === tokens[1]!.mint)!.availableAtoms, "40000000");
   } finally { await f.db.close(); }
 });
+
+test("basket settlement accepts bankruptcy-limit endings and voluntary forfeits while rejecting tampered forfeit records", async () => {
+  const f = await setup();
+  try {
+    const started = reduce(
+      emptyLobby({ hostId: "alice", roomCode: "END2", now: NOW }),
+      {
+        type: "start",
+        players: users.map((id, i) => ({ id, name: id, token: pawns[i]!, isBot: false, wallet: address(i + 10) })),
+        mode: "normal",
+        seed: 9,
+        houseRules: { bankruptcyLimit: 1 },
+        hostId: "alice",
+        roomCode: "END2",
+      },
+      { actorId: "alice", now: NOW },
+    );
+    assert.equal(started.ok, true, started.error);
+    const live = structuredClone(started.state);
+    live.players[0]!.cash = 2100;
+    live.players[1]!.cash = 1300;
+    live.players[2]!.cash = 900;
+    live.lots[1] = { ownerId: "carol", houses: 0, mortgaged: false }; // mortgage value 30 -> total 930
+    const finished = reduce(live, { type: "forfeit" }, { actorId: "carol", now: NOW + 1000 });
+    assert.equal(finished.ok, true, finished.error);
+    assert.equal(finished.state.phase, "game_over");
+    assert.equal(finished.state.winnerId, "alice");
+
+    const lots = f.plan.pools.map((p) => p.lot);
+    const plan = planBasketSettlement({
+      matchId: "match-end",
+      roomId: "END2",
+      revision: finished.state.revision ?? 1,
+      stateHash: basketHash(finished.state),
+      state: finished.state,
+      lots,
+    });
+    const carol = plan.holdings.find((h) => h.userId === "carol")!;
+    assert.equal(carol.reason, "forfeited");
+    assert.equal(carol.eligibleUnits, "0");
+    assert.equal(carol.forfeitedUnits, "930");
+    assert.ok(BigInt(plan.holdings.find((h) => h.userId === "alice")!.eligibleUnits) > 0n);
+
+    const tampered = structuredClone(finished.state);
+    tampered.players[2]!.voluntaryForfeit!.share += 1;
+    assert.throws(
+      () =>
+        planBasketSettlement({
+          matchId: "match-end",
+          roomId: "END2",
+          revision: tampered.revision ?? 1,
+          stateHash: basketHash(tampered),
+          state: tampered,
+          lots,
+        }),
+      /inconsistent/,
+    );
+  } finally {
+    await f.db.close();
+  }
+});

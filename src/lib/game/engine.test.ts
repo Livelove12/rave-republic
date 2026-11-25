@@ -958,3 +958,157 @@ function startMany(ids: string[]): GameState {
   assert.equal(r.ok, true, r.error);
   return r.state;
 }
+
+describe("ending criteria and voluntary forfeit", () => {
+  const at = (actorId: string, now = NOW): ReduceCtx => ({ actorId, now });
+
+  function startMulti(
+    seats: Array<{ id: string; isBot?: boolean }>,
+    bankruptcyLimit?: number,
+  ): GameState {
+    const tokens = ["hat", "car", "dog", "cat", "shoe"] as const;
+    const r = reduce(
+      emptyLobby({ hostId: seats[0]!.id, roomCode: "END1", now: NOW }),
+      {
+        type: "start",
+        players: seats.map((s, i) => ({
+          id: s.id,
+          name: s.id.toUpperCase(),
+          token: tokens[i] ?? "hat",
+          isBot: Boolean(s.isBot),
+          wallet: s.id,
+        })),
+        mode: "normal",
+        seed: 7,
+        houseRules: bankruptcyLimit != null ? { bankruptcyLimit } : undefined,
+        hostId: seats[0]!.id,
+        roomCode: "END1",
+      },
+      at(seats[0]!.id),
+    );
+    assert.equal(r.ok, true, r.error);
+    return r.state;
+  }
+
+  it("clamps bankruptcyLimit to starting seats minus one and ends after N bankruptcies by highest net worth", () => {
+    const clamped = startMulti([{ id: "a" }, { id: "b" }, { id: "c" }], 4);
+    assert.equal(clamped.houseRules.bankruptcyLimit, 2);
+
+    // 3-player game ending after 1 bankruptcy: highest remaining net worth wins immediately
+    let g = startMulti([{ id: "a" }, { id: "b" }, { id: "c" }], 1);
+    g.players[0]!.cash = 0;
+    g.players[1]!.cash = 1200;
+    g.players[2]!.cash = 1900;
+    g.phase = "awaiting_debt";
+    g.pendingDebt = { playerId: "a", amount: 500, creditorId: "bank", reason: "tax" };
+    const r = reduce(g, { type: "declare_bankruptcy" }, at("a", NOW + 1000));
+    assert.equal(r.ok, true, r.error);
+    assert.equal(r.state.phase, "game_over");
+    assert.equal(r.state.winnerId, "c");
+
+    // 4-player game ending after 2 eliminations: 1st elimination continues, 2nd ends it
+    let g4 = startMulti([{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }], 2);
+    g4.players[0]!.cash = 0;
+    g4.players[1]!.cash = 1800;
+    g4.players[2]!.cash = 1400;
+    g4.players[3]!.cash = 1800; // tied with b -> seat order breaks tie in favor of b
+    g4.phase = "awaiting_debt";
+    g4.pendingDebt = { playerId: "a", amount: 200, creditorId: "bank", reason: "tax" };
+    const afterOne = reduce(g4, { type: "declare_bankruptcy" }, at("a", NOW + 1000));
+    assert.equal(afterOne.ok, true, afterOne.error);
+    assert.notEqual(afterOne.state.phase, "game_over");
+
+    const afterTwo = reduce(afterOne.state, { type: "forfeit" }, at("c", NOW + 2000));
+    assert.equal(afterTwo.ok, true, afterTwo.error);
+    assert.equal(afterTwo.state.phase, "game_over");
+    assert.equal(afterTwo.state.winnerId, "b");
+  });
+
+  it("liquidates forfeited assets at mortgage value and half-cost buildings without double-paying mortgaged deeds, splitting equally across remaining players (including bots) and the bank", () => {
+    // 4 seats: 2 humans + 2 bots. Player "a" forfeits.
+    // Remaining entities: b (human), bot1 (bot), bot2 (bot), bank => 4 entities.
+    const g = startMulti([{ id: "a" }, { id: "b" }, { id: "bot1", isBot: true }, { id: "bot2", isBot: true }], 0);
+    g.players[0]!.cash = 103;
+    g.players[0]!.jailFreeCards = 1;
+    g.players[0]!.jailFreeFrom = ["chance"];
+    g.chanceDeck = g.chanceDeck.filter((id) => id !== "ch-goojf");
+    // Space 1 (price 60, mortgage 30, houseCost 50 -> half 25): unmortgaged with 2 houses => 30 + 50 = 80
+    g.lots[1] = { ownerId: "a", houses: 2, mortgaged: false };
+    g.housesBank -= 2;
+    // Space 3 (price 60, mortgage 30, houseCost 50 -> half 25): hotel (houses=5) => 30 + 125 = 155
+    g.lots[3] = { ownerId: "a", houses: 5, mortgaged: false };
+    g.hotelsBank -= 1;
+    // Space 5 (Railroad, price 200, mortgage 100): already mortgaged => 0 (no double payout!)
+    g.lots[5] = { ownerId: "a", houses: 0, mortgaged: true };
+    // Total liquidated = 103 + 80 + 155 + 0 = 338
+    // Entities = 3 remaining players + bank = 4 => share = floor(338/4) = 84, remainder = 2, bankShare = 86
+
+    const housesBefore = g.housesBank;
+    const hotelsBefore = g.hotelsBank;
+    const r = reduce(g, { type: "forfeit" }, at("a", NOW + 1000));
+    assert.equal(r.ok, true, r.error);
+    const next = r.state;
+    const a = next.players[0]!;
+    assert.equal(a.bankrupt, true);
+    assert.equal(a.forfeited, true);
+    assert.equal(a.cash, 0);
+    assert.equal(a.jailFreeCards, 0);
+    assert.ok(next.chanceDeck.includes("ch-goojf"));
+    assert.equal(next.lots[1]!.ownerId, null);
+    assert.equal(next.lots[1]!.houses, 0);
+    assert.equal(next.lots[3]!.ownerId, null);
+    assert.equal(next.lots[3]!.houses, 0);
+    assert.equal(next.lots[5]!.ownerId, null);
+    assert.equal(next.lots[5]!.mortgaged, false);
+    assert.equal(next.housesBank, housesBefore + 2);
+    assert.equal(next.hotelsBank, hotelsBefore + 1);
+
+    assert.equal(a.voluntaryForfeit?.holdings.total, 338);
+    assert.equal(a.voluntaryForfeit?.share, 84);
+    assert.equal(a.voluntaryForfeit?.remainder, 2);
+    assert.equal(a.voluntaryForfeit?.bankShare, 86);
+    assert.equal(next.forfeitureBankCash, 86);
+    assert.equal(next.pot, 0);
+    // Every remaining player (including bots) received 84 MM
+    assert.equal(next.players[1]!.cash, 1584);
+    assert.equal(next.players[2]!.cash, 1584);
+    assert.equal(next.players[3]!.cash, 1584);
+    // Exact conservation
+    assert.equal(3 * 84 + 86, 338);
+    // Bots cannot forfeit
+    assert.equal(reduce(next, { type: "forfeit" }, at("bot1", NOW + 2000)).ok, false);
+    // Already forfeited player cannot forfeit again
+    assert.equal(reduce(next, { type: "forfeit" }, at("a", NOW + 2000)).ok, false);
+  });
+
+  it("preserves turn clock on out-of-turn forfeit and keeps auctions open for un-bid final bidder", () => {
+    const g = startMulti([{ id: "a" }, { id: "b" }, { id: "c" }], 0);
+    g.turnDeadline = NOW + 50_000;
+    // Out-of-turn forfeit by c does not reset a's clock
+    const r1 = reduce(g, { type: "forfeit" }, at("c", NOW + 5000));
+    assert.equal(r1.ok, true, r1.error);
+    assert.equal(r1.state.currentPlayerIndex, 0);
+    assert.equal(r1.state.turnDeadline, NOW + 50_000);
+
+    // Auction with 3 players: b passes, then c forfeits before a has had a chance to bid
+    const g2 = startMulti([{ id: "a" }, { id: "b" }, { id: "c" }], 0);
+    g2.phase = "auction";
+    g2.auction = { spaceId: 1, highBid: 0, highBidderId: null, awaitingId: "c", remaining: ["c", "a"] };
+    const r2 = reduce(g2, { type: "forfeit" }, at("c", NOW + 1000));
+    assert.equal(r2.ok, true, r2.error);
+    assert.equal(r2.state.phase, "auction");
+    assert.equal(r2.state.auction?.awaitingId, "a");
+    assert.deepEqual(r2.state.auction?.remaining, ["a"]);
+
+    // Auction where high bidder forfeits reopens cleanly for surviving players
+    const g3 = startMulti([{ id: "a" }, { id: "b" }, { id: "c" }], 0);
+    g3.phase = "auction";
+    g3.auction = { spaceId: 1, highBid: 50, highBidderId: "b", awaitingId: "c", remaining: ["b", "c", "a"] };
+    const r3 = reduce(g3, { type: "forfeit" }, at("b", NOW + 1000));
+    assert.equal(r3.ok, true, r3.error);
+    assert.equal(r3.state.phase, "auction");
+    assert.equal(r3.state.auction?.highBid, 0);
+    assert.equal(r3.state.auction?.highBidderId, null);
+    assert.deepEqual(r3.state.auction?.remaining.sort(), ["a", "c"]);
+  });
+});

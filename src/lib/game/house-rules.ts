@@ -20,6 +20,7 @@ export interface HouseRuleSettings {
   auctionBankrupt: boolean;
   forcedAuctions: boolean;
   turnLimit: number;
+  bankruptcyLimit: number;
 }
 
 export const OFFICIAL_RULES: HouseRuleSettings = {
@@ -42,6 +43,7 @@ export const OFFICIAL_RULES: HouseRuleSettings = {
   auctionBankrupt: true,
   forcedAuctions: true,
   turnLimit: 0,
+  bankruptcyLimit: 0,
 };
 
 export const DEMO_RULES: HouseRuleSettings = {
@@ -77,6 +79,7 @@ export function parseHouseRules(raw: unknown): HouseRuleSettings {
     auctionBankrupt: typeof o.auctionBankrupt === "boolean" ? o.auctionBankrupt : OFFICIAL_RULES.auctionBankrupt,
     forcedAuctions: typeof o.forcedAuctions === "boolean" ? o.forcedAuctions : OFFICIAL_RULES.forcedAuctions,
     turnLimit: Number.isFinite(turn) ? Math.max(0, Math.min(200, Math.round(turn))) : 0,
+    bankruptcyLimit: oneOf(o.bankruptcyLimit, [0, 1, 2, 3, 4], 0),
   };
 }
 
@@ -108,5 +111,6 @@ export function toEngineRules(s: HouseRuleSettings): HouseRules {
     auctionBankrupt: rules.auctionBankrupt,
     forcedAuctions: rules.forcedAuctions,
     turnLimit: rules.turnLimit,
+    bankruptcyLimit: rules.bankruptcyLimit,
   };
 }

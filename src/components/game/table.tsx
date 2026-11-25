@@ -1,5 +1,6 @@
 import { SPACES, isOwnable } from "@/lib/game/board.ts";
 import { clockActor, legalActions } from "@/lib/game/engine.ts";
+import { bankruptcyTarget, forfeitQuote } from "@/lib/game/end-game.ts";
 import { assetValue, currentPlayer } from "@/lib/game/rules.ts";
 import { botAction, useSession } from "@/lib/game/session.ts";
 import { SHOT_CLOCK_MS, type GameState } from "@/lib/game/types.ts";
@@ -133,6 +134,8 @@ function SaleStage({
 
 function GameOverStage({ state, winner, onQuit }: { state: GameState; winner: GameState["players"][number] | null; onQuit: () => void }) {
   const worth = winner ? assetValue(state, winner) : 0;
+  const target = bankruptcyTarget(state);
+  const survivors = state.players.filter((p) => !p.bankrupt).length;
   return (
     <div className="classic-stage-window">
       <div className="classic-victory-sparks" aria-hidden="true">
@@ -151,18 +154,23 @@ function GameOverStage({ state, winner, onQuit }: { state: GameState; winner: Ga
       <h2 className="classic-stage-title">Game Over</h2>
       <div style={{ padding: "0 22px 18px", textAlign: "center" }}>
         <p style={{ fontSize: 14, lineHeight: 1.35 }}>
-          <strong>{winner?.name ?? "Nobody"}</strong> wins with {money(winner?.cash ?? 0)} in cash and properties valued at{" "}
+          <strong>{winner?.name ?? "Nobody"}{winner && !winner.isBot && winner.username ? ` (@${winner.username})` : ""}</strong> wins with {money(winner?.cash ?? 0)} in cash and properties valued at{" "}
           {money(Math.max(0, worth - (winner?.cash ?? 0)))}.
         </p>
+        {target > 0 && survivors > 1 ? (
+          <p style={{ marginTop: 6, fontSize: 12, opacity: 0.9 }}>
+            Ended after {target} {target === 1 ? "bankruptcy / forfeit" : "bankruptcies / forfeits"} — highest net worth wins.
+          </p>
+        ) : null}
         <ol style={{ margin: "12px auto 0", maxWidth: 270, textAlign: "left", fontSize: 12, lineHeight: 1.5 }}>
           {[...state.players]
             .sort((a, b) => Number(a.bankrupt) - Number(b.bankrupt) || assetValue(state, b) - assetValue(state, a))
             .map((p, i) => (
               <li key={p.id} style={{ display: "flex", justifyContent: "space-between", gap: 10 }}>
                 <span>
-                  {i + 1}. {p.name}
+                  {i + 1}. {p.name}{!p.isBot && p.username ? ` (@${p.username})` : ""}
                 </span>
-                <span style={{ color: "#8ff06d", fontWeight: 700 }}>{p.bankrupt ? "Out" : money(assetValue(state, p))}</span>
+                <span style={{ color: "#8ff06d", fontWeight: 700 }}>{p.forfeited ? "Forfeited" : p.bankrupt ? "Out" : money(assetValue(state, p))}</span>
               </li>
             ))}
         </ol>
@@ -214,6 +222,7 @@ export function Table({
   const transport = useSession((s) => s.transport);
   const tickRemote = useSession((s) => s.tickRemote);
   const [menu, setMenu] = useState(false);
+  const [confirmForfeit, setConfirmForfeit] = useState(false);
   const [sheet, setSheet] = useState<null | "build" | "sell" | "mortgage" | "unmortgage" | "trade" | "holdings">(null);
   const [shaking, setShaking] = useState(false);
   const [phoneLog, setPhoneLog] = useState(false);
@@ -727,7 +736,7 @@ export function Table({
       {lastError && <div className="classic-toast">{lastError}</div>}
 
       {menu && (
-        <Overlay title="House Rules" onClose={() => setMenu(false)}>
+        <Overlay title="House Rules" onClose={() => { setMenu(false); setConfirmForfeit(false); }}>
           <MatchPanel state={state} selfId={acting} busy={busy} send={send} />
           <p className="text-xs tracking-[0.28em] text-gold uppercase">Rave floor</p>
           <ul className="mt-2 space-y-2 text-sm leading-relaxed">
@@ -736,7 +745,7 @@ export function Table({
             <li>A full color set doubles rent, then houses must be built evenly.</li>
             <li>Jail: doubles, $50, or a Get Out card. On the third turn you must pay.</li>
             <li>Mortgage for half price. Unmortgage costs that plus interest.</li>
-            <li>Last player standing wins. Timed mode scores net worth.</li>
+            <li>{bankruptcyTarget(state) ? `End after ${bankruptcyTarget(state)} bankruptcies / forfeits. Highest remaining net worth wins; seat order breaks ties.` : "Last man standing wins."} Timed and turn limits score net worth.</li>
             <li>90 seconds on the shot clock. The table plays the safe move when it runs out.</li>
             <li>Broke to the bank: every deed is auctioned, unmortgaged.</li>
           </ul>
@@ -758,6 +767,21 @@ export function Table({
             </p>
           ) : null}
           {demoStake != null ? <p className="mt-1 text-xs text-muted">Demo stake {demoStake} play chips. Not real.</p> : null}
+          {(() => {
+            const me = state.players.find(player => player.id === acting);
+            if (!me || me.bankrupt || me.isBot || state.phase === "game_over") return null;
+            const quote = forfeitQuote(state, me, now);
+            return <section className="mt-5 rounded-lg border border-[#8ed8d1]/40 p-3" aria-label="Forfeit game">
+              <p className="text-sm">Forfeit liquidates your cash, deeds at mortgage value and buildings at half cost. Mortgaged deeds pay nothing again. You leave play; assets return to the bank.</p>
+              <p className="mt-2 text-sm tabular-nums">Current total: {money(quote.holdings.total)} MM. {quote.recipientIds.length === 1 ? "The remaining player" : `Each of ${quote.recipientIds.length} remaining players`} and the bank gets {money(quote.share)}; {quote.remainder} MM change stays with the bank.</p>
+              {confirmForfeit ? <div className="mt-3 flex flex-wrap gap-2">
+                <button type="button" className="classic-btn" onClick={() => setConfirmForfeit(false)}>Keep playing</button>
+                <button type="button" className="classic-btn classic-btn--red" disabled={busy} onClick={() => {
+                  send({ type: "forfeit" }); setConfirmForfeit(false); setMenu(false);
+                }}>Confirm forfeit</button>
+              </div> : <button type="button" className="classic-btn classic-btn--red mt-3" disabled={busy} onClick={() => setConfirmForfeit(true)}>Forfeit game</button>}
+            </section>;
+          })()}
           <button type="button" className="classic-btn classic-btn--red mt-5 w-full" onClick={onQuit}>
             {demoStake != null ? "Leave demo" : "Quit to lobby"}
           </button>

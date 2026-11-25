@@ -5745,3 +5745,323 @@
   .classic-banknote { display: none; }
   .classic-bank-flight-label { animation: none; }
 }
+
+/* =========================================================================
+   Classic Monopoly surfaces
+   The board and right rail already use this language. These rules carry the
+   same sage board, teal rail, red enamel and chrome bevel to the sign-in,
+   lobby, account and economy screens so they read as one physical game.
+   ========================================================================= */
+
+.classic-screen {
+  position: relative;
+  min-height: 100dvh;
+  overflow-x: hidden;
+  color: #12312a;
+  background:
+    radial-gradient(ellipse at 50% 40%, rgba(255, 255, 255, 0.7) 0%, rgba(255, 255, 255, 0.18) 40%, transparent 66%),
+    repeating-conic-gradient(from 190deg at 50% 44%, rgba(255, 255, 255, 0.28) 0deg 1.6deg, transparent 1.6deg 9deg),
+    linear-gradient(180deg, #e4f1dc 0%, #d5e8cb 46%, #c1dab5 100%);
+}
+
+.classic-screen::before {
+  content: "";
+  position: absolute;
+  inset: 14px 0 auto;
+  height: 3px;
+  background: #1a1a1a;
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+.classic-screen .classic-setup-skyline {
+  opacity: 0.5;
+}
+
+.classic-topbar {
+  border: 2px solid #082e2c;
+  border-radius: 12px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.16), transparent 20%),
+    linear-gradient(180deg, #2a6a64 0%, #124b47 52%, #0a3633 100%);
+  box-shadow:
+    0 0 0 2px #8ed8d1,
+    inset 0 0 0 1px rgba(255, 255, 255, 0.22),
+    0 6px 16px rgba(0, 0, 0, 0.28);
+  color: #e8fbf4;
+}
+
+.classic-topbar .classic-logo--banner {
+  font-size: clamp(13px, 2.4vw, 22px);
+  padding: 0.08em 0.4em 0.14em;
+}
+
+.classic-topbar-link {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  padding-inline: 0.55rem;
+  color: #e8fbf4;
+  text-shadow: 0 1px 0 #06231f;
+  transition: color 120ms ease;
+}
+
+.classic-topbar-link:hover,
+.classic-topbar-link[data-status="active"] {
+  color: #c3f6f0;
+}
+
+.classic-topbar-link:focus-visible {
+  outline: 3px solid #ffe66a;
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+/* Red enamel page banner, from the game title plate. */
+.classic-banner-title {
+  display: inline-block;
+  padding: 0.16em 0.7em 0.22em;
+  border: 2px solid #121212;
+  border-radius: 4px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.34), transparent 18%),
+    linear-gradient(180deg, #f05645 0%, #d3261b 30%, #b4130c 68%, #8b0905 100%);
+  box-shadow:
+    inset 0 0 0 2px rgba(255, 178, 165, 0.75),
+    inset 0 -3px 5px rgba(72, 0, 0, 0.6),
+    0 3px 6px rgba(0, 0, 0, 0.35);
+  color: #fff;
+  font-family: var(--font-display);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  line-height: 1;
+  text-transform: uppercase;
+  text-shadow: 0 2px 0 #4d0602, 0 3px 0 #101010;
+}
+
+/* Account/auth panels become the teal rail from the board. */
+.classic-screen .account-felt {
+  background: transparent;
+  color: #ecfbf4;
+}
+
+.classic-screen .account-panel {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.14), transparent 16%),
+    linear-gradient(180deg, #2a6a64 0%, #104b47 56%, #0a3633 100%);
+  border: 2px solid #082e2c;
+  border-radius: 12px;
+  box-shadow:
+    0 0 0 2px #8ed8d1,
+    inset 0 0 0 1px rgba(255, 255, 255, 0.18),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.35),
+    0 10px 24px rgba(0, 0, 0, 0.28);
+  color: #ecfbf4;
+}
+
+.classic-screen .account-title {
+  font-family: var(--font-display);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #fbf9ee;
+  text-transform: uppercase;
+  text-shadow: 0 2px 0 #062a27, 0 0 14px rgba(255, 255, 255, 0.12);
+}
+
+.classic-screen .account-label {
+  color: #a9e9df;
+}
+
+.classic-screen .account-panel > h2.account-label {
+  border-bottom-color: rgba(142, 216, 209, 0.4);
+}
+
+.classic-screen .account-rule {
+  background: linear-gradient(90deg, transparent, rgba(142, 216, 209, 0.8), transparent);
+}
+
+.classic-screen .account-field {
+  background: linear-gradient(180deg, #fbfdf6 0%, #e3edda 100%);
+  border: 2px solid #082e2c;
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.22), 0 0 0 1px rgba(142, 216, 209, 0.55);
+  color: #10261f;
+}
+
+.classic-screen .account-field::placeholder {
+  color: #6f8a75;
+}
+
+.classic-screen .account-field:focus-visible {
+  outline: 3px solid #f2c94c;
+  outline-offset: 2px;
+}
+
+.classic-screen .account-panel-inset {
+  background: linear-gradient(180deg, #0a3633, #0e423f);
+  border: 1px solid rgba(142, 216, 209, 0.55);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.5), inset 0 -1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* Panels and recesses shared by lobby, economy and account screens. */
+.classic-screen .pod-panel,
+.classic-screen .player-pod {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.13), transparent 18%),
+    linear-gradient(180deg, #2a6a64 0%, #104b47 56%, #0a3633 100%);
+  border: 2px solid #082e2c;
+  box-shadow:
+    0 0 0 2px #8ed8d1,
+    inset 0 0 0 1px rgba(255, 255, 255, 0.16),
+    0 8px 18px rgba(0, 0, 0, 0.26);
+  color: #ecfbf4;
+}
+
+.classic-screen .sunken-recess {
+  background: linear-gradient(180deg, #0a3633 0%, #0e423f 100%);
+  border: 1px solid #6fbfb8;
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.55), inset 0 -1px 0 rgba(255, 255, 255, 0.08);
+  color: #ecfbf4;
+}
+
+.classic-screen .sunken-recess::placeholder {
+  color: #8fbfb5;
+  opacity: 1;
+}
+
+/* Dark felt slots inside classic screens keep their light type. */
+.classic-screen .bg-felt-2 {
+  color: #ecfbf4;
+}
+
+.classic-screen .cash-read {
+  color: #8ef06a;
+}
+
+/* Chrome, green and red bevels replace the older flat button fills. */
+.classic-screen .btn-emerald,
+.classic-screen .slate-btn,
+.classic-screen .btn-bottom-bar {
+  border: 2px solid #1b2433;
+  color: #1d2a3b;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.55);
+  background:
+    linear-gradient(180deg, #f7fbff 0%, #dbe6f4 12%, #adbed8 47%, #8fa4c5 53%, #bfcfe4 88%, #eef5ff 100%);
+  box-shadow:
+    inset 0 0 0 2px rgba(255, 255, 255, 0.86),
+    inset 0 -3px 5px rgba(28, 44, 72, 0.22),
+    0 2px 3px rgba(0, 0, 0, 0.35);
+}
+
+.classic-screen .aqua-btn,
+.classic-screen .btn-gold {
+  border: 2px solid #1a3320;
+  color: #0d2b18;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.55);
+  background:
+    linear-gradient(180deg, #f8fff2 0%, #dcf4ce 12%, #a7d894 47%, #7fbb6b 53%, #b5dfa4 88%, #e9f9df 100%);
+  box-shadow:
+    inset 0 0 0 2px rgba(255, 255, 255, 0.8),
+    inset 0 -3px 5px rgba(26, 51, 32, 0.25),
+    0 2px 3px rgba(0, 0, 0, 0.35);
+}
+
+.classic-screen .btn-red-pill,
+.classic-screen .bar-end {
+  border: 2px solid #3a0602;
+  color: #fff5f3;
+  text-shadow: 0 1px 2px #3e0501;
+  background:
+    linear-gradient(180deg, #ff9a8a 0%, #e5493a 18%, #bd1c11 53%, #8d0c06 100%);
+  box-shadow:
+    inset 0 0 0 2px rgba(255, 178, 165, 0.55),
+    inset 0 -3px 5px rgba(72, 0, 0, 0.5),
+    0 2px 3px rgba(0, 0, 0, 0.35);
+}
+
+.classic-screen .btn-emerald:hover:not(:disabled),
+.classic-screen .slate-btn:hover:not(:disabled),
+.classic-screen .btn-bottom-bar:hover:not(:disabled),
+.classic-screen .aqua-btn:hover:not(:disabled),
+.classic-screen .btn-gold:hover:not(:disabled),
+.classic-screen .btn-red-pill:hover:not(:disabled),
+.classic-screen .bar-end:hover:not(:disabled) {
+  filter: brightness(1.08) saturate(1.04);
+}
+
+/* Economy page already uses teal; add the cyan bevel and cream type. */
+.classic-screen .economy-header,
+.classic-screen .economy-panel {
+  border: 2px solid #082e2c;
+  border-radius: 10px;
+  box-shadow:
+    0 0 0 2px #8ed8d1,
+    inset 0 0 0 1px rgba(255, 255, 255, 0.14),
+    0 8px 18px rgba(0, 0, 0, 0.26);
+}
+
+.classic-screen .economy-dashboard {
+  color: #ecfbf4;
+}
+
+.classic-screen .economy-field input {
+  background: linear-gradient(180deg, #fbfdf6, #e3edda);
+  border: 2px solid #082e2c;
+  color: #10261f;
+}
+
+.classic-screen .economy-field input::placeholder {
+  color: #6f8a75;
+}
+
+/* Keep the sign-in card readable on the sage board. */
+.classic-screen .login-card {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.14), transparent 16%),
+    linear-gradient(180deg, #2a6a64 0%, #104b47 56%, #0a3633 100%);
+  border: 2px solid #082e2c;
+  border-radius: 12px;
+  box-shadow:
+    0 0 0 2px #8ed8d1,
+    inset 0 0 0 1px rgba(255, 255, 255, 0.18),
+    0 16px 36px rgba(0, 0, 0, 0.3);
+  color: #ecfbf4;
+}
+
+/* Page-level headings sit directly on the sage board, so they use dark ink
+   instead of the cream reserved for the inside of teal panels. */
+.classic-page-head .account-label {
+  color: #2c6459;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+
+.classic-page-head .account-title,
+.classic-page-head h1 {
+  color: #10352e;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.55), 0 2px 6px rgba(16, 53, 46, 0.12);
+}
+
+.classic-page-head p,
+.classic-page-head .text-sage,
+.classic-page-head .text-muted,
+.classic-page-foot,
+.classic-page-foot .text-muted {
+  color: #2b4a41;
+}
+
+.classic-page-head .text-gold {
+  color: #8b1a12;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.4);
+}
+
+.classic-page-head .text-danger {
+  color: #8b0905;
+}
+
+@media (max-width: 639px) {
+  .classic-screen::before {
+    top: 8px;
+  }
+  .classic-topbar {
+    border-radius: 10px;
+  }
+}

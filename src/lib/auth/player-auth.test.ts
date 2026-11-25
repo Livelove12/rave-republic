@@ -9,7 +9,9 @@ import type { Sql } from "../db.ts";
 import { pgliteDialect } from "./pglite-dialect.ts";
 import { playerSecurity } from "./player-security-plugin.ts";
 import { authBinding, assertFreshAuthentication, FRESH_AUTH_MS, verifyWalletLogin, walletLoginMessage, type WalletLoginChallenge } from "./player-security.ts";
-import { sendAccountEmail } from "./account-email.server.ts";
+import { isAccountEmailConfigured, sendAccountEmail } from "./account-email.server.ts";
+import { buildOAuthSetup } from "./oauth-config.server.ts";
+import { resolveAppOrigin, resolveTrustedOrigins } from "./origin.server.ts";
 import { gameWalletDatabaseHooks } from "../player/wallet-lifecycle.ts";
 import { ensureGameWallet } from "../player/embedded-wallets.server.ts";
 
@@ -110,17 +112,67 @@ test("purpose-bound wallet login rejects signature reuse, wrong browsers and sta
   assert.throws(() => assertFreshAuthentication(new Date(now - FRESH_AUTH_MS), now));
 });
 
-test("account mail is server-only, origin-bound, and never pretends delivery without configuration", async () => {
+test("account mail is server-only, origin-bound, supports Brevo and Resend, and never pretends delivery without configuration", async () => {
   let calls = 0;
-  const options = { apiKey: "isolated-test-mail-key", from: "test@example.test", origin: BASE, fetcher: (async (_url, init) => {
-    calls++; assert.equal(new Headers(init?.headers).get("authorization"), "Bearer isolated-test-mail-key");
+  const resendOptions = { apiKey: "isolated-test-mail-key", from: "test@example.test", origin: BASE, fetcher: (async (url, init) => {
+    calls++;
+    assert.equal(String(url), "https://api.resend.com/emails");
+    assert.equal(new Headers(init?.headers).get("authorization"), "Bearer isolated-test-mail-key");
     assert.match(String(init?.body), /Verify your Rave Republic email/);
     return new Response("{}", { status: 200 });
   }) as typeof fetch };
-  await sendAccountEmail({ to: "player@example.test", url: `${BASE}/api/auth/verify-email?token=test`, kind: "verify" }, options);
+  await sendAccountEmail({ to: "player@example.test", url: `${BASE}/api/auth/verify-email?token=test`, kind: "verify" }, resendOptions);
   assert.equal(calls, 1);
-  await assert.rejects(sendAccountEmail({ to: "player@example.test", url: "https://evil.test/reset", kind: "reset" }, options), /origin/);
-  await assert.rejects(sendAccountEmail({ to: "player@example.test", url: BASE, kind: "reset" }, { ...options, apiKey: "" }), /not configured/);
+
+  let brevoCalls = 0;
+  const brevoOptions = { brevoApiKey: "xkeysib-test-key", from: "host@gmail.com", origin: BASE, fetcher: (async (url, init) => {
+    brevoCalls++;
+    assert.equal(String(url), "https://api.brevo.com/v3/smtp/email");
+    assert.equal(new Headers(init?.headers).get("api-key"), "xkeysib-test-key");
+    const parsed = JSON.parse(String(init?.body)) as { sender: { email: string }; to: Array<{ email: string }>; subject: string; textContent: string };
+    assert.equal(parsed.sender.email, "host@gmail.com");
+    assert.equal(parsed.to[0]?.email, "player@example.test");
+    assert.match(parsed.subject, /Reset your Rave Republic password/);
+    assert.match(parsed.textContent, /reset-password/);
+    return new Response("{}", { status: 201 });
+  }) as typeof fetch };
+  await sendAccountEmail({ to: "player@example.test", url: `${BASE}/reset-password?token=abc`, kind: "reset" }, brevoOptions);
+  assert.equal(brevoCalls, 1);
+
+  await assert.rejects(sendAccountEmail({ to: "player@example.test", url: "https://evil.test/reset", kind: "reset" }, resendOptions), /origin/);
+  await assert.rejects(sendAccountEmail({ to: "player@example.test", url: "https://evil.test/reset", kind: "reset" }, brevoOptions), /origin/);
+  await assert.rejects(sendAccountEmail({ to: "player@example.test", url: BASE, kind: "reset" }, { ...resendOptions, apiKey: "" }), /not configured/);
+  assert.equal(isAccountEmailConfigured({ BREVO_API_KEY: "k", AUTH_EMAIL_FROM: "a@b.com", VERCEL_PROJECT_PRODUCTION_URL: "app.vercel.app" }), true);
+  assert.equal(isAccountEmailConfigured({ AUTH_EMAIL_FROM: "a@b.com", BETTER_AUTH_URL: BASE }), false);
+});
+
+test("zero-cost direct Google OAuth and Vercel origin resolution preserve grok-google identity", () => {
+  const direct = buildOAuthSetup({ GOOGLE_CLIENT_ID: "g-id", GOOGLE_CLIENT_SECRET: "g-secret" });
+  assert.equal(direct.authConfigured, true);
+  assert.deepEqual(direct.providerIds, ["grok-google"]);
+  assert.equal(direct.configs[0]?.authorizationUrl, "https://accounts.google.com/o/oauth2/v2/auth");
+  assert.equal(direct.configs[0]?.tokenUrl, "https://oauth2.googleapis.com/token");
+  assert.equal(direct.configs[0]?.userInfoUrl, "https://openidconnect.googleapis.com/v1/userinfo");
+  assert.equal(direct.configs[0]?.pkce, true);
+
+  const broker = buildOAuthSetup({});
+  assert.equal(broker.authConfigured, true);
+  assert.deepEqual(broker.providerIds, ["grok-google", "grok-x"]);
+
+  const off = buildOAuthSetup({ VITE_AUTH_ENABLED: "false", GOOGLE_CLIENT_ID: "g-id", GOOGLE_CLIENT_SECRET: "g-secret" });
+  assert.equal(off.authConfigured, false);
+  assert.deepEqual(off.providerIds, []);
+
+  assert.equal(resolveAppOrigin({ VERCEL_PROJECT_PRODUCTION_URL: "rave.vercel.app" }), "https://rave.vercel.app");
+  assert.equal(resolveAppOrigin({ BETTER_AUTH_URL: "https://play.rave.app/", VERCEL_URL: "preview.vercel.app" }), "https://play.rave.app");
+  const origins = resolveTrustedOrigins(
+    { VERCEL_PROJECT_PRODUCTION_URL: "rave.vercel.app", VERCEL_URL: "rave-git-main.vercel.app" },
+    ["*.grok-sandbox.com"],
+    ["http://localhost:8080"],
+  );
+  assert.ok(origins.includes("https://rave.vercel.app"));
+  assert.ok(origins.includes("https://rave-git-main.vercel.app"));
+  assert.ok(origins.includes("http://localhost:8080"));
 });
 
 test("real Better Auth email verification, recovery, revocation and wallet login retain one player", async t => {

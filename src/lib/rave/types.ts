@@ -32,6 +32,7 @@ export interface WalletView {
 
 export interface SeatView {
   userId: string;
+  username?: string;
   name: string;
   token: TokenId;
   isBot: boolean;
@@ -46,6 +47,7 @@ export interface RoomView {
   pubkey: string;
   creatorId: string;
   creatorName: string;
+  creatorUsername?: string;
   stakeTier: StakeTier;
   playerLimit: number;
   minPlayers: number;
@@ -102,6 +104,37 @@ export interface MatchView {
   pot: number;
   house: number;
   sig: string | null;
+}
+
+export interface MatchHistoryPlayer {
+  userId: string;
+  name: string;
+  username?: string;
+  isBot: boolean;
+  bankrupt: boolean;
+  forfeited: boolean;
+  rank: number;
+  netWorth: number;
+}
+
+export interface MatchHistoryEntry {
+  matchId: string;
+  roomId: string;
+  status: string;
+  stakeTier: StakeTier;
+  mode: "normal" | "timed";
+  currencyMode: "practice_gc" | "spl_wager";
+  startedAt: string;
+  endedAt: string | null;
+  winnerId: string | null;
+  winnerName: string | null;
+  winnerUsername: string | null;
+  won: boolean;
+  rank: number | null;
+  gcPayout: number;
+  forfeited: boolean;
+  bankrupt: boolean;
+  players: MatchHistoryPlayer[];
 }
 
 export type ApiOk<T> = { ok: true } & T;

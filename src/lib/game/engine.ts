@@ -1,4 +1,5 @@
 import { COLOR_HEX, groupIds, isOwnable, mortgageValue, RAILROADS, SPACES, unmortgageCost, UTILITIES } from "./board.ts";
+import { bankruptcyEndingReached, bankruptcyTarget, forfeitQuote } from "./end-game.ts";
 import { CARD_BY_ID, deckIds } from "./cards.ts";
 import { nextDie, shuffleInPlace } from "./rng.ts";
 import { newPropertyHistory, recordPropertyChanges, recordRentReceipt } from "./property-history.ts";
@@ -73,11 +74,13 @@ function finishTimed(g: GameState, now: number) {
 
 function finishNormal(g: GameState, now: number) {
   const alive = activePlayers(g);
-  if (alive.length !== 1) return;
+  if (alive.length !== 1 && !bankruptcyEndingReached(g)) return;
+  alive.sort((a, b) => assetValue(g, b) - assetValue(g, a));
   g.winnerId = alive[0]!.id;
   g.phase = "game_over";
   g.extraRoll = false;
-  log(g, now, `${alive[0]!.name} is the last tycoon standing.`);
+  log(g, now, alive.length === 1 ? `${alive[0]!.name} is the last tycoon standing.`
+    : `${bankruptcyTarget(g)} bankruptcies / forfeits reached. ${alive[0]!.name} wins on net worth (seat order breaks ties).`);
 }
 
 export function emptyLobby(opts: {
@@ -140,6 +143,7 @@ function startGame(g: GameState, action: Extract<Action, { type: "start" }>, now
   g.players = action.players.map((p) => ({
     id: p.id,
     name: p.name.slice(0, 18) || "Player",
+    ...(p.username ? { username: p.username } : {}),
     token: p.token,
     cash: p.startingCash ?? action.houseRules?.initialCash ?? STARTING_CASH,
     position: 0,
@@ -168,6 +172,7 @@ function startGame(g: GameState, action: Extract<Action, { type: "start" }>, now
     auctions: action.houseRules?.auctions ?? true,
     ...action.houseRules,
   };
+  g.houseRules.bankruptcyLimit = bankruptcyTarget(g);
   g.housesBank = g.houseRules.totalHouses ?? HOUSES_IN_BANK;
   g.hotelsBank = g.houseRules.totalHotels ?? HOTELS_IN_BANK;
   const parked = g.houseRules.freeParking;
@@ -1039,14 +1044,16 @@ function bankruptPlayer(g: GameState, p: Player, now: number) {
   g.auction = null;
   g.trade = null;
   g.eliminationPlayerId ??= p.id;
+  if (activePlayers(g).length === 1 || bankruptcyEndingReached(g)) {
+    const cred = typeof creditorId === "string" ? playerById(g, creditorId) : undefined;
+    if (cred) for (const id of mortgagedIds) chargeMortgageInterest(g, cred, id, now);
+  }
   finishNormal(g, now);
   if (g.phase === "game_over") {
     g.debtQueue = [];
     g.auctionQueue = [];
     g.mortgageQueue = [];
     g.eliminationPlayerId = undefined;
-    const cred = typeof creditorId === "string" ? playerById(g, creditorId) : undefined;
-    if (cred) for (const id of mortgagedIds) chargeMortgageInterest(g, cred, id, now);
     return;
   }
   if (mortgagedIds.length) {
@@ -1055,6 +1062,72 @@ function bankruptPlayer(g: GameState, p: Player, now: number) {
   }
   g.auctionQueue = [...(g.auctionQueue ?? []), ...bankIds];
   finishElimination(g, now);
+}
+
+function forfeitPlayer(g: GameState, p: Player, now: number) {
+  const quote = forfeitQuote(g, p, now);
+  p.voluntaryForfeit = quote;
+  stripBuildingsToBank(g, p.id, now, false);
+  returnAllJailFree(g, p);
+  for (const id of ownedSpaceIds(g, p.id)) g.lots[id] = { ownerId: null, houses: 0, mortgaged: false };
+  p.cash = 0;
+  p.bankrupt = true;
+  p.forfeited = true;
+  p.inJail = false;
+  for (const id of quote.recipientIds) playerById(g, id)!.cash += quote.share;
+  g.forfeitureBankCash = (g.forfeitureBankCash ?? 0) + quote.bankShare;
+  log(g, now, `${p.name} forfeits. ${quote.holdings.total} MM liquidated: ${quote.share} each to ${quote.recipientIds.length} remaining ${quote.recipientIds.length === 1 ? "player" : "players"} and the bank; ${quote.remainder} MM change stays with the bank. Deeds return to the bank.`);
+
+  // Remove only this seat's obligations; unrelated decisions continue normally.
+  const wasDebtor = g.pendingDebt?.playerId === p.id;
+  const wasMortgageActor = g.mortgageQueue?.[0]?.playerId === p.id;
+  if (wasDebtor) g.pendingDebt = null;
+  if (g.pendingDebt?.creditorId === p.id) g.pendingDebt.creditorId = "bank";
+  g.debtQueue = (g.debtQueue ?? []).filter(d => d.playerId !== p.id)
+    .map(d => d.creditorId === p.id ? { ...d, creditorId: "bank" } : d);
+  g.mortgageQueue = (g.mortgageQueue ?? []).filter(item => item.playerId !== p.id);
+  if (g.automaticTurn?.playerId === p.id) g.automaticTurn = null;
+  const currentLeft = currentPlayer(g).id === p.id;
+  if (currentLeft) {
+    g.eliminationPlayerId = p.id;
+    g.pendingCard = null;
+    g.forceMoveAfterDebt = false;
+    delete g.managementReturnPhase;
+  }
+  if (g.trade && (currentLeft || g.trade.fromId === p.id || g.trade.toId === p.id)) {
+    g.phase = g.trade.returnPhase ?? "post_move";
+    g.trade = null;
+  }
+  finishNormal(g, now);
+  if (g.phase === "game_over") {
+    g.pendingDebt = null;
+    g.pendingCard = null;
+    g.auction = null;
+    g.trade = null;
+    g.debtQueue = [];
+    g.auctionQueue = [];
+    g.mortgageQueue = [];
+    g.eliminationPlayerId = null;
+    return;
+  }
+  if (g.auction) {
+    if (g.auction.highBidderId === p.id) {
+      // No second-highest bid is stored: reopen rather than inventing a bid.
+      startAuction(g, g.auction.spaceId, p.id, now);
+    } else {
+      const idx = g.auction.remaining.indexOf(p.id);
+      const nextId = idx >= 0 ? g.auction.remaining[(idx + 1) % g.auction.remaining.length] : undefined;
+      g.auction.remaining = g.auction.remaining.filter(id => id !== p.id);
+      if (g.auction.remaining.length === 0 || (g.auction.remaining.length === 1 && g.auction.highBidderId === g.auction.remaining[0])) {
+        closeAuction(g, now);
+      } else if (g.auction.awaitingId === p.id) {
+        g.auction.awaitingId = nextId && g.auction.remaining.includes(nextId) ? nextId : g.auction.remaining[0]!;
+      }
+    }
+    return;
+  }
+  if (g.pendingDebt || g.mortgageQueue.length) return;
+  if (currentLeft || wasDebtor || wasMortgageActor) finishElimination(g, now);
 }
 
 function absorbByBank(g: GameState, p: Player, cash: number, now: number): number[] {
@@ -1233,6 +1306,13 @@ function reduceInner(state: GameState, action: Action, ctx: ReduceCtx): ReduceRe
       me.name = name;
       log(g, ctx.now, `${name} is now at the table.`);
     }
+    return { state: g, ok: true };
+  }
+
+  if (action.type === "forfeit") {
+    const me = playerById(g, ctx.actorId);
+    if (!me || me.bankrupt || me.isBot) return fail(state, "Only an active human player can forfeit their own seat");
+    forfeitPlayer(g, me, ctx.now);
     return { state: g, ok: true };
   }
 
@@ -1654,6 +1734,7 @@ export function reduce(state: GameState, action: Action, ctx: ReduceCtx): Reduce
     }
   }
   if (result.state.phase === "game_over" || result.state.phase === "lobby") result.state.turnDeadline = null;
+  else if (action.type === "forfeit" && clockActor(state) === clockActor(result.state) && state.phase === result.state.phase) result.state.turnDeadline = state.turnDeadline;
   else result.state.turnDeadline = ctx.now + SHOT_CLOCK_MS;
   return result;
 }

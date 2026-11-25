@@ -10,7 +10,8 @@ import { usePracticeRelay } from "@/lib/multiplayer/use-practice-relay.ts";
 import { publishPracticeRoom, touchPracticeRoom } from "@/lib/multiplayer/practice-rooms.ts";
 import { reduce } from "@/lib/game/engine.ts";
 import { applyPracticeRequest, isOlderSnapshot, practiceRequest, type PracticeReceipts, type PracticeRequest } from "@/lib/multiplayer/match-protocol.ts";
-import { DEMO_RULES, toEngineRules } from "@/lib/game/house-rules.ts";
+import { DEMO_RULES, parseHouseRules, toEngineRules, type HouseRuleSettings } from "@/lib/game/house-rules.ts";
+import { HouseRulesSlide } from "@/components/rave/house-rules.tsx";
 import { localSelfId, roomCode, useSession } from "@/lib/game/session.ts";
 import { TOKENS, type Action, type BotSkill, type GameState, type TokenId } from "@/lib/game/types.ts";
 import { loadProfile, saveProfile, type Profile } from "@/lib/profile.ts";
@@ -35,6 +36,7 @@ interface LobbyMsg {
   started: boolean;
   /** Set when the table is full: epoch ms at which the host deals everyone in. */
   dealAt?: number;
+  rules?: HouseRuleSettings;
   seats: LobbySeat[];
 }
 
@@ -76,8 +78,10 @@ export function P2PTable({
     limit: Math.min(5, Math.max(2, initialLimit || 4)),
     bots: 0,
     started: false,
+    rules: DEMO_RULES,
     seats: [],
   }));
+  const [rulesOpen, setRulesOpen] = useState(false);
   const roomKey = useMemo(() => `demo-${code || roomCode()}`, [code]);
   const { joined, peers, roomClosed, send, onMessage } = usePracticeRelay({ room: roomKey, name: profile.username, selfId });
   const hydrate = useSession((s) => s.hydrate);
@@ -414,7 +418,7 @@ export function P2PTable({
       wallet: "demo",
       bots: 0,
       mode: "normal",
-      houseRules: toEngineRules(DEMO_RULES),
+      houseRules: toEngineRules(parseHouseRules(l.rules ?? DEMO_RULES)),
       room: l.code,
       seats: seeded.map((s) => ({ id: s.id, name: s.name, token: s.token, human: !s.isBot, skill: s.skill })),
     });
@@ -581,6 +585,9 @@ export function P2PTable({
                   onChange={(e) => setProfile({ ...profile, username: e.target.value })}
                 />
               </label>
+              <button type="button" className="classic-btn" onClick={() => setRulesOpen(true)}>
+                House rules
+              </button>
               <button type="button" className="classic-btn classic-btn--green" disabled={!startReady} onClick={begin}>
                 Deal everyone in
               </button>
@@ -622,6 +629,9 @@ export function P2PTable({
                   })}
                 </div>
               </div>
+              <button type="button" className="classic-btn" onClick={() => setRulesOpen(true)}>
+                House rules
+              </button>
             </div>
           )}
         </section>
@@ -630,6 +640,19 @@ export function P2PTable({
           Leave room
         </button>
       </main>
+      {rulesOpen ? (
+        <HouseRulesSlide
+          value={parseHouseRules(lobby.rules ?? DEMO_RULES)}
+          canEdit={host}
+          playerLimit={lobby.limit}
+          players={[{ name: seats[0]?.name || profile.username || "Host", human: true }]}
+          onCancel={() => setRulesOpen(false)}
+          onAccept={(next) => {
+            if (host) setLobby((l) => ({ ...l, rules: parseHouseRules(next) }));
+            setRulesOpen(false);
+          }}
+        />
+      ) : null}
     </div>
   );
 }

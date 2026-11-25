@@ -80,6 +80,8 @@ export interface PlayerInactivity {
 export interface Player {
   id: string;
   name: string;
+  /** Current player account handle when backed by `player_accounts`. Never an ownership key. */
+  username?: string;
   token: TokenId;
   cash: number;
   position: number;
@@ -94,6 +96,13 @@ export interface Player {
   skill?: BotSkill;
   inactivity?: PlayerInactivity;
   forfeited?: boolean;
+  voluntaryForfeit?: {
+    holdings: HoldingsSnapshot;
+    recipientIds: string[];
+    share: number;
+    bankShare: number;
+    remainder: number;
+  };
 }
 
 export interface AuctionState {
@@ -182,6 +191,8 @@ export interface HouseRules {
   forcedAuctions?: boolean;
   /** 0 means play until one player is left. */
   turnLimit?: number;
+  /** 0 / absent: last player standing. Otherwise end after N eliminations. */
+  bankruptcyLimit?: number;
 }
 
 export interface LogEntry {
@@ -215,6 +226,8 @@ export interface GameState {
   housesBank: number;
   hotelsBank: number;
   pot: number;
+  /** Monopoly money retained by the bank on voluntary forfeits; never Free Parking. */
+  forfeitureBankCash?: number;
   log: LogEntry[];
   rng: number;
   seq: number;
@@ -255,6 +268,7 @@ export type Action =
       type: "start";
       players: Array<
         Pick<Player, "id" | "name" | "token" | "isBot" | "wallet"> & {
+          username?: string;
           startingCash?: number;
           skill?: BotSkill;
         }
@@ -285,6 +299,7 @@ export type Action =
   | { type: "end_turn" }
   | { type: "pay_debt" }
   | { type: "declare_bankruptcy" }
+  | { type: "forfeit" }
   | { type: "mortgage_keep" }
   | { type: "mortgage_lift" }
   | { type: "mortgage_surrender" }

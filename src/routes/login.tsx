@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { GROK_PROVIDERS, adoptPreviewSession, authClient, authEnabled, signIn, signInWithLinkedWallet } from "@/lib/auth/client";
-import { useState } from "react";
+import { ClassicSkyline } from "@/components/game/classic/classic-chrome.tsx";
+import { useEffect, useState } from "react";
 
 export const Route = createFileRoute("/login")({ component: Login });
 
@@ -15,6 +16,22 @@ function Login() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [activeProviderIds, setActiveProviderIds] = useState<string[] | null>(null);
+  useEffect(() => {
+    if (!authEnabled) return;
+    let alive = true;
+    void authClient.$fetch<{ providers: string[] }>("/providers-status")
+      .then((res) => {
+        if (alive && !res.error && Array.isArray(res.data?.providers)) {
+          setActiveProviderIds(res.data.providers);
+        }
+      })
+      .catch(() => { /* Keep default provider list on transient error */ });
+    return () => { alive = false; };
+  }, []);
+  const visibleProviders = activeProviderIds
+    ? GROK_PROVIDERS.filter((p) => activeProviderIds.includes(p.providerId))
+    : GROK_PROVIDERS;
   async function run(work: () => Promise<void>) {
     setBusy(true); setError(""); setNotice("");
     try { await work(); } catch (err) { setError(err instanceof Error ? err.message : "Something went wrong. Please try again."); }
@@ -46,11 +63,12 @@ function Login() {
   }
   const title = mode === "signup" ? "Create account" : mode === "recover" ? "Recover account" : "Sign in";
   return (
-    <main className="account-felt grid min-h-dvh place-items-center px-4 py-8 sm:py-10">
-      <section className="account-panel w-full max-w-lg p-5 sm:p-8" aria-labelledby="account-title" aria-busy={busy}>
+    <main className="classic-screen grid min-h-dvh place-items-center px-4 py-8 sm:py-10">
+      <ClassicSkyline />
+      <section className="account-panel login-card relative z-10 w-full max-w-lg p-5 sm:p-8" aria-labelledby="account-title" aria-busy={busy}>
         <header className="text-center">
           <p className="account-label text-[11px]">Rave Republic</p>
-          <h1 id="account-title" className="account-title mt-1 text-4xl">{title}</h1>
+          <h1 id="account-title" className="classic-banner-title mt-3 text-3xl sm:text-4xl">{title}</h1>
           <div className="account-rule mt-3" />
         </header>
         <p className="mx-auto mt-4 max-w-sm text-center text-sm leading-relaxed text-sage">
@@ -58,13 +76,13 @@ function Login() {
         </p>
         <div className="mt-5 flex flex-col gap-2">
           {authEnabled ? (
-            GROK_PROVIDERS.map((p) => (
+            visibleProviders.map((p) => (
               <button
                 key={p.providerId}
                 type="button"
                 disabled={busy}
                 onClick={() => void run(() => signIn(p.providerId, { callbackURL: "/wallet", errorCallbackURL: "/login" }))}
-                className="btn-emerald min-h-12 w-full rounded-lg px-4 font-display text-sm tracking-[0.12em] uppercase"
+                className="classic-btn min-h-12 w-full rounded-lg px-4 font-display text-sm tracking-[0.12em] uppercase"
               >
                 Continue with {p.label}
               </button>
@@ -123,7 +141,7 @@ function Login() {
                 )}
               </label>
             )}
-            <button className="btn-red-pill min-h-11 w-full rounded-lg px-3 font-display text-sm tracking-[0.12em] uppercase" disabled={busy} type="submit">
+            <button className="classic-btn classic-btn--red min-h-11 w-full rounded-lg px-3 font-display text-sm tracking-[0.12em] uppercase" disabled={busy} type="submit">
               {busy ? "Please wait…" : mode === "signup" ? "Create email account" : mode === "recover" ? "Send recovery link" : "Sign in with email"}
             </button>
           </form>
@@ -161,7 +179,7 @@ function Login() {
               <p className="account-label text-[10px]">Optional</p>
               <button
                 type="button"
-                className="btn-bottom-bar mt-2 min-h-11 w-full rounded-lg px-3 font-display text-xs tracking-[0.12em] uppercase"
+                className="classic-btn mt-2 min-h-11 w-full rounded-lg px-3 font-display text-xs tracking-[0.12em] uppercase"
                 disabled={busy}
                 onClick={() => void run(signInWithLinkedWallet)}
               >
