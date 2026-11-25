@@ -120,13 +120,13 @@ create or replace function append_game_point_entry(
   p_metadata jsonb default '{}'::jsonb
 ) returns game_point_entries
 language plpgsql
-set rave.game_point_write = 'on'
 as $$
 declare
   v_entry game_point_entries;
   v_balance integer;
   v_version bigint;
   v_after integer;
+  v_prev_write text;
 begin
   if p_delta is null or p_delta = 0 then
     raise exception 'Game point entry must change the balance';
@@ -194,21 +194,29 @@ begin
     raise exception 'Insufficient game points';
   end if;
 
-  insert into game_point_entries (
-    account_id, seq, kind, amount, delta, balance_before, balance_after,
-    description, source, idempotency_key, room_id, match_id, event_id, metadata
-  ) values (
-    p_account_id, v_version + 1, p_kind, abs(p_delta), p_delta, v_balance, v_after,
-    btrim(p_description), btrim(p_source), p_idempotency_key, p_room_id, p_match_id,
-    p_event_id, coalesce(p_metadata, '{}'::jsonb)
-  ) returning * into v_entry;
+  v_prev_write := current_setting('rave.game_point_write', true);
+  perform set_config('rave.game_point_write', 'on', true);
+  begin
+    insert into game_point_entries (
+      account_id, seq, kind, amount, delta, balance_before, balance_after,
+      description, source, idempotency_key, room_id, match_id, event_id, metadata
+    ) values (
+      p_account_id, v_version + 1, p_kind, abs(p_delta), p_delta, v_balance, v_after,
+      btrim(p_description), btrim(p_source), p_idempotency_key, p_room_id, p_match_id,
+      p_event_id, coalesce(p_metadata, '{}'::jsonb)
+    ) returning * into v_entry;
 
-  update game_point_balances
-     set balance = v_after, version = v_version + 1, updated_at = now()
-   where account_id = p_account_id;
+    update game_point_balances
+       set balance = v_after, version = v_version + 1, updated_at = now()
+     where account_id = p_account_id;
 
-  -- Projection only; the ledger entry above is authoritative.
-  update wallets set gc_balance = v_after where user_id = p_account_id;
+    -- Projection only; the ledger entry above is authoritative.
+    update wallets set gc_balance = v_after where user_id = p_account_id;
+  exception when others then
+    perform set_config('rave.game_point_write', coalesce(v_prev_write, ''), true);
+    raise;
+  end;
+  perform set_config('rave.game_point_write', coalesce(v_prev_write, ''), true);
 
   return v_entry;
 end;
@@ -217,24 +225,33 @@ $$;
 -- New wallets get exactly one opening ledger entry, so an account can never
 -- start with points that have no matching transaction.
 create or replace function seed_game_point_account() returns trigger as $$
+declare
+  v_prev_write text := current_setting('rave.game_point_write', true);
 begin
-  insert into game_point_balances (account_id, balance, version, updated_at)
-  values (new.user_id, new.gc_balance, case when new.gc_balance > 0 then 1 else 0 end, now())
-  on conflict (account_id) do nothing;
+  perform set_config('rave.game_point_write', 'on', true);
+  begin
+    insert into game_point_balances (account_id, balance, version, updated_at)
+    values (new.user_id, new.gc_balance, case when new.gc_balance > 0 then 1 else 0 end, now())
+    on conflict (account_id) do nothing;
 
-  if new.gc_balance > 0 then
-    insert into game_point_entries (
-      account_id, seq, kind, amount, delta, balance_before, balance_after,
-      description, source, idempotency_key
-    ) values (
-      new.user_id, 1, 'credit', new.gc_balance, new.gc_balance, 0, new.gc_balance,
-      'Opening game point balance', 'wallet_insert', 'wallet:opening:' || new.user_id
-    ) on conflict (account_id, seq) do nothing;
-  end if;
+    if new.gc_balance > 0 then
+      insert into game_point_entries (
+        account_id, seq, kind, amount, delta, balance_before, balance_after,
+        description, source, idempotency_key
+      ) values (
+        new.user_id, 1, 'credit', new.gc_balance, new.gc_balance, 0, new.gc_balance,
+        'Opening game point balance', 'wallet_insert', 'wallet:opening:' || new.user_id
+      ) on conflict (account_id, seq) do nothing;
+    end if;
+  exception when others then
+    perform set_config('rave.game_point_write', coalesce(v_prev_write, ''), true);
+    raise;
+  end;
+  perform set_config('rave.game_point_write', coalesce(v_prev_write, ''), true);
 
   return new;
 end;
-$$ language plpgsql set rave.game_point_write = 'on';
+$$ language plpgsql;
 
 do $$ begin
   if not exists (select 1 from pg_trigger where tgname = 'wallets_seed_game_point_account') then

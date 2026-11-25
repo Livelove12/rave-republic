@@ -62,7 +62,7 @@ do $$ begin
 end $$;
 
 create or replace function record_game_point_provenance(e game_point_entries)
-returns void language plpgsql set rave.game_point_write='on' as $$
+returns void language plpgsql as $$
 declare
   category text;
   t game_point_transfers;
@@ -70,8 +70,12 @@ declare
   needed integer;
   taken integer;
   peer text;
+  v_prev_write text;
 begin
   if exists(select 1 from game_point_provenance where entry_id=e.id) then return; end if;
+  v_prev_write := current_setting('rave.game_point_write', true);
+  perform set_config('rave.game_point_write', 'on', true);
+  begin
   if (select coalesce(sum(lot.amount-coalesce((select sum(c.amount) from game_point_consumptions c where c.lot_id=lot.id),0)),0)
       from game_point_lots lot where lot.account_id=e.account_id) <> e.balance_before then
     raise exception 'Inconsistent game point provenance balance';
@@ -148,6 +152,11 @@ begin
     end loop;
     if needed <> 0 then raise exception 'Insufficient game point provenance'; end if;
   end if;
+  exception when others then
+    perform set_config('rave.game_point_write', coalesce(v_prev_write, ''), true);
+    raise;
+  end;
+  perform set_config('rave.game_point_write', coalesce(v_prev_write, ''), true);
 end $$;
 
 -- Ordered replay creates provenance without rewriting a single original entry.
@@ -169,8 +178,8 @@ create trigger game_point_entry_provenance after insert on game_point_entries
 create or replace function transfer_game_points(
   p_sender text,p_recipient text,p_amount integer,p_key text,p_description text,
   p_game text default null,p_room text default null,p_match text default null,p_event text default null
-) returns game_point_transfers language plpgsql set rave.game_point_write='on' as $$
-declare t game_point_transfers; locked_count integer;
+) returns game_point_transfers language plpgsql as $$
+declare t game_point_transfers; locked_count integer; v_prev_write text;
 begin
   if p_sender is null or p_recipient is null or p_sender=p_recipient or p_amount is null or p_amount<=0 then
     raise exception 'Invalid game point transfer';
@@ -191,12 +200,20 @@ begin
   if (select gc_balance - locked_collateral from wallets where user_id=p_sender) < p_amount then
     raise exception 'Insufficient game points';
   end if;
-  insert into game_point_transfers(sender_id,recipient_id,amount,idempotency_key,description,game_id,room_id,match_id,event_id)
-    values(p_sender,p_recipient,p_amount,btrim(p_key),btrim(p_description),p_game,p_room,p_match,p_event) returning * into t;
-  perform append_game_point_entry(p_sender,'debit',-p_amount,t.description,'internal_transfer',
-    'transfer:'||t.id||':out',p_room,p_match,p_event,jsonb_build_object('_gp_transfer_id',t.id));
-  perform append_game_point_entry(p_recipient,'credit',p_amount,t.description,'internal_transfer',
-    'transfer:'||t.id||':in',p_room,p_match,p_event,jsonb_build_object('_gp_transfer_id',t.id));
+  v_prev_write := current_setting('rave.game_point_write', true);
+  perform set_config('rave.game_point_write', 'on', true);
+  begin
+    insert into game_point_transfers(sender_id,recipient_id,amount,idempotency_key,description,game_id,room_id,match_id,event_id)
+      values(p_sender,p_recipient,p_amount,btrim(p_key),btrim(p_description),p_game,p_room,p_match,p_event) returning * into t;
+    perform append_game_point_entry(p_sender,'debit',-p_amount,t.description,'internal_transfer',
+      'transfer:'||t.id||':out',p_room,p_match,p_event,jsonb_build_object('_gp_transfer_id',t.id));
+    perform append_game_point_entry(p_recipient,'credit',p_amount,t.description,'internal_transfer',
+      'transfer:'||t.id||':in',p_room,p_match,p_event,jsonb_build_object('_gp_transfer_id',t.id));
+  exception when others then
+    perform set_config('rave.game_point_write', coalesce(v_prev_write, ''), true);
+    raise;
+  end;
+  perform set_config('rave.game_point_write', coalesce(v_prev_write, ''), true);
   return t;
 end $$;
 

@@ -83,11 +83,12 @@ END $$;
 CREATE OR REPLACE FUNCTION transfer_game_points(
   p_sender text, p_recipient text, p_amount integer, p_key text, p_description text,
   p_game text DEFAULT NULL, p_room text DEFAULT NULL, p_match text DEFAULT NULL, p_event text DEFAULT NULL
-) RETURNS game_point_transfers LANGUAGE plpgsql SET rave.game_point_write = 'on' AS $$
+) RETURNS game_point_transfers LANGUAGE plpgsql AS $$
 DECLARE
   t game_point_transfers;
   locked_count integer;
   inactive_count integer;
+  v_prev_write text;
 BEGIN
   IF p_sender IS NULL OR p_recipient IS NULL OR p_sender = p_recipient OR p_amount IS NULL OR p_amount <= 0 THEN
     RAISE EXCEPTION 'Invalid game point transfer';
@@ -121,12 +122,20 @@ BEGIN
   IF (SELECT gc_balance - locked_collateral FROM wallets WHERE user_id = p_sender) < p_amount THEN
     RAISE EXCEPTION 'Insufficient game points';
   END IF;
-  INSERT INTO game_point_transfers(sender_id, recipient_id, amount, idempotency_key, description, game_id, room_id, match_id, event_id)
-    VALUES(p_sender, p_recipient, p_amount, btrim(p_key), btrim(p_description), p_game, p_room, p_match, p_event)
-    RETURNING * INTO t;
-  PERFORM append_game_point_entry(p_sender, 'debit', -p_amount, t.description, 'internal_transfer',
-    'transfer:' || t.id || ':out', p_room, p_match, p_event, jsonb_build_object('_gp_transfer_id', t.id));
-  PERFORM append_game_point_entry(p_recipient, 'credit', p_amount, t.description, 'internal_transfer',
-    'transfer:' || t.id || ':in', p_room, p_match, p_event, jsonb_build_object('_gp_transfer_id', t.id));
+  v_prev_write := current_setting('rave.game_point_write', true);
+  PERFORM set_config('rave.game_point_write', 'on', true);
+  BEGIN
+    INSERT INTO game_point_transfers(sender_id, recipient_id, amount, idempotency_key, description, game_id, room_id, match_id, event_id)
+      VALUES(p_sender, p_recipient, p_amount, btrim(p_key), btrim(p_description), p_game, p_room, p_match, p_event)
+      RETURNING * INTO t;
+    PERFORM append_game_point_entry(p_sender, 'debit', -p_amount, t.description, 'internal_transfer',
+      'transfer:' || t.id || ':out', p_room, p_match, p_event, jsonb_build_object('_gp_transfer_id', t.id));
+    PERFORM append_game_point_entry(p_recipient, 'credit', p_amount, t.description, 'internal_transfer',
+      'transfer:' || t.id || ':in', p_room, p_match, p_event, jsonb_build_object('_gp_transfer_id', t.id));
+  EXCEPTION WHEN OTHERS THEN
+    PERFORM set_config('rave.game_point_write', coalesce(v_prev_write, ''), true);
+    RAISE;
+  END;
+  PERFORM set_config('rave.game_point_write', coalesce(v_prev_write, ''), true);
   RETURN t;
 END $$;
