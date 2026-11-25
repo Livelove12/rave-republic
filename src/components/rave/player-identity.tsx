@@ -31,7 +31,7 @@ export function PlayerIdentity({ onUsernameChanged }: { onUsernameChanged?: (use
   }
   const unchanged = Boolean(account?.usernameChosen && username.trim().toLowerCase() === account.username.toLowerCase());
   return <section className="account-panel mt-6 p-5 sm:p-6" aria-label="Player identity" aria-busy={busy}>
-    <header className="flex flex-wrap items-end justify-between gap-2 border-b border-[#d5ad45]/30 pb-3">
+    <header className="flex flex-wrap items-end justify-between gap-2 border-b border-[#8ed8d1]/25 pb-3">
       <h2 className="account-title text-2xl">Your player identity</h2>
       <span className="account-label text-[10px]">Username</span>
     </header>
@@ -77,7 +77,7 @@ export function PlayerIdentity({ onUsernameChanged }: { onUsernameChanged?: (use
         <button type="submit" className="btn-gold min-h-11 rounded-lg px-3 font-display text-sm tracking-[0.12em] uppercase" disabled={busy || !account || username.trim().length < 3 || unchanged}>{busy ? "Please wait…" : "Save username"}</button>
       </div>
     </form>
-    <form className="mt-7 space-y-3 border-t border-[#d5ad45]/25 pt-5" onSubmit={event => { event.preventDefault(); void run(async () => {
+    <form className="mt-7 space-y-3 border-t border-[#8ed8d1]/25 pt-5" onSubmit={event => { event.preventDefault(); void run(async () => {
       setResults([]);
       const found = await searchPlayers({ data: { query: query.trim() } });
       setResults(found);

@@ -12,7 +12,12 @@ function RoomPage() {
   if (isPending) {
     return (
       <Shell>
-        <div className="p-8 text-sm text-muted">Loading…</div>
+        <main className="mx-auto max-w-5xl space-y-5 px-3 py-6" aria-busy="true" aria-label="Loading waiting room">
+          <div className="classic-panel p-6">
+            <div className="dash-skeleton h-8 w-44 rounded" />
+            <div className="dash-skeleton mt-3 h-4 w-72 rounded" />
+          </div>
+        </main>
       </Shell>
     );
   }

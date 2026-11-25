@@ -1,90 +1,142 @@
-import { GROK_PROVIDERS, signIn } from "@/lib/auth/client";
-import { SignInGate } from "@/lib/auth/gates";
-
-import { SolanaWallet } from "./solana-wallet.tsx";
+import { RaveBaron } from "@/components/game/classic/mascot.tsx";
+import { listPracticeRooms } from "@/lib/multiplayer/practice-rooms.ts";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { ArrowRight, Play, Plus, Wallet } from "lucide-react";
+import { useState } from "react";
 import { PublicLobby } from "./public-lobby.tsx";
 
-const LAYERS = [
-  { k: "Match", v: "MM", d: "Table cash. Dies at the door." },
-  { k: "Practice", v: "GC", d: "Account credits. Not a crypto token." },
-  { k: "Network", v: "SOL", d: "Solana network fees. Not table cash." },
-];
-
 export function Landing({ onDemo, onCreate }: { onDemo: () => void; onCreate: () => void }) {
+  const nav = useNavigate();
+  const [code, setCode] = useState("");
+  const [joinBusy, setJoinBusy] = useState(false);
+  const [joinError, setJoinError] = useState<string | null>(null);
+
+  async function joinByCode() {
+    const clean = code.trim().toUpperCase();
+    if (!clean) return;
+    setJoinBusy(true);
+    setJoinError(null);
+    try {
+      const rooms = await listPracticeRooms();
+      const match = rooms.find((r) => r.code.toUpperCase() === clean);
+      if (!match) {
+        setJoinError(`Room ${clean} was not found among active public tables.`);
+        return;
+      }
+      if (match.status !== "open" || match.occupied >= match.limit) {
+        setJoinError(`Room ${clean} is no longer accepting seats.`);
+        return;
+      }
+      await nav({ to: "/demo/$code", params: { code: match.code }, search: { host: false, limit: match.limit } });
+    } catch (err) {
+      setJoinError(err instanceof Error ? err.message : "Could not check room code.");
+    } finally {
+      setJoinBusy(false);
+    }
+  }
+
   return (
-    <main className="rave-landing mx-auto flex min-h-[calc(100dvh-72px)] max-w-5xl flex-col justify-center gap-8 px-3 py-8">
-      <PublicLobby onCreate={onCreate} />
-      <div className="grid items-end gap-6 lg:grid-cols-[1.15fr_0.85fr]">
-        <div>
-          <p className="text-[11px] font-black tracking-[0.35em] text-[#1e3a4c] uppercase">Property circuit</p>
-          <h1 className="font-display mt-2 text-5xl leading-[0.92] tracking-[0.12em] text-[#163042] uppercase sm:text-7xl">
-            Rave
-            <br />
-            Republic
-          </h1>
-          <p className="mt-4 max-w-md text-sm leading-relaxed text-[#243e4e]">
-            Familiar Monopoly-style property trading: roll, buy, collect rent, trade, and build. Bankrupt your opponents to win. Play practice matches now; Solana token buy-in matches are planned, not live.
+    <main className="mx-auto max-w-5xl space-y-5 px-3 py-5 sm:py-7">
+      <section className="classic-panel dash-hero p-5 sm:p-7" aria-label="Welcome and quick play">
+        <div className="min-w-0">
+          <p className="account-label text-[11px]">Property trading floor</p>
+          <h1 className="account-title mt-1 text-4xl leading-none sm:text-5xl">Rave Republic</h1>
+          <p className="mt-2.5 max-w-md text-sm leading-relaxed text-[#d9f3ec]">
+            Pick a seat and deal. Play solo vs bots right now, or join a live table.
           </p>
-          <dl className="mt-6 grid max-w-lg grid-cols-3 gap-2 text-xs">
-            {LAYERS.map((row) => (
-              <div key={row.k} className="sunken-recess rounded-xl p-3 text-slate-100">
-                <dt className="text-[10px] font-black tracking-wider text-cyan-200 uppercase">{row.k}</dt>
-                <dd className="cash-read mt-1 font-display text-lg tracking-widest">{row.v}</dd>
-                <p className="mt-1 text-[11px] leading-snug text-slate-300">{row.d}</p>
-              </div>
-            ))}
-          </dl>
+          <div className="mt-5 flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              id="play-demo"
+              className="classic-btn classic-btn--green dash-cta-primary min-h-12 gap-2 px-5"
+              onClick={onDemo}
+            >
+              <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+              <span>Play vs bots</span>
+            </button>
+            <button type="button" className="classic-btn min-h-12 gap-1.5" onClick={onCreate}>
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              <span>Create room</span>
+            </button>
+            <Link to="/login" className="classic-btn min-h-12 gap-1.5">
+              <span>Sign in</span>
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </Link>
+          </div>
         </div>
 
-        <section className="pod-panel rounded-2xl p-5">
-          <p className="text-[11px] font-black tracking-[0.28em] text-cyan-100 uppercase">Door</p>
-          <button type="button" id="play-demo" className="aqua-btn mt-4 min-h-12 w-full rounded-xl py-3 text-base font-black tracking-widest uppercase" onClick={onDemo}>
-            Practice with bots
-          </button>
-          <p className="mt-2 text-xs leading-relaxed text-slate-200">
-            No account. Pick players and a character, get a link, send it anywhere — friends join the same table. Not GC,
-            not SOL; the chips die when you leave.
-          </p>
-          <SignInGate
-            fallback={
-              <div className="mt-5 flex flex-col gap-2">
-                <p className="text-[11px] font-black tracking-[0.2em] text-cyan-100 uppercase">Or sign in for practice GC</p>
-                {GROK_PROVIDERS.map((p) => (
-                  <button
-                    key={p.providerId}
-                    type="button"
-                    onClick={() => signIn(p.providerId, { callbackURL: "/" })}
-                    className="slate-btn min-h-11 rounded-xl py-3 text-sm font-black tracking-wider uppercase"
-                  >
-                    Continue with {p.label}
-                  </button>
-                ))}
-                <p className="sunken-recess mt-2 rounded-lg px-3 py-2 font-mono text-[11px] leading-relaxed text-cyan-100">
-                  Practice ledger only. No Solana escrow deposits or on-chain payouts.
-                </p>
-              </div>
-            }
-          >
-            <p className="mt-4 text-sm text-slate-100">You are in. The floor is open.</p>
-          </SignInGate>
-        </section>
-      </div>
-      <section className="sunken-recess rounded-xl p-5 text-slate-100" aria-label="How to play">
-        <h2 className="text-xl font-bold">What you do. How you win.</h2>
-        <ol className="mt-3 list-decimal space-y-2 pl-5 text-sm leading-relaxed">
-          <li>Create a practice game, pick the player count and your character, then send the invite link to friends.</li>
-          <li>Start with $1,500 in match cash. Roll two dice and collect $200 when you pass GO. Buy unowned properties or send them to auction.</li>
-          <li>Collect rent when opponents land on your properties. Trade for complete color sets, then build evenly to increase rent. Mortgage or sell buildings when you need cash.</li>
-          <li>Doubles earn another roll; three doubles send you to jail. Leave jail with doubles, a card, or $50. Each decision has a 90-second clock.</li>
-          <li>The last player standing wins. Timed games use net worth. Practice cash and credits cannot be withdrawn or exchanged for SOL.</li>
-        </ol>
-        <details className="mt-5 text-sm leading-relaxed">
-          <summary className="cursor-pointer font-bold">How future token buy-in matches differ</summary>
-          <p className="mt-2">The planned flow is: acquire the configured SPL token, review the buy-in, fees, payout split and refund rules, then approve an escrow deposit in your wallet. Play the match; verified results determine rewards from the prize pool. Your buy-in can be lost and profits are not guaranteed.</p>
-          <p className="mt-2">This is not enabled yet. No token sale, escrow address, or payout claim is available. Never send funds to practice-ledger addresses.</p>
-        </details>
+        <div className="hidden shrink-0 items-end justify-center md:flex" aria-hidden="true">
+          <RaveBaron className="h-44 w-auto drop-shadow-[0_10px_18px_rgba(0,0,0,0.45)]" />
+        </div>
       </section>
-      <SolanaWallet />
+
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_280px]">
+        <div className="classic-panel p-4 sm:p-5">
+          <PublicLobby onCreate={onCreate} embedded hideCreateButton />
+          <div className="mt-4 flex justify-end border-t border-[#8ed8d1]/20 pt-3">
+            <Link to="/lobby" className="text-xs font-semibold tracking-wider text-[#a9e9df] uppercase underline underline-offset-4 hover:text-[#fbf9ee]">
+              Open full lobby
+            </Link>
+          </div>
+        </div>
+
+        <aside className="flex flex-col gap-4">
+          <section className="classic-panel p-4 sm:p-5" aria-label="Join by room code">
+            <p className="account-label text-[10px]">Direct invite</p>
+            <h2 className="account-title mt-0.5 text-xl">Join by code</h2>
+            <form
+              className="mt-3 flex gap-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void joinByCode();
+              }}
+            >
+              <input
+                className="sunken-recess min-h-11 min-w-0 flex-1 rounded-lg px-3 font-mono text-sm text-white uppercase"
+                placeholder="Room code"
+                aria-label="Room code"
+                value={code}
+                onChange={(e) => {
+                  setCode(e.target.value.toUpperCase());
+                  setJoinError(null);
+                }}
+                maxLength={10}
+              />
+              <button
+                type="submit"
+                className="classic-btn min-h-11 shrink-0 px-3.5"
+                disabled={joinBusy || !code.trim()}
+              >
+                {joinBusy ? "…" : "Join"}
+              </button>
+            </form>
+            {joinError ? (
+              <p className="mt-2.5 text-xs text-[#ffb4a8]" role="alert">
+                {joinError}
+              </p>
+            ) : null}
+          </section>
+
+          <section className="classic-panel p-4 sm:p-5" aria-label="Player account and wallet">
+            <div className="flex items-center gap-2 text-[#a9e9df]">
+              <Wallet className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <p className="account-label text-[10px]">Player wallet</p>
+            </div>
+            <h2 className="account-title mt-1 text-xl">Keep your progress</h2>
+            <p className="mt-1.5 text-xs leading-relaxed text-[#d9f3ec]">
+              Sign in with Google or email to claim a @username, track rankings, and access your Game Balance Wallet.
+            </p>
+            <div className="mt-4 flex flex-col gap-2">
+              <Link to="/wallet" className="classic-btn classic-btn--green min-h-11 w-full">
+                Open wallet
+              </Link>
+              <Link to="/economy" className="classic-btn min-h-11 w-full">
+                Economy overview
+              </Link>
+            </div>
+          </section>
+        </aside>
+      </div>
     </main>
   );
 }

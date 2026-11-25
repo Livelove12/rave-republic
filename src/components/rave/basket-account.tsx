@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { getBasketMarketValues, withdrawBasketFunds } from "@/lib/economy/account-api.ts";
+import { getBasketMarketValues, syncMainnetSettlements, withdrawBasketFunds } from "@/lib/economy/account-api.ts";
 import type { BasketAccountView } from "@/lib/economy/basket-account.server.ts";
 import { parseBasketAmount } from "@/lib/economy/basket-values.ts";
 import { formatUnits } from "@/lib/solana/network.ts";
@@ -22,6 +22,7 @@ export function BasketAccount({ account, verifiedWallet, enabled, onRefresh }: {
     const id = requestId ?? crypto.randomUUID(); setRequestId(id);
     try {
       await withdrawBasketFunds({ data: { requestId: id, network: "mainnet-beta", mint: asset.mint, amount: atoms, destination: verifiedWallet } });
+      await syncMainnetSettlements().catch(() => null);
       setAmount(""); setRequestId(null); setMarks([]); onRefresh();
     } catch (err) { setError(err instanceof Error ? err.message : "Withdrawal status is uncertain. Refresh before retrying."); }
     finally { setBusy(false); }

@@ -42,7 +42,7 @@ export function SignInSettings() {
     finally { setBusy(false); }
   }
   return <section className="account-panel mt-6 p-5 sm:p-6" aria-label="Sign-in methods and sessions" aria-busy={busy}>
-    <header className="flex flex-wrap items-end justify-between gap-2 border-b border-[#d5ad45]/30 pb-3">
+    <header className="flex flex-wrap items-end justify-between gap-2 border-b border-[#8ed8d1]/25 pb-3">
       <h2 className="account-title text-2xl">Sign-in & recovery</h2>
       <span className="account-label text-[10px]">Account security</span>
     </header>

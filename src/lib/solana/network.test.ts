@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
-import { assertWageringEnabled, explorerAddress, formatUnits, isSolanaAddress, networkConfig, readChainBalances } from "./network.ts";
+import { readMainnetMarketQuotes } from "./market-quotes.server.ts";
+import {
+  assertWageringEnabled,
+  explorerAddress,
+  explorerTx,
+  formatUnits,
+  isSolanaAddress,
+  networkConfig,
+  readChainBalances,
+  readRecentSignatures,
+} from "./network.ts";
 
 const owner = "11111111111111111111111111111111";
 const mint = "So11111111111111111111111111111111111111112";
@@ -59,6 +69,46 @@ describe("real Solana read-only boundary", () => {
     assert.match(explorerAddress(owner, "devnet"), /cluster=devnet$/);
     assert.ok(!explorerAddress(owner, "mainnet-beta").includes("cluster="));
     assert.throws(() => explorerAddress("javascript:bad", "devnet"));
+  });
+  it("validates and links recent transaction signatures safely", async () => {
+    const sig = "2".repeat(88);
+    assert.match(explorerTx(sig, "devnet"), /\/tx\/2{88}\?cluster=devnet$/);
+    assert.ok(!explorerTx(sig, "mainnet-beta").includes("cluster="));
+    assert.throws(() => explorerTx("javascript:bad", "devnet"));
+
+    globalThis.fetch = async () => Response.json({ result: "wrong-chain" });
+    await assert.rejects(readRecentSignatures(networkConfig({}), owner), /network mismatch/);
+
+    globalThis.fetch = async (_url, options) => {
+      const { method } = JSON.parse(String(options?.body)) as { method: string };
+      if (method === "getGenesisHash") return Response.json({ result: "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG" });
+      assert.equal(method, "getSignaturesForAddress");
+      return Response.json({
+        result: [
+          { signature: sig, slot: 99, blockTime: 1700000000, err: null, memo: "[12] Transfer" },
+          { signature: "3".repeat(88), slot: 98, blockTime: null, err: { InstructionError: [0, "Custom"] } },
+        ],
+      });
+    };
+    assert.deepEqual(await readRecentSignatures(networkConfig({}), owner, 5), [
+      { signature: sig, slot: 99, blockTime: 1700000000, ok: true, memo: "[12] Transfer" },
+      { signature: "3".repeat(88), slot: 98, blockTime: null, ok: false, memo: null },
+    ]);
+  });
+  it("fetches mainnet USD quotes read-only and refuses devnet/unconfigured feeds", async () => {
+    const devnet = await readMainnetMarketQuotes("devnet", [mint], { apiKey: "test-key" });
+    assert.equal(devnet.available, false);
+    assert.deepEqual(devnet.quotes, {});
+
+    const noKey = await readMainnetMarketQuotes("mainnet-beta", [mint], { apiKey: "" });
+    assert.equal(noKey.available, false);
+
+    const parsed = await readMainnetMarketQuotes("mainnet-beta", [mint], {
+      apiKey: "test-key",
+      fetcher: async () => Response.json({ [mint]: { usdPrice: 142.5, priceChange24h: -3.25 } }),
+    });
+    assert.equal(parsed.available, true);
+    assert.deepEqual(parsed.quotes[mint], { mint, usdPrice: 142.5, priceChange24h: -3.25 });
   });
   it("fails closed for real wagers", () => {
     assert.throws(assertWageringEnabled, /not live/);
