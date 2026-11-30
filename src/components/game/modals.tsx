@@ -1,5 +1,11 @@
 import { SPACES, mortgageValue, unmortgageCost, COLOR_HEX } from "@/lib/game/board.ts";
-import { legalActions, minAuctionBid } from "@/lib/game/engine.ts";
+import {
+  evaluateTradeFairness,
+  legalActions,
+  MAX_TRADE_DEVIATION_PERCENT,
+  minAuctionBid,
+  type TradeFairnessResult,
+} from "@/lib/game/engine.ts";
 import { ownedSpaceIds, playerById } from "@/lib/game/rules.ts";
 import type { GameState } from "@/lib/game/types.ts";
 import { money } from "@/lib/utils.ts";
@@ -208,12 +214,62 @@ export function MortgageSheet({
   );
 }
 
+export function FairTradeMeter({ fairness }: { fairness: TradeFairnessResult }) {
+  const ratio = Math.min(100, Math.round((fairness.deviationPercent / MAX_TRADE_DEVIATION_PERCENT) * 50));
+  return (
+    <div
+      className="account-panel-inset rounded-lg px-3 py-2 text-left"
+      role="region"
+      aria-label="Fair Trade Meter"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <span className="font-display tracking-wide text-[#fbf9ee] uppercase">Fair Trade Meter</span>
+        <span
+          className={`font-mono text-[11px] font-semibold tabular-nums ${
+            fairness.fair ? "text-[#8ef06a]" : "text-[#ffb4a8]"
+          }`}
+        >
+          {fairness.fair ? `Within ±${MAX_TRADE_DEVIATION_PERCENT}%` : `Imbalance · >±${MAX_TRADE_DEVIATION_PERCENT}%`}
+        </span>
+      </div>
+      <p className="mt-1 font-mono text-[11px] text-[#d9f3ec] tabular-nums">
+        Offer {money(fairness.offerValue)} · Request {money(fairness.requestValue)} · Δ{" "}
+        {fairness.deviationPercent}% / ±{MAX_TRADE_DEVIATION_PERCENT}%
+      </p>
+      <div
+        className="relative mt-1.5 h-2 w-full overflow-hidden rounded-full bg-[#061e1c]"
+        aria-hidden="true"
+      >
+        <div
+          className="h-full transition-all"
+          style={{
+            width: `${fairness.fair ? Math.max(8, ratio) : 100}%`,
+            background: fairness.fair ? "#8ef06a" : "#ffb4a8",
+          }}
+        />
+        <span
+          className="absolute top-0 bottom-0 w-0.5 bg-[#fbf9ee]/80"
+          style={{ left: "50%" }}
+        />
+      </div>
+      {!fairness.fair ? (
+        <p className="mt-1.5 text-[11px] leading-snug text-[#ffb4a8]" role="alert">
+          Trade differs by {fairness.deviationPercent}% (max ±{MAX_TRADE_DEVIATION_PERCENT}% in funded clearing
+          rooms). Balance cash or deeds before proposing or accepting.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 export function TradeSheet({
   state,
   selfId,
   onPropose,
   onClose,
   embedded,
+  clearingRoom,
+  initialDeed,
 }: {
   state: GameState;
   selfId: string;
@@ -228,13 +284,16 @@ export function TradeSheet({
   }) => void;
   onClose: () => void;
   embedded?: boolean;
+  clearingRoom?: boolean;
+  initialDeed?: number;
 }) {
   const others = state.players.filter((p) => p.id !== selfId && !p.bankrupt);
-  const [toId, setToId] = useState(others[0]?.id ?? "");
+  const initialOwner = initialDeed == null ? null : state.lots[initialDeed]?.ownerId;
+  const [toId, setToId] = useState(others.find(p => p.id === initialOwner)?.id ?? others[0]?.id ?? "");
   const [offerCash, setOfferCash] = useState(0);
   const [requestCash, setRequestCash] = useState(0);
-  const [offerProps, setOffer] = useState<number[]>([]);
-  const [requestProps, setReq] = useState<number[]>([]);
+  const [offerProps, setOffer] = useState<number[]>(initialDeed != null && initialOwner === selfId ? [initialDeed] : []);
+  const [requestProps, setReq] = useState<number[]>(initialDeed != null && initialOwner && initialOwner !== selfId ? [initialDeed] : []);
   const [offerJailCards, setOfferJailCards] = useState(0);
   const [requestJailCards, setRequestJailCards] = useState(0);
   const mine = ownedSpaceIds(state, selfId);
@@ -249,6 +308,16 @@ export function TradeSheet({
 
   const peekSpace = peek != null ? SPACES[peek] : null;
   const peekLot = peek != null ? state.lots[peek] : null;
+  const fairness = clearingRoom
+    ? evaluateTradeFairness(state, {
+        offerCash,
+        requestCash,
+        offerProps,
+        requestProps,
+        offerJailCards,
+        requestJailCards,
+      })
+    : null;
 
   function deedButton(id: number, side: "mine" | "theirs") {
     const space = SPACES[id]!;
@@ -400,10 +469,12 @@ export function TradeSheet({
           )}
         </p>
 
+        {fairness && !fairness.fair ? <p role="alert" className="text-sm">This offer exceeds the funded room’s trade limits. Adjust the cash or deeds.</p> : null}
+
         <button
           type="button"
           className="classic-btn classic-btn--green classic-trade-send"
-          disabled={!toId}
+          disabled={!toId || Boolean(fairness && !fairness.fair)}
           onClick={() => onPropose({ toId, offerCash, offerProps, requestCash, requestProps, offerJailCards, requestJailCards })}
         >
           Send Offer
@@ -474,6 +545,7 @@ export function AuctionPanel({
               onChange={(e) => setAmt(Math.max(a.highBid, Math.min(cash, Math.floor(Number(e.target.value) || 0))))}
             />
             <button type="button" aria-label="Increase bid by 5" className="bar-btn min-h-11 min-w-11 rounded-md px-2" disabled={amt + 5 > cash} onClick={() => setAmt(amt + 5)}>+</button>
+            {[10, 50, 100].map(step => <button key={step} type="button" className="bar-btn min-h-11 rounded-md px-2" aria-label={`Increase bid by ${step}`} disabled={amt + step > cash} onClick={() => setAmt(amt + step)}>+{step}</button>)}
             <button type="button" className="buy-btn min-h-11 rounded-md px-2 text-xs" disabled={amt < min || amt > cash} onClick={() => onBid(amt)}>
               Bid
             </button>

@@ -2,6 +2,7 @@ import { SPACES } from "./board.ts";
 import { legalActions, minAuctionBid } from "./engine.ts";
 import { ownedSpaceIds, playerById, raisableCash } from "./rules.ts";
 import { JAIL_FINE, type Action, type GameState, type Space } from "./types.ts";
+import { proposeBotTrade } from "./bot-trades.ts";
 
 function desirability(space: Space): number {
   if (space.kind === "railroad") return 0.85;
@@ -89,6 +90,9 @@ export function chooseAction(g: GameState, actorId: string): Action | null {
     return incoming >= outgoing ? accept : decline;
   }
   if (pick(legal, "cancel_trade")) return { type: "cancel_trade" };
+
+  const proposal = proposeBotTrade(g, p);
+  if (proposal) return proposal;
 
   if (pick(legal, "jail_pay") || pick(legal, "jail_roll") || pick(legal, "jail_use_card")) {
     const developed = ownedSpaceIds(g, p.id).length >= 4;

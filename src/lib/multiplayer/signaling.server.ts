@@ -157,10 +157,24 @@ async function handleGet(url: URL): Promise<Response> {
   return json(body);
 }
 
+const MAX_SIGNAL_BODY_BYTES = 300_000;
+
 async function handlePost(request: Request): Promise<Response> {
+  const origin = request.headers.get("origin");
+  if (origin && origin !== new URL(request.url).origin) {
+    return json({ error: "Cross-origin signaling is not allowed" }, 403);
+  }
+  const fetchSite = request.headers.get("sec-fetch-site");
+  if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") {
+    return json({ error: "Cross-site signaling is not allowed" }, 403);
+  }
+  const text = await request.text();
+  if (text.length > MAX_SIGNAL_BODY_BYTES) {
+    return json({ error: "payload too large" }, 413);
+  }
   let body: unknown;
   try {
-    body = await request.json();
+    body = JSON.parse(text);
   } catch {
     return json({ error: "invalid JSON" }, 400);
   }
@@ -168,10 +182,18 @@ async function handlePost(request: Request): Promise<Response> {
   if (!parsed.success) return json({ error: "invalid request" }, 400);
   const msg = parsed.data;
   const sql = await sqlClient();
-  if (msg.op === "signal" && await practiceRoomClosed(sql, msg.room)) return json({ error: "This room was cancelled or closed." }, 410);
+  if (await practiceRoomClosed(sql, msg.room)) return json({ error: "This room was cancelled or closed." }, 410);
   await ensureSchema(sql);
 
   if (msg.op === "signal") {
+    const [recent] = await sql.query<{ count: number }>(
+      `SELECT count(*)::integer AS count FROM webrtc_signals
+        WHERE room = $1 AND from_peer = $2 AND created_at > now() - interval '10 seconds'`,
+      [msg.room, msg.from],
+    );
+    if ((recent?.count ?? 0) >= 120) {
+      return json({ error: "Too many signals; wait briefly" }, 429);
+    }
     await sql.query(
       `INSERT INTO webrtc_signals (room, to_peer, from_peer, kind, payload)
        VALUES ($1, $2, $3, $4, $5)`,

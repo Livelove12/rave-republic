@@ -32,7 +32,7 @@ function sqlFor(db: { query: PGlite["query"] }): Sql {
 async function setup(state = game(), entry = "10000000") {
   const db = new PGlite();
   await db.exec("CREATE TABLE rooms(id text PRIMARY KEY); CREATE TABLE matches(id text PRIMARY KEY,room_id text,state jsonb,status text);");
-  for (const file of ["0007_match_integrity.sql", "0011_multi_token_wagers.sql", "0012_game_currency_ledger.sql", "0012_game_currency_ledger.sql", "0013_basket_settlement.sql"]) {
+  for (const file of ["0007_match_integrity.sql", "0011_multi_token_wagers.sql", "0012_game_currency_ledger.sql", "0012_game_currency_ledger.sql", "0013_basket_settlement.sql", "0027_clearing_modes_and_caps.sql", "0028_escrow_pots.sql", "0031_clearing_fee_pool_lots.sql"]) {
     await db.exec(await readFile(new URL(`../../../migrations/${file}`, import.meta.url), "utf8"));
   }
   const sql = sqlFor(db);

@@ -73,7 +73,9 @@ export const TIER_ORDER: StakeTier[] = ["street", "club", "warehouse", "mainstag
 
 export function makeRoomCode(): string {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const bytes = new Uint8Array(6);
+  globalThis.crypto.getRandomValues(bytes);
   let s = "";
-  for (let i = 0; i < 6; i++) s += chars[Math.floor(Math.random() * chars.length)]!;
+  for (let i = 0; i < 6; i++) s += chars[bytes[i]! % chars.length]!;
   return s;
 }

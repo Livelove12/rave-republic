@@ -9,19 +9,29 @@ import { useExternalWallet } from "@/components/rave/use-external-wallet.ts";
 import { WalletAccountSelector, type WalletAccountKind } from "@/components/rave/wallet-account-selector.tsx";
 import { RedirectToSignIn } from "@/lib/auth/gates";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
-import { getBasketMarketValues, getEconomyAccount, syncMainnetSettlements } from "@/lib/economy/account-api.ts";
+import {
+  getBasketMarketValues,
+  getEconomyAccount,
+  getEmbeddedWalletOverview,
+  type EmbeddedWalletOverviewPayload,
+} from "@/lib/economy/account-api.ts";
+import { ClearedAllowanceMeter, solscanAccountUrl } from "@/components/rave/solscan-receipt-link.tsx";
 import type { BasketAccountView } from "@/lib/economy/basket-account.server.ts";
 import { getWagerConfiguration } from "@/lib/economy/wager-api.ts";
 import type { ApprovedWagerToken } from "@/lib/economy/wagers.server.ts";
 import { getMyWallet, listMyMatchHistory } from "@/lib/rave/api.ts";
 import type { MatchHistoryEntry, WalletView } from "@/lib/rave/types.ts";
 import { useCallback, useEffect, useState } from "react";
+import { SecurityActivity } from "@/components/rave/security-activity.tsx";
+import { RivalriesPanel } from "@/components/rave/rivalries-panel.tsx";
 
 export const Route = createFileRoute("/wallet")({ component: WalletPage });
 
 function shortAddress(address: string): string {
   return `${address.slice(0, 4)}…${address.slice(-4)}`;
 }
+
+type EconomyAccountPayload = Awaited<ReturnType<typeof getEconomyAccount>>;
 
 function WalletPage() {
   const { user, isPending } = useCurrentUserState();
@@ -30,6 +40,8 @@ function WalletPage() {
   const [activeAccount, setActiveAccount] = useState<WalletAccountKind>("game");
   const ext = useExternalWallet({ enabled: activeAccount === "external" });
   const [wallet, setWallet] = useState<WalletView | null>(null);
+  const [economy, setEconomy] = useState<EconomyAccountPayload | null>(null);
+  const [embeddedOverview, setEmbeddedOverview] = useState<EmbeddedWalletOverviewPayload | null>(null);
   const [basket, setBasket] = useState<BasketAccountView | null>(null);
   const [basketMarks, setBasketMarks] = useState<Awaited<ReturnType<typeof getBasketMarketValues>>>([]);
   const [wlTokens, setWlTokens] = useState<ApprovedWagerToken[]>([]);
@@ -52,20 +64,23 @@ function WalletPage() {
   }, []);
 
   const loadGameBalanceData = useCallback(async () => {
-    const [loadedWallet, history, economyRes, wagerCfgRes] = await Promise.all([
+    const [loadedWallet, history, economyRes, embeddedRes, wagerCfgRes] = await Promise.all([
       getMyWallet(),
       listMyMatchHistory(),
       isDevFallback ? Promise.resolve(null) : getEconomyAccount().catch(() => null),
+      isDevFallback ? Promise.resolve(null) : getEmbeddedWalletOverview().catch(() => null),
       isDevFallback ? Promise.resolve(null) : getWagerConfiguration().catch(() => null),
     ]);
     const nextBasket = economyRes?.basket ?? null;
     const nextTokens = wagerCfgRes?.tokens ?? [];
-    return { loadedWallet, history, nextBasket, nextTokens };
+    return { loadedWallet, history, economyRes, embeddedRes, nextBasket, nextTokens };
   }, [isDevFallback]);
 
   const applyLoadedData = useCallback(
     (data: Awaited<ReturnType<typeof loadGameBalanceData>>) => {
       setWallet(data.loadedWallet);
+      setEconomy(data.economyRes);
+      setEmbeddedOverview(data.embeddedRes);
       setBasket(data.nextBasket);
       setWlTokens(data.nextTokens);
       setMatches(data.history);
@@ -77,6 +92,8 @@ function WalletPage() {
     if (!userId) return;
     let active = true;
     setWallet(null);
+    setEconomy(null);
+    setEmbeddedOverview(null);
     setBasket(null);
     setBasketMarks([]);
     setWlTokens([]);
@@ -95,19 +112,6 @@ function WalletPage() {
             })
             .catch(() => {});
         }
-
-        void syncMainnetSettlements()
-          .then(async (syncRes) => {
-            if (!active || !syncRes?.synced || syncRes.confirmed <= 0) return;
-            const [refreshedEco, refreshedMarks] = await Promise.all([
-              getEconomyAccount().catch(() => null),
-              getBasketMarketValues().catch(() => []),
-            ]);
-            if (!active) return;
-            if (refreshedEco?.basket) setBasket(refreshedEco.basket);
-            if (refreshedMarks.length > 0) setBasketMarks(refreshedMarks);
-          })
-          .catch(() => {});
       })
       .catch((e: unknown) => {
         if (active) setErr(e instanceof Error ? e.message : "Could not load your wallet. Please try again.");
@@ -186,6 +190,7 @@ function WalletPage() {
   return (
     <Shell username={wallet.username} backdrop="felt">
       <main className="mx-auto max-w-3xl px-4 py-8 sm:py-10">
+        {!isDevFallback ? <SecurityActivity key={user.id} playerId={user.id} /> : null}
         {activeAccount === "game" ? (
           <div data-wallet-view="game">
             <GameBalanceStage
@@ -195,9 +200,109 @@ function WalletPage() {
               basketMarks={basketMarks}
               wlTokens={wlTokens}
               matches={matches}
+              embeddedOverview={embeddedOverview}
+              onEmbeddedTransferSuccess={() => void retryLoadWallet()}
               isDevFallback={user.isDevFallback}
               error={err}
             />
+
+            <RivalriesPanel matches={matches} selfId={user.id} limit={5} className="mt-5" />
+
+            <section
+              className="classic-panel mt-5 p-5 sm:p-6"
+              aria-labelledby="wallet-balance-separation"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="font-[family-name:var(--font-mono)] text-[11px] tracking-[0.14em] text-[#a9e9df] uppercase">
+                    Non-custodial separation
+                  </p>
+                  <h2 id="wallet-balance-separation" className="mt-0.5 font-display text-xl text-[#fbf9ee] uppercase">
+                    On-Chain SPL vs Practice GC
+                  </h2>
+                </div>
+                <span
+                  className={`wallet-pill ${
+                    (embeddedOverview && BigInt(embeddedOverview.clearedAllowanceAtoms) > 0n) ||
+                    economy?.live?.eligibility.unlocked
+                      ? "wallet-pill--ok"
+                      : "wallet-pill--warn"
+                  }`}
+                >
+                  {(embeddedOverview && BigInt(embeddedOverview.clearedAllowanceAtoms) > 0n) ||
+                  economy?.live?.eligibility.unlocked
+                    ? "Economy Unlocked"
+                    : "Economy Locked"}
+                </span>
+              </div>
+
+              <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                <div className="space-y-3">
+                  <div className="account-panel-inset rounded-lg p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-display text-sm tracking-wide text-[#fbf9ee] uppercase">
+                        Embedded Wallet On-Chain SPL
+                      </span>
+                      <span className="wallet-pill wallet-pill--ok">100% Self-Custody · Zero Lockup</span>
+                    </div>
+                    <p className="ext-hero-balance mt-2 tabular-nums">
+                      {embeddedOverview?.liveRpcStatus === "ok"
+                        ? embeddedOverview.totalOnChainUsdDisplay
+                        : basket?.availableReferenceUsd.display ?? "$0.00"}
+                    </p>
+                    <p className="mt-1 font-[family-name:var(--font-mono)] text-xs text-[#a9e9df]">
+                      Direct match payouts · Send to external wallet anytime
+                    </p>
+                  </div>
+                  <ClearedAllowanceMeter
+                    compact
+                    onChainAtoms={embeddedOverview?.onChainPrimaryAtoms ?? "0"}
+                    clearedAllowanceAtoms={embeddedOverview?.clearedAllowanceAtoms ?? "0"}
+                    symbol={embeddedOverview?.primarySymbol ?? "USDC"}
+                    decimals={embeddedOverview?.primaryDecimals ?? 6}
+                    liveRpcStatus={embeddedOverview?.liveRpcStatus ?? "unprovisioned"}
+                  />
+                </div>
+
+                <div className="account-panel-inset rounded-lg p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-display text-sm tracking-wide text-[#fbf9ee] uppercase">
+                      Practice GC (gc_balance)
+                    </span>
+                    <span className="wallet-pill wallet-pill--warn">Play Only</span>
+                  </div>
+                  <p className="ext-hero-balance mt-2 tabular-nums">
+                    {wallet.gc.toLocaleString()} GC
+                  </p>
+                  <p className="mt-1 font-[family-name:var(--font-mono)] text-xs text-[#a9e9df]">
+                    Restricted to practice/bot tables · No economy or SPL bridge
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[#8ed8d1]/20 pt-3">
+                <div className="space-y-1 text-xs text-[#d9f3ec]">
+                  <p>
+                    100% self-custody. Sending tokens out to an external wallet removes their Cleared Allowance.
+                  </p>
+                  {embeddedOverview?.address ? (
+                    <a
+                      href={solscanAccountUrl(embeddedOverview.address)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="wallet-pill wallet-pill--ok inline-flex font-[family-name:var(--font-mono)]"
+                    >
+                      Embedded Wallet {shortAddress(embeddedOverview.address)} · Solscan ↗
+                    </a>
+                  ) : null}
+                </div>
+                <Link to="/economy" className="classic-btn classic-btn--green classic-btn--tiny shrink-0">
+                  {economy?.live && BigInt(economy.live.unclaimedRewardTotal) > 0n
+                    ? "Open Economy · Claim Rewards"
+                    : "Open Economy"}
+                </Link>
+              </div>
+            </section>
 
             {!user.isDevFallback && <EmbeddedWallet />}
 

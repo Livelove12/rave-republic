@@ -206,6 +206,12 @@ test("real Better Auth email verification, recovery, revocation and wallet login
       assert.equal((await f.sql.query("SELECT * FROM player_accounts")).length, 1);
       assert.deepEqual(await f.sql.query("SELECT player_id,provider_user_id,provider_wallet_id,address FROM player_embedded_wallets"), before);
       assert.equal((await f.sql.query("SELECT * FROM player_embedded_wallet_events")).length, 1);
+      // Risk 4: a completed reset leaves a permanent, metadata-free audit trail.
+      const resetEvents = await f.sql.query<{ kind: string; metadata: unknown }>(
+        "SELECT kind, metadata FROM player_account_events WHERE player_id=$1 AND kind='password-reset'", [user.id],
+      );
+      assert.equal(resetEvents.length, 1);
+      assert.deepEqual(resetEvents[0]!.metadata, {});
     });
     await t.test("wallet connection is not login; opt-in proof creates the same normal session and is one-use", async () => {
       const keys = generateKeyPairSync("ed25519");

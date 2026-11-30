@@ -1,12 +1,14 @@
 import { SPACES, isOwnable } from "@/lib/game/board.ts";
-import { clockActor, legalActions } from "@/lib/game/engine.ts";
+import { clockActor, evaluateTradeFairness, legalActions } from "@/lib/game/engine.ts";
 import { bankruptcyTarget, forfeitQuote } from "@/lib/game/end-game.ts";
 import { assetValue, currentPlayer } from "@/lib/game/rules.ts";
 import { botAction, useSession } from "@/lib/game/session.ts";
 import { SHOT_CLOCK_MS, type GameState } from "@/lib/game/types.ts";
 import type { Payout } from "@/lib/rave/settlement.ts";
+import type { ClearingReceiptView } from "@/lib/rave/types.ts";
 import { money } from "@/lib/utils.ts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import * as Dialog from "@radix-ui/react-dialog";
 import { Board } from "./board.tsx";
 import { BoardViewport } from "./board-viewport.tsx";
 import { CardModal } from "./card-modal.tsx";
@@ -26,6 +28,9 @@ import { RaveBaron } from "./classic/mascot.tsx";
 import { TokenGlyph } from "./token-glyph.tsx";
 import { TransferScene } from "./transfer-scene.tsx";
 import { playSound } from "@/lib/game/sound.ts";
+import { matchRecap } from "@/lib/game/match-insights.ts";
+import { practiceRematch } from "@/lib/game/rematch.ts";
+import { saveGame } from "@/lib/game/save.ts";
 
 function TokenPlate({ token }: { token: Parameters<typeof TokenGlyph>[0]["token"] }) {
   return (
@@ -46,6 +51,8 @@ function TurnStage({
   onEnd,
   onJailPay,
   onJailCard,
+  canBurnExchangeJailCard,
+  onBurnExchangeJailCard,
   onClose,
 }: {
   state: GameState;
@@ -58,6 +65,8 @@ function TurnStage({
   onEnd: () => void;
   onJailPay: () => void;
   onJailCard: () => void;
+  canBurnExchangeJailCard?: boolean;
+  onBurnExchangeJailCard?: () => void;
   onClose?: () => void;
 }) {
   const p = currentPlayer(state);
@@ -84,6 +93,15 @@ function TurnStage({
             {jailCard ? (
               <button type="button" className="classic-btn" onClick={onJailCard}>
                 Use Card
+              </button>
+            ) : null}
+            {inJail && canBurnExchangeJailCard && onBurnExchangeJailCard ? (
+              <button
+                type="button"
+                className="classic-btn classic-btn--gold-orange"
+                onClick={onBurnExchangeJailCard}
+              >
+                Burn Exchange Jail Card (Free Exit)
               </button>
             ) : null}
           </div>
@@ -132,10 +150,27 @@ function SaleStage({
   );
 }
 
-function GameOverStage({ state, winner, onQuit }: { state: GameState; winner: GameState["players"][number] | null; onQuit: () => void }) {
+function GameOverStage({
+  state,
+  winner,
+  onQuit,
+  clearingReceipt,
+  onRematch,
+}: {
+  state: GameState;
+  winner: GameState["players"][number] | null;
+  onQuit: () => void;
+  clearingReceipt?: ClearingReceiptView | null;
+  onRematch?: (() => void) | null;
+}) {
   const worth = winner ? assetValue(state, winner) : 0;
   const target = bankruptcyTarget(state);
   const survivors = state.players.filter((p) => !p.bankrupt).length;
+  const recap = matchRecap(state);
+  const shownEntitlements =
+    clearingReceipt && clearingReceipt.userEntitlements.length > 0
+      ? clearingReceipt.userEntitlements
+      : clearingReceipt?.entitlements ?? [];
   return (
     <div className="classic-stage-window">
       <div className="classic-victory-sparks" aria-hidden="true">
@@ -152,7 +187,7 @@ function GameOverStage({ state, winner, onQuit }: { state: GameState; winner: Ga
         ))}
       </div>
       <h2 className="classic-stage-title">Game Over</h2>
-      <div style={{ padding: "0 22px 18px", textAlign: "center" }}>
+      <div style={{ padding: "0 22px 18px", textAlign: "center", overflowY: "auto", maxHeight: "100%" }}>
         <p style={{ fontSize: 14, lineHeight: 1.35 }}>
           <strong>{winner?.name ?? "Nobody"}{winner && !winner.isBot && winner.username ? ` (@${winner.username})` : ""}</strong> wins with {money(winner?.cash ?? 0)} in cash and properties valued at{" "}
           {money(Math.max(0, worth - (winner?.cash ?? 0)))}.
@@ -174,6 +209,147 @@ function GameOverStage({ state, winner, onQuit }: { state: GameState; winner: Ga
               </li>
             ))}
         </ol>
+        <section aria-label="Match recap" className="account-panel-inset mt-3 rounded-lg p-3 text-left text-xs">
+          <h3 className="font-display text-gold">Turning points</h3>
+          {recap.length ? recap.map(line => <p key={line} className="mt-2">{line}</p>) : <p className="mt-2">No milestones recorded for this match.</p>}
+        </section>
+        {onRematch ? <button type="button" className="classic-btn classic-btn--green mt-3" onClick={onRematch}>Run It Back</button> : null}
+
+        {clearingReceipt ? (
+          <>
+            <section
+              className="account-panel-inset mt-3 rounded-lg p-3 text-left"
+              aria-label="Clearinghouse Receipt"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#8ed8d1]/20 pb-1.5">
+                <h3 className="font-display text-xs tracking-wider text-[#fbf9ee] uppercase">
+                  Clearinghouse Receipt
+                </h3>
+                <span className="font-mono text-[10px] font-semibold text-[#8ef06a]">
+                  {clearingReceipt.clearingMode === "friend_clearing" ? "Friend Clearing" : "Public Clearing"}
+                </span>
+              </div>
+
+              <dl className="mt-2 space-y-1.5 font-mono text-[11px] tabular-nums">
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-[#a9e9df]/80">Room Mode</dt>
+                  <dd className="font-semibold text-[#fbf9ee]">
+                    {clearingReceipt.clearingMode === "friend_clearing" ? "Friend Clearing" : "Public Clearing"} (
+                    {clearingReceipt.clearingFeePercent}% Fee)
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-[#a9e9df]/80">Total Escrowed Pot</dt>
+                  <dd className="font-semibold text-[#fbf9ee]">{clearingReceipt.totalEscrowedPotUsd}</dd>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-[#a9e9df]/80">Clearing Fee ({clearingReceipt.clearingFeePercent}%)</dt>
+                  <dd className="text-[#d9f3ec]">{clearingReceipt.clearingFeeUsd}</dd>
+                </div>
+              </dl>
+
+              {clearingReceipt.outcomeStatus === "voided-early-forfeit" ? (
+                <p className="mt-2 rounded border border-[#ffb4a8]/35 bg-[#1b0c0c]/60 px-2.5 py-2 text-[11px] leading-snug text-[#ffb4a8]">
+                  Match ended before the Minimum Round Floor ({clearingReceipt.completedRounds}/
+                  {clearingReceipt.requiredRounds} full rounds). Zero basket_entitlements minted —{" "}
+                  {clearingReceipt.refundQueuedCount} SPL deposit refund(s) queued.
+                </p>
+              ) : (
+                <div className="mt-2 border-t border-[#8ed8d1]/20 pt-2">
+                  <div className="flex items-center justify-between gap-2 font-mono text-[11px] tabular-nums">
+                    <span className="text-[#a9e9df]/80">Net SPL basket_entitlements</span>
+                    <strong className="text-[#8ef06a]">{clearingReceipt.netDistributableUsd}</strong>
+                  </div>
+                  {shownEntitlements.length > 0 ? (
+                    <ul className="mt-1 space-y-0.5 font-mono text-[11px] text-[#fbf9ee] tabular-nums">
+                      {shownEntitlements.map((entry, idx) => (
+                        <li key={`${entry.symbol}-${idx}`} className="flex items-center justify-between gap-2">
+                          <span>
+                            {clearingReceipt.userEntitlements.length > 0 ? "Your credit" : "Winner allocation"} ·{" "}
+                            {entry.symbol}
+                          </span>
+                          <span className="font-semibold text-[#8ef06a]">
+                            {entry.quantity} {entry.symbol} ({entry.referenceUsd})
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                  <p className="mt-1 font-mono text-[10px] text-[#a9e9df]/85">
+                    {clearingReceipt.outcomeStatus === "credited"
+                      ? "Status: Credited to basket_entitlements"
+                      : "Status: Frozen in settlement plan — awaiting verifier credit"}
+                  </p>
+                </div>
+              )}
+            </section>
+
+            {clearingReceipt.centralBankStatement ? (() => {
+              const cb = clearingReceipt.centralBankStatement;
+              return (
+                <section
+                  className="account-panel-inset mt-2.5 rounded-lg p-3 text-left"
+                  aria-label="Central Bank Statement"
+                  data-testid="central-bank-statement"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#8ed8d1]/20 pb-1.5">
+                    <h3 className="font-display text-xs tracking-wider text-[#fbf9ee] uppercase">
+                      Central Bank Statement
+                    </h3>
+                    <span className="font-mono text-[10px] font-semibold text-[#a9e9df]">
+                      Two-Way Netting
+                    </span>
+                  </div>
+
+                  <dl className="mt-2 space-y-1.5 font-mono text-[11px] tabular-nums">
+                    <div className="flex items-center justify-between gap-2">
+                      <dt className="text-[#a9e9df]/80">Room Exchange Rate</dt>
+                      <dd className="font-semibold text-[#fbf9ee]">
+                        {cb.startingUnits.toLocaleString()} MM = {cb.exchangeRateTokens}
+                      </dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <dt className="text-[#a9e9df]/80">Escrowed Pot</dt>
+                      <dd className="font-semibold text-[#fbf9ee]">{cb.escrowedPotDisplay}</dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <dt className="text-[#a9e9df]/80">Final Board Net Worth</dt>
+                      <dd className="font-semibold text-[#8ef06a]">
+                        {cb.finalBoardNetWorthDisplay} ({money(cb.finalBoardUnits)} MM)
+                      </dd>
+                    </div>
+                  </dl>
+
+                  {cb.outcome === "players_beat_bank" ? (
+                    <>
+                      <div className="cb-outcome-stamp cb-outcome-stamp--emerald" data-testid="central-bank-outcome-stamp">
+                        PLAYERS BEAT THE BANK (+{cb.deltaDisplay} Top-Up)
+                      </div>
+                      {cb.solvencyCapApplied ? (
+                        <p className="mt-1.5 text-center font-mono text-[10px] text-[#ffe66a]">
+                          {cb.maxMatchTopupPercent}% per-match solvency cap applied
+                        </p>
+                      ) : null}
+                    </>
+                  ) : cb.outcome === "bank_collected" ? (
+                    <div className="cb-outcome-stamp cb-outcome-stamp--gold" data-testid="central-bank-outcome-stamp">
+                      THE BANK COLLECTED (+{cb.deltaDisplay} Surplus to Rights Holders)
+                    </div>
+                  ) : cb.outcome === "stalling_fallback" ? (
+                    <div className="cb-outcome-stamp cb-outcome-stamp--muted" data-testid="central-bank-outcome-stamp">
+                      ACTIVE-BOARD UNMET — 0 TOP-UP (ESCROWED POT ONLY)
+                    </div>
+                  ) : (
+                    <div className="cb-outcome-stamp cb-outcome-stamp--even" data-testid="central-bank-outcome-stamp">
+                      EVEN SETTLEMENT — 0 BANK NETTING DELTA
+                    </div>
+                  )}
+                </section>
+              );
+            })() : null}
+          </>
+        ) : null}
+
         <button type="button" className="classic-btn" style={{ marginTop: 14, minWidth: 130 }} onClick={onQuit}>
           OK
         </button>
@@ -195,7 +371,11 @@ export function Table({
   pot,
   demoStake,
   wagerEntryUsd,
+  hasExchangeJailCard,
+  clearingReceipt,
   hotseat,
+  spectator = false,
+  onRematch,
 }: {
   onQuit: () => void;
   payouts?: Payout[];
@@ -205,8 +385,12 @@ export function Table({
   demoStake?: number;
   /** Display-only USD entry, never converted into engine cash or practice GC. */
   wagerEntryUsd?: string;
+  hasExchangeJailCard?: boolean;
+  clearingReceipt?: ClearingReceiptView | null;
   /** More than one human on this device. */
   hotseat?: boolean;
+  spectator?: boolean;
+  onRematch?: (() => void) | null;
 }) {
   const state = useSession((s) => s.state);
   const selfId = useSession((s) => s.selfId);
@@ -223,7 +407,11 @@ export function Table({
   const tickRemote = useSession((s) => s.tickRemote);
   const [menu, setMenu] = useState(false);
   const [confirmForfeit, setConfirmForfeit] = useState(false);
+  const [confirmExchangeJailCard, setConfirmExchangeJailCard] = useState(false);
+  const [exchangeJailToast, setExchangeJailToast] = useState<string | null>(null);
+  const burnPendingRef = useRef(false);
   const [sheet, setSheet] = useState<null | "build" | "sell" | "mortgage" | "unmortgage" | "trade" | "holdings">(null);
+  const [tradeDeed, setTradeDeed] = useState<number | undefined>();
   const [shaking, setShaking] = useState(false);
   const [phoneLog, setPhoneLog] = useState(false);
   const [inspecting, setInspecting] = useState<number | null>(null);
@@ -266,7 +454,7 @@ export function Table({
   }, [state?.seq, setAnimating, setDisplayed]);
 
   useEffect(() => {
-    if (!state || state.phase === "game_over" || animating) return;
+    if (spectator || !state || state.phase === "game_over" || animating) return;
     const job = botAction(state);
     if (!job) return;
     botTimer.current = window.setTimeout(() => {
@@ -280,16 +468,16 @@ export function Table({
     return () => {
       if (botTimer.current) window.clearTimeout(botTimer.current);
     };
-  }, [state, dispatch, animating, transport, tickRemote]);
+  }, [state, dispatch, animating, transport, tickRemote, spectator]);
 
   useEffect(() => {
-    if (!state?.turnDeadline || state.phase === "game_over" || animating || pending) return;
+    if (spectator || !state?.turnDeadline || state.phase === "game_over" || animating || pending) return;
     const wait = state.turnDeadline - Date.now() + 1200;
     const t = window.setTimeout(() => {
       dispatch({ type: "shot_clock" });
     }, Math.max(0, wait));
     return () => window.clearTimeout(t);
-  }, [state?.turnDeadline, state?.seq, state?.phase, animating, pending, dispatch]);
+  }, [state?.turnDeadline, state?.seq, state?.phase, animating, pending, dispatch, spectator]);
 
   // Cues follow the reducer revision, so bots, remote seats and hotseat all sound alike.
   const cues = useRef({ seq: -1, dice: "", card: "", debt: "", winner: "", jailed: [] as string[] });
@@ -335,6 +523,7 @@ export function Table({
   const legal = legalActions(state, acting);
   const busy = pending || animating || shaking;
   function send(action: Parameters<typeof dispatch>[0]) {
+    if (spectator) return;
     dispatch(action, acting);
   }
   function inspectSpace(id: number) {
@@ -363,8 +552,42 @@ export function Table({
   const canAuction = !busy && legal.some((a) => a.type === "decline_buy");
   const jailPay = legal.some((a) => a.type === "jail_pay");
   const jailCard = legal.some((a) => a.type === "jail_use_card");
+  const canBurnExchangeJailCard = Boolean(
+    wagerEntryUsd &&
+      hasExchangeJailCard &&
+      !busy &&
+      state.phase === "jail_turn" &&
+      currentPlayer(state).id === acting &&
+      currentPlayer(state).inJail &&
+      !currentPlayer(state).isBot,
+  );
   const winner = (state.winnerId ? state.players.find((p) => p.id === state.winnerId) : null) ?? null;
   const jackpot = state.houseRules.freeParkingJackpot;
+
+  useEffect(() => {
+    if (confirmExchangeJailCard && !canBurnExchangeJailCard) {
+      setConfirmExchangeJailCard(false);
+    }
+  }, [confirmExchangeJailCard, canBurnExchangeJailCard]);
+
+  useEffect(() => {
+    if (!burnPendingRef.current) return;
+    if (lastError) {
+      burnPendingRef.current = false;
+      return;
+    }
+    const me = state.players.find((p) => p.id === acting);
+    if (me && !me.inJail && state.phase === "awaiting_roll") {
+      burnPendingRef.current = false;
+      setExchangeJailToast("Get Out of Jail Free Card Burned — You're Free!");
+    }
+  }, [state, lastError, acting]);
+
+  useEffect(() => {
+    if (!exchangeJailToast) return;
+    const timer = window.setTimeout(() => setExchangeJailToast(null), 4500);
+    return () => window.clearTimeout(timer);
+  }, [exchangeJailToast]);
 
   function roll() {
     if (busy || !legal.some((a) => a.type === "roll" || a.type === "jail_roll")) return;
@@ -386,6 +609,7 @@ export function Table({
   }
 
   function renamePlayer(id: string, name: string) {
+    if (spectator) return;
     if (id !== selfId && id !== acting) return;
     const next = name.trim().slice(0, 18);
     if (next) dispatch({ type: "rename", name: next }, id);
@@ -401,15 +625,22 @@ export function Table({
   const showBuy = state.phase === "awaiting_buy" && turnIsMine;
 
 
+  const isClearingRoom = Boolean(wagerEntryUsd);
   let stage: ReactNode = null;
   if (state.phase === "game_over") {
-    stage = <GameOverStage state={state} winner={winner} onQuit={onQuit} />;
-  } else if (sheet === "holdings" && !(turnIsMine && (canRoll || canEnd))) {
+    stage = <GameOverStage state={state} winner={winner} onQuit={onQuit} clearingReceipt={clearingReceipt} onRematch={spectator ? undefined : onRematch !== undefined ? onRematch : !transport ? () => {
+      const next = practiceRematch(state, Date.now(), crypto.getRandomValues(new Uint32Array(1))[0]!);
+      useSession.getState().hydrate(next, selfId);
+      saveGame(next);
+    } : undefined} />;
+  } else if (sheet === "holdings") {
     stage = (
       <div className="classic-stage-window classic-stage-window--sheet classic-stage-window--holdings">
         <HoldingsSheet
           state={state}
           playerId={acting}
+          canTrade={canTrade && !busy}
+          onTrade={spectator ? undefined : id => { setTradeDeed(id); setSheet("trade"); }}
           onPick={(id) => {
             inspectSpace(id);
             setSheet(null);
@@ -461,20 +692,36 @@ export function Table({
       </div>
     );
   } else if (state.trade && state.trade.toId === acting) {
+    const incomingFairness = isClearingRoom ? evaluateTradeFairness(state, state.trade) : null;
     stage = (
       <div className="classic-stage-window">
         <h2 className="classic-stage-title">Trade Offer</h2>
-        <div style={{ padding: "0 18px 18px", textAlign: "center" }}>
+        <div style={{ padding: "0 18px 18px", textAlign: "center", overflowY: "auto", maxHeight: "100%" }}>
           <p style={{ fontSize: 13 }}>
             {state.players.find((p) => p.id === state.trade!.fromId)?.name} offered a deal.
           </p>
           <p className="mt-2 text-sm">You receive {money(state.trade.offerCash)}, {state.trade.offerProps.map((id) => SPACES[id]!.name).join(", ") || "no deeds"}, {state.trade.offerJailCards ?? 0} jail-free cards.</p>
           <p className="mt-1 text-sm">You give {money(state.trade.requestCash)}, {state.trade.requestProps.map((id) => SPACES[id]!.name).join(", ") || "no deeds"}, {state.trade.requestJailCards ?? 0} jail-free cards.</p>
+          {incomingFairness ? (
+            <div className="mt-3">
+              {!incomingFairness.fair ? <p role="alert">This offer exceeds the funded room’s trade limits.</p> : null}
+            </div>
+          ) : null}
           <div style={{ marginTop: 14, display: "flex", gap: 8, justifyContent: "center" }}>
-            <button type="button" className="classic-btn classic-btn--green" disabled={busy} onClick={() => send({ type: "respond_trade", accept: true })}>
+            <button
+              type="button"
+              className="classic-btn classic-btn--green"
+              disabled={busy || Boolean(incomingFairness && !incomingFairness.fair)}
+              onClick={() => send({ type: "respond_trade", accept: true })}
+            >
               Accept
             </button>
-            <button type="button" className="classic-btn" disabled={busy} onClick={() => send({ type: "respond_trade", accept: false })}>
+            <button
+              type="button"
+              className={`classic-btn ${incomingFairness && !incomingFairness.fair ? "classic-btn--red" : ""}`}
+              disabled={busy}
+              onClick={() => send({ type: "respond_trade", accept: false })}
+            >
               Decline
             </button>
           </div>
@@ -527,6 +774,8 @@ export function Table({
           state={state}
           selfId={acting}
           embedded
+          clearingRoom={isClearingRoom}
+          initialDeed={tradeDeed}
           onPropose={(payload) => {
             send({ type: "propose_trade", ...payload });
             setSheet(null);
@@ -588,6 +837,8 @@ export function Table({
         onEnd={endTurn}
         onJailPay={() => send({ type: "jail_pay" })}
         onJailCard={() => send({ type: "jail_use_card" })}
+        canBurnExchangeJailCard={canBurnExchangeJailCard}
+        onBurnExchangeJailCard={() => setConfirmExchangeJailCard(true)}
       />
     );
   }
@@ -640,9 +891,11 @@ export function Table({
           onEnd={endTurn}
           onJailPay={() => send({ type: "jail_pay" })}
           onJailCard={() => send({ type: "jail_use_card" })}
+          canBurnExchangeJailCard={canBurnExchangeJailCard}
+          onBurnExchangeJailCard={() => setConfirmExchangeJailCard(true)}
           onBuild={() => openPropertySheet("build")}
           onMortgage={() => setSheet("mortgage")}
-          onTrade={() => setSheet("trade")}
+          onTrade={() => { setTradeDeed(undefined); setSheet("trade"); }}
           onHoldings={() => setSheet("holdings")}
           onRename={renamePlayer}
         />
@@ -693,9 +946,11 @@ export function Table({
           onEnd={endTurn}
           onJailPay={() => send({ type: "jail_pay" })}
           onJailCard={() => send({ type: "jail_use_card" })}
+          canBurnExchangeJailCard={canBurnExchangeJailCard}
+          onBurnExchangeJailCard={() => setConfirmExchangeJailCard(true)}
           onBuild={() => openPropertySheet("build")}
           onMortgage={() => setSheet("mortgage")}
-          onTrade={() => setSheet("trade")}
+          onTrade={() => { setTradeDeed(undefined); setSheet("trade"); }}
           onHoldings={() => setSheet("holdings")}
           onRename={renamePlayer}
         />
@@ -725,15 +980,86 @@ export function Table({
         onSell={() => openPropertySheet("sell")}
         onMortgage={() => setSheet("mortgage")}
         onUnmortgage={() => setSheet("unmortgage")}
-        onTrade={() => setSheet("trade")}
+        onTrade={() => { setTradeDeed(undefined); setSheet("trade"); }}
         onHoldings={() => setSheet("holdings")}
         onRoll={roll}
         onEnd={endTurn}
         onJailPay={() => send({ type: "jail_pay" })}
         onJailCard={() => send({ type: "jail_use_card" })}
+        canBurnExchangeJailCard={canBurnExchangeJailCard}
+        onBurnExchangeJailCard={() => setConfirmExchangeJailCard(true)}
       />
 
+      {exchangeJailToast ? (
+        <div
+          className="classic-toast classic-toast--enamel"
+          role="status"
+          data-testid="exchange-jail-burn-toast"
+        >
+          {exchangeJailToast}
+        </div>
+      ) : null}
       {lastError && <div className="classic-toast">{lastError}</div>}
+
+      <Dialog.Root open={confirmExchangeJailCard} onOpenChange={setConfirmExchangeJailCard}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="classic-dialog-overlay" />
+          <Dialog.Content
+            className="classic-dialog-content classic-panel max-w-md p-5 sm:p-6"
+            data-testid="exchange-jail-confirm-dialog"
+          >
+            <Dialog.Title className="font-[family-name:var(--font-display)] text-xl font-bold tracking-[0.04em] uppercase text-[#d9f3ec]">
+              Burn Exchange Jail Card
+            </Dialog.Title>
+            <Dialog.Description className="mt-1 text-xs text-[#a9e9df]">
+              Redeem your Boardwalk Exchange card for an instant $0 bail escape.
+            </Dialog.Description>
+
+            <div className="classic-exchange-jail-card mt-4">
+              <div className="classic-exchange-jail-card-head">
+                <p className="text-[9px] font-black tracking-[0.2em] uppercase opacity-95">
+                  Chance Collectible
+                </p>
+                <p className="mt-0.5 font-[family-name:var(--font-display)] text-lg font-bold tracking-[0.05em] uppercase">
+                  Get Out of Jail Free
+                </p>
+              </div>
+              <div className="classic-exchange-jail-card-body space-y-2">
+                <span className="classic-exchange-jail-stamp">BURN ON USE • MAX 10 SUPPLY</span>
+                <p className="text-xs font-semibold leading-relaxed text-[#13231b]">
+                  Valid once in a live funded clearing room. Escapes Jail with zero $50 MM bail fine.
+                </p>
+              </div>
+            </div>
+
+            <div className="sunken-recess mt-4 rounded-lg border border-[#ffe66a]/40 p-3 text-xs leading-relaxed text-[#ffe66a]">
+              This card will be permanently burned (1 of 10 global supply) to release you immediately.
+            </div>
+
+            <div className="mt-4 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                className="classic-btn"
+                onClick={() => setConfirmExchangeJailCard(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                className="classic-btn classic-btn--gold-orange"
+                onClick={() => {
+                  burnPendingRef.current = true;
+                  setConfirmExchangeJailCard(false);
+                  send({ type: "use_exchange_jail_card" });
+                }}
+              >
+                Confirm &amp; Burn Card
+              </button>
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
 
       {menu && (
         <Overlay title="House Rules" onClose={() => { setMenu(false); setConfirmForfeit(false); }}>

@@ -1,0 +1,373 @@
+.boardwalk-exchange {
+  width: min(100%, 1120px);
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+}
+
+.boardwalk-exchange *,
+.boardwalk-exchange *::before,
+.boardwalk-exchange *::after {
+  box-sizing: border-box;
+}
+
+.boardwalk-exchange .classic-page-head,
+.boardwalk-exchange .classic-page-head h1,
+.boardwalk-exchange .classic-page-head p {
+  color: #13231b;
+}
+
+.boardwalk-exchange .classic-panel,
+.boardwalk-exchange .classic-stage {
+  color: #d9f3ec;
+}
+
+/* Top Ticker Strip (.sunken-recess housing live Guide Prices & 10-cap badge) */
+.bx-ticker-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 9px;
+}
+
+.bx-ticker-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  border: 1px solid rgba(142, 216, 209, 0.25);
+  background: rgba(8, 46, 44, 0.85);
+  color: #d9f3ec;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, transform 140ms ease;
+}
+
+.bx-ticker-item:hover {
+  border-color: #8ed8d1;
+  background: rgba(17, 79, 75, 0.9);
+  transform: translateY(-1px);
+}
+
+.bx-ticker-item--active {
+  border-color: #ffe66a;
+  background: rgba(24, 96, 89, 0.96);
+  box-shadow: inset 0 1px 0 rgba(255, 230, 106, 0.35), 0 0 0 1px rgba(255, 230, 106, 0.45);
+}
+
+.bx-circulation-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1.5px solid #e58325;
+  background: linear-gradient(180deg, #2d1b07 0%, #1b0f03 100%);
+  color: #ffe66a;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  box-shadow: inset 0 1px 0 rgba(255, 230, 106, 0.24);
+}
+
+/* 4-Card Asset Showcase Cards */
+.bx-asset-trigger {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+  background: transparent;
+  transition: transform 150ms ease, box-shadow 150ms ease;
+}
+
+.bx-asset-trigger:hover {
+  transform: translateY(-2px);
+}
+
+.bx-card-selected {
+  box-shadow:
+    0 0 0 2px #ffe66a,
+    0 12px 24px rgba(4, 24, 22, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95) !important;
+}
+
+/* Classic Monopoly Title Deed Cards (Bank Rights) */
+.bx-deed-card {
+  border-radius: 10px;
+  border: 2px solid #13231b;
+  background: linear-gradient(180deg, #fffdf4 0%, #f2efdc 62%, #e3edd9 100%);
+  color: #13231b;
+  box-shadow:
+    0 10px 20px rgba(4, 24, 22, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+.bx-deed-inner {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  width: 100%;
+  margin: 6px;
+  border-radius: 7px;
+  border: 1.5px solid rgba(19, 35, 27, 0.58);
+  overflow: hidden;
+  background: rgba(255, 253, 246, 0.58);
+}
+
+.bx-deed-header {
+  padding: 11px 12px 10px;
+  border-bottom: 2px solid #13231b;
+  text-align: center;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.48);
+}
+
+.bx-deed-header--apex {
+  background: linear-gradient(180deg, #f1d452 0%, #c8a400 58%, #9c7e00 100%);
+  color: #13231b;
+}
+
+.bx-deed-header--executive {
+  background: linear-gradient(180deg, #324a74 0%, #20304c 58%, #152036 100%);
+  color: #fbf9ee;
+}
+
+.bx-deed-header--department {
+  background: linear-gradient(180deg, #27887f 0%, #1d6a63 58%, #134a45 100%);
+  color: #fbf9ee;
+}
+
+/* Classic Bright Orange / Cream Monopoly Chance Card (Get Out of Jail Free) */
+.bx-chance-card {
+  border-radius: 10px;
+  border: 2px solid #13231b;
+  background: linear-gradient(180deg, #ffb443 0%, #f07c19 26%, #fff8e6 26.5%, #f6e4bc 100%);
+  color: #13231b;
+  box-shadow:
+    0 10px 20px rgba(4, 24, 22, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.88);
+}
+
+.bx-chance-inner {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  width: 100%;
+  margin: 6px;
+  border-radius: 7px;
+  border: 1.5px solid #8d3906;
+  overflow: hidden;
+  background: linear-gradient(180deg, #fff9ea 0%, #f7e7c2 100%);
+}
+
+.bx-chance-header {
+  padding: 11px 12px 10px;
+  border-bottom: 2px solid #13231b;
+  text-align: center;
+  background: linear-gradient(180deg, #f9912d 0%, #e56a12 60%, #b84b06 100%);
+  color: #fbf9ee;
+  box-shadow: inset 0 1px 0 rgba(255, 240, 210, 0.55);
+}
+
+.bx-enamel-stamp {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 8px;
+  border-radius: 5px;
+  border: 1.5px solid #9b2218;
+  background: linear-gradient(180deg, #fff3e8 0%, #ffe2cb 100%);
+  color: #8f1a10;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 1px 2px rgba(19, 35, 27, 0.2);
+}
+
+.bx-card-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 11px 12px 12px;
+  color: #13231b;
+}
+
+.bx-card-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 0;
+  border-bottom: 1px dashed rgba(19, 35, 27, 0.24);
+  font-size: 11.5px;
+}
+
+.bx-card-row:last-child {
+  border-bottom: none;
+}
+
+.bx-paper-well {
+  border-radius: 7px;
+  border: 1px solid rgba(19, 35, 27, 0.24);
+  background: rgba(235, 242, 224, 0.78);
+  padding: 7px 9px;
+  color: #13231b;
+}
+
+/* Order Slip Controls */
+.bx-slip-input {
+  width: 100%;
+  border-radius: 7px;
+  border: 1.5px solid #1e6f68;
+  background: #062220;
+  color: #d9f3ec;
+  padding: 9px 12px;
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 700;
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.55);
+}
+
+.bx-slip-input:focus {
+  outline: none;
+  border-color: #ffe66a;
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.55), 0 0 0 2px rgba(255, 230, 106, 0.28);
+}
+
+.bx-slip-preset-btn {
+  border-radius: 6px;
+  border: 1px solid #2b7b73;
+  background: linear-gradient(180deg, #195f59 0%, #0d3c39 100%);
+  color: #d9f3ec;
+  padding: 5px 9px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(195, 246, 240, 0.2);
+}
+
+.bx-slip-preset-btn:hover:not(:disabled) {
+  border-color: #8ed8d1;
+  background: linear-gradient(180deg, #217971 0%, #124c48 100%);
+}
+
+.bx-slip-preset-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.bx-bevel-btn {
+  border-radius: 6px;
+  border: 1.5px solid #0c2b28;
+  background: linear-gradient(180deg, #2b8077 0%, #195b54 55%, #11413c 100%);
+  color: #d9f3ec;
+  padding: 6px 10px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  box-shadow:
+    inset 0 1px 0 rgba(217, 243, 236, 0.38),
+    inset 0 -1px 0 rgba(4, 20, 18, 0.55),
+    0 2px 4px rgba(4, 18, 17, 0.4);
+  transition: filter 120ms ease, transform 120ms ease;
+}
+
+.bx-bevel-btn:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+
+.bx-bevel-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.bx-bevel-btn:focus-visible {
+  outline: 2px solid #ffe66a;
+  outline-offset: 2px;
+}
+
+/* Order Fill Progress Bar */
+.bx-fill-track {
+  position: relative;
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: #06211f;
+  border: 1.5px solid #041816;
+  box-shadow:
+    inset 0 2px 4px rgba(0, 0, 0, 0.72),
+    0 1px 0 rgba(195, 246, 240, 0.18);
+}
+
+.bx-fill-bar {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #c9fcb4 0%, #7ee95b 52%, #358b22 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65);
+  transition: width 220ms ease;
+}
+
+.bx-fill-bar--sell {
+  background: linear-gradient(180deg, #fff1a6 0%, #e7bf2a 55%, #a88205 100%);
+}
+
+/* Tabletop Ledger Rows inside .account-panel-inset */
+.bx-ledger-table {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bx-ledger-row {
+  border-bottom: 1px dashed rgba(142, 216, 209, 0.22);
+  padding-bottom: 8px;
+}
+
+.bx-ledger-row:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.bx-tooltip-wrap {
+  position: relative;
+  display: block;
+  width: 100%;
+}
+
+.bx-tooltip {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 8px);
+  transform: translateX(-50%) translateY(4px);
+  width: min(290px, 84vw);
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: 1.5px solid #8ed8d1;
+  background: #082e2c;
+  color: #d9f3ec;
+  font-size: 11px;
+  line-height: 1.4;
+  text-align: left;
+  box-shadow: 0 8px 18px rgba(4, 18, 17, 0.65);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms ease, transform 140ms ease;
+  z-index: 30;
+}
+
+.bx-tooltip-wrap:hover .bx-tooltip,
+.bx-tooltip-wrap:focus-within .bx-tooltip {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}

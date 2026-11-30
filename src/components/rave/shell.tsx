@@ -53,6 +53,9 @@ export function Shell({
             <Link to="/economy" className="classic-topbar-link">
               Economy
             </Link>
+            <Link to="/exchange" className="classic-topbar-link">
+              Exchange
+            </Link>
             {user ? (
               <Link to="/wallet" className="classic-topbar-link">
                 Wallet

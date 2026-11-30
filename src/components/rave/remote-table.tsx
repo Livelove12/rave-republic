@@ -2,11 +2,13 @@ import { Table } from "@/components/game/table.tsx";
 import { useSession } from "@/lib/game/session.ts";
 import { matchRequestSchema, playActionSchema } from "@/lib/game/action-validation.ts";
 import type { Action } from "@/lib/game/types.ts";
-import { getMatch, playAction, tickBots } from "@/lib/rave/api.ts";
+import { createRematchRoom, getMatch, playAction, tickBots } from "@/lib/rave/api.ts";
+import { useNavigate } from "@tanstack/react-router";
 import type { Payout } from "@/lib/rave/settlement.ts";
 import { useEffect, useRef, useState } from "react";
 import type { MatchView } from "@/lib/rave/types.ts";
 import { GameWallet } from "./game-wallet.tsx";
+import { BankBackingSeal } from "@/components/game/bank-backing-seal.tsx";
 
 export function RemoteTable({
   roomId,
@@ -28,8 +30,14 @@ export function RemoteTable({
   const [reconnecting, setReconnecting] = useState(false);
   const [wagerEntry, setWagerEntry] = useState<string | null>(null);
   const [gameWallet, setGameWallet] = useState<MatchView["gameWallet"]>(null);
+  const [clearingReceipt, setClearingReceipt] = useState<MatchView["clearingReceipt"]>(null);
+  const [hasExchangeJailCard, setHasExchangeJailCard] = useState(false);
+  const [rematchError, setRematchError] = useState<string | null>(null);
   const ready = useRef(false);
   const revision = useRef(0);
+  const matchId = useRef<string | null>(null);
+  const rematchBusy = useRef(false);
+  const nav = useNavigate();
 
   useEffect(() => {
     let cancelled = false;
@@ -37,6 +45,8 @@ export function RemoteTable({
     revision.current = 0;
     setGameWallet(null);
     setWagerEntry(null);
+    setClearingReceipt(null);
+    setHasExchangeJailCard(false);
     // Persist the ID AND original revision before sending. A lost response must
     // retry the identical request, not roll again under a fresh action ID.
     const send = async (kind: "play" | "tick", action?: Action) => {
@@ -63,11 +73,19 @@ export function RemoteTable({
         if (!cancelled && fresh.ok && fresh.match.actionRevision >= revision.current) {
           revision.current = fresh.match.actionRevision;
           setGameWallet(fresh.match.gameWallet);
+          if (fresh.match.clearingReceipt !== undefined) setClearingReceipt(fresh.match.clearingReceipt);
+          if (typeof fresh.match.hasExchangeJailCard === "boolean") {
+            setHasExchangeJailCard(fresh.match.hasExchangeJailCard);
+          }
           hydrate(fresh.match.state, selfId);
         }
         throw new Error(res.error);
       }
       if (res.payouts) setPayouts(res.payouts);
+      if ("clearingReceipt" in res && res.clearingReceipt !== undefined) setClearingReceipt(res.clearingReceipt);
+      if ("hasExchangeJailCard" in res && typeof res.hasExchangeJailCard === "boolean") {
+        setHasExchangeJailCard(res.hasExchangeJailCard);
+      }
       setHouseCut(res.house);
       setPot(res.pot);
       // A recovered receipt can be older than a state already seen by polling.
@@ -78,6 +96,10 @@ export function RemoteTable({
         if (fresh.match.actionRevision < revision.current) return useSession.getState().state!;
         revision.current = fresh.match.actionRevision;
         setGameWallet(fresh.match.gameWallet);
+        if (fresh.match.clearingReceipt !== undefined) setClearingReceipt(fresh.match.clearingReceipt);
+        if (typeof fresh.match.hasExchangeJailCard === "boolean") {
+          setHasExchangeJailCard(fresh.match.hasExchangeJailCard);
+        }
         return fresh.match.state;
       }
       revision.current = res.actionRevision;
@@ -111,8 +133,11 @@ export function RemoteTable({
       }
       if (res.match.actionRevision < revision.current) return;
       revision.current = res.match.actionRevision;
+      matchId.current = res.match.id;
       setWagerEntry(res.match.room.wager?.entryUsd ?? null);
       setGameWallet(res.match.gameWallet);
+      if (res.match.clearingReceipt !== undefined) setClearingReceipt(res.match.clearingReceipt);
+      setHasExchangeJailCard(Boolean(res.match.hasExchangeJailCard));
       hydrate(res.match.state, selfId);
       if (res.match.payouts) setPayouts(res.match.payouts);
       if (typeof res.match.house === "number") setHouseCut(res.match.house);
@@ -132,7 +157,12 @@ export function RemoteTable({
         if (res.match.actionRevision < revision.current) return;
         if (res.match.actionRevision !== revision.current || res.match.state.seq !== cur.state?.seq) hydrate(res.match.state, selfId);
         revision.current = res.match.actionRevision;
+        matchId.current = res.match.id;
         setGameWallet(res.match.gameWallet);
+        if (res.match.clearingReceipt !== undefined) setClearingReceipt(res.match.clearingReceipt);
+        if (typeof res.match.hasExchangeJailCard === "boolean") {
+          setHasExchangeJailCard(res.match.hasExchangeJailCard);
+        }
         ready.current = true;
          setError(null);
          setReconnecting(false);
@@ -167,13 +197,47 @@ export function RemoteTable({
     return <div className="grid min-h-dvh place-items-center bg-felt text-sm text-muted">Dealing the table…</div>;
   }
 
+  async function startRematch() {
+    const id = matchId.current;
+    if (!id || rematchBusy.current) return;
+    rematchBusy.current = true;
+    setRematchError(null);
+    try {
+      const res = await createRematchRoom({ data: { matchId: id } });
+      if (!res.ok) {
+        setRematchError(res.error);
+        return;
+      }
+      quit();
+      await nav({ to: "/room/$code", params: { code: res.room.id } });
+    } catch (err) {
+      setRematchError(err instanceof Error ? err.message : "Could not create the rematch");
+    } finally {
+      rematchBusy.current = false;
+    }
+  }
+
   return (
     <>
       {reconnecting ? <p role="status">Reconnecting… showing the last confirmed match state.</p> : null}
-      {wagerEntry ? <p className="px-3 py-2 text-sm" role="status">Verified entry {wagerEntry} each · all players start with $1,500 virtual game money. Final token settlement requires independent escrow verification.</p> : null}
+      {wagerEntry ? (
+        <div className="classic-clearing-hud">
+          <p className="font-mono text-xs text-[#d9f3ec]" role="status">
+            Verified entry {wagerEntry} each · all players start with $1,500 virtual game money. Final token settlement requires independent escrow verification.
+          </p>
+          <BankBackingSeal state={state} />
+        </div>
+      ) : null}
       {gameWallet ? <GameWallet wallet={gameWallet} selfId={selfId} /> : null}
+      {rematchError ? (
+        <p role="alert" className="classic-clearing-hud font-mono text-xs text-[#ffb4a8]">
+          {rematchError}
+        </p>
+      ) : null}
       <Table
         wagerEntryUsd={wagerEntry ?? undefined}
+        hasExchangeJailCard={Boolean(wagerEntry && hasExchangeJailCard)}
+        clearingReceipt={clearingReceipt}
         payouts={payouts}
         houseCut={houseCut}
         pot={pot}
@@ -181,6 +245,7 @@ export function RemoteTable({
           quit();
           onQuit();
         }}
+        onRematch={wagerEntry ? null : startRematch}
       />
     </>
   );

@@ -24,6 +24,7 @@ export function CreateRoomStudio({
   defaultName,
   defaultToken,
   wagerEnabled,
+  friendClearingCap,
   submitting,
   submitError,
   submitSuccess,
@@ -33,6 +34,7 @@ export function CreateRoomStudio({
   defaultName: string;
   defaultToken: CreateRoomDraft["token"];
   wagerEnabled: boolean;
+  friendClearingCap?: { used: number; remaining: number; cap: number } | null;
   submitting: boolean;
   submitError: string | null;
   submitSuccess: string | null;
@@ -50,6 +52,7 @@ export function CreateRoomStudio({
     useUsdEntry: false,
     usdEntry: "",
     wagerEnabled,
+    clearingMode: "public_clearing",
   }));
   const [touched, setTouched] = useState(false);
 
@@ -57,7 +60,11 @@ export function CreateRoomStudio({
     ...draft,
     mode: signedIn ? draft.mode : "demo",
     wagerEnabled: signedIn && wagerEnabled,
+    friendClearingRemaining: friendClearingCap?.remaining,
   };
+
+  const friendCapTotal = friendClearingCap?.cap ?? 5;
+  const remainingFriendSlots = friendClearingCap?.remaining ?? friendCapTotal;
 
   const validation = validateCreateRoomDraft(effectiveDraft);
   const summary = summarizeCreateRoomDraft(effectiveDraft);
@@ -351,33 +358,106 @@ export function CreateRoomStudio({
                 </div>
               ) : (
                 <>
-                  <div className="account-panel-inset flex flex-wrap items-center justify-between gap-3 rounded-lg px-3.5 py-3">
-                    <div>
-                      <p className="font-display text-sm tracking-wide text-[#fbf9ee] uppercase">
-                        {effectiveDraft.useUsdEntry ? "Fixed USD (SPL) entry" : `${TIERS[effectiveDraft.tier].label} open entry`}
-                      </p>
-                      <p className="mt-0.5 text-xs text-[#a9e9df]/85">
-                        {effectiveDraft.useUsdEntry
-                          ? "Seated players verify exact USDC, USDT, or WL token entry before start."
-                          : TIERS[effectiveDraft.tier].blurb}
-                      </p>
-                    </div>
-                    {effectiveDraft.wagerEnabled ? (
+                  <div>
+                    <p className="account-label text-[10px]">Room clearing mode</p>
+                    <div className="lobby-chip-group mt-2" role="group" aria-label="Room clearing mode">
                       <button
                         type="button"
                         disabled={submitting}
+                        aria-pressed={!effectiveDraft.useUsdEntry}
                         onClick={() =>
                           setDraft((prev) => ({
                             ...prev,
-                            useUsdEntry: !prev.useUsdEntry,
-                            tier: !prev.useUsdEntry ? "street" : prev.tier,
+                            useUsdEntry: false,
                           }))
                         }
-                        className="classic-btn classic-btn--tiny"
+                        className={`lobby-chip ${!effectiveDraft.useUsdEntry ? "is-active" : ""}`}
                       >
-                        {effectiveDraft.useUsdEntry ? "Switch to free entry" : "Set USD entry"}
+                        Practice Mode (GC Only)
                       </button>
-                    ) : null}
+                      <button
+                        type="button"
+                        disabled={submitting || !effectiveDraft.wagerEnabled}
+                        aria-pressed={
+                          effectiveDraft.useUsdEntry &&
+                          (effectiveDraft.clearingMode ?? "public_clearing") === "public_clearing"
+                        }
+                        onClick={() =>
+                          setDraft((prev) => ({
+                            ...prev,
+                            useUsdEntry: true,
+                            clearingMode: "public_clearing",
+                            tier: "street",
+                          }))
+                        }
+                        className={`lobby-chip ${
+                          effectiveDraft.useUsdEntry &&
+                          (effectiveDraft.clearingMode ?? "public_clearing") === "public_clearing"
+                            ? "is-active"
+                            : ""
+                        }`}
+                      >
+                        Public Clearing (5% Fee)
+                      </button>
+                      <button
+                        type="button"
+                        disabled={submitting || !effectiveDraft.wagerEnabled}
+                        aria-pressed={effectiveDraft.useUsdEntry && effectiveDraft.clearingMode === "friend_clearing"}
+                        onClick={() =>
+                          setDraft((prev) => ({
+                            ...prev,
+                            useUsdEntry: true,
+                            clearingMode: "friend_clearing",
+                            tier: "street",
+                          }))
+                        }
+                        className={`lobby-chip ${
+                          effectiveDraft.useUsdEntry && effectiveDraft.clearingMode === "friend_clearing"
+                            ? "is-active"
+                            : ""
+                        }`}
+                      >
+                        Friend Clearing (9% Fee)
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="sunken-recess flex flex-wrap items-center justify-between gap-2 rounded-lg px-3.5 py-2.5">
+                    <span className="font-display text-xs tracking-wider text-[#d9f3ec] uppercase">
+                      Daily Friend-Clearing Slots
+                    </span>
+                    <span
+                      className={`font-mono text-xs font-semibold tabular-nums ${
+                        remainingFriendSlots > 0 ? "text-[#8ef06a]" : "text-[#ffb4a8]"
+                      }`}
+                    >
+                      {`Friend Clearing: ${remainingFriendSlots}/${friendCapTotal} left today`}
+                    </span>
+                  </div>
+
+                  {validation.errors.clearingMode ? (
+                    <p className="account-panel-inset rounded-lg px-3 py-2 text-xs text-[#ffb4a8]" role="alert">
+                      {validation.errors.clearingMode}
+                    </p>
+                  ) : null}
+
+                  <div className="account-panel-inset flex flex-wrap items-center justify-between gap-3 rounded-lg px-3.5 py-3">
+                    <div>
+                      <p className="font-display text-sm tracking-wide text-[#fbf9ee] uppercase">
+                        {effectiveDraft.useUsdEntry
+                          ? effectiveDraft.clearingMode === "friend_clearing"
+                            ? "Friend Clearing · 9% fee · Zero-sum SPL"
+                            : "Public Clearing · 5% fee · Zero-sum SPL"
+                          : `${TIERS[effectiveDraft.tier].label} open entry · Practice Mode`}
+                      </p>
+                      <p className="mt-0.5 text-xs text-[#a9e9df]/85">
+                        {effectiveDraft.useUsdEntry
+                          ? "Human-only zero-sum SPL escrow. Bots are strictly disabled."
+                          : effectiveDraft.wagerEnabled
+                            ? TIERS[effectiveDraft.tier].blurb
+                            : "Practice Mode uses GC only. SPL clearing requires escrow configuration."}
+                      </p>
+                    </div>
                   </div>
 
                   {effectiveDraft.wagerEnabled && effectiveDraft.useUsdEntry ? (
@@ -455,6 +535,10 @@ export function CreateRoomStudio({
               <div className="flex items-center justify-between gap-3 border-b border-[#8ed8d1]/15 pb-2.5">
                 <dt className="text-xs text-[#a9e9df]/80">Mode</dt>
                 <dd className="font-display tracking-wide text-[#fbf9ee] uppercase">{summary.modeLabel}</dd>
+              </div>
+              <div className="flex items-center justify-between gap-3 border-b border-[#8ed8d1]/15 pb-2.5">
+                <dt className="text-xs text-[#a9e9df]/80">Clearing</dt>
+                <dd className="font-mono text-xs font-semibold text-[#8ef06a]">{summary.clearingLabel}</dd>
               </div>
               <div className="flex items-center justify-between gap-3 border-b border-[#8ed8d1]/15 pb-2.5">
                 <dt className="text-xs text-[#a9e9df]/80">Host &amp; piece</dt>

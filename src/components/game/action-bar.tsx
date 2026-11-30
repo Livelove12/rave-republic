@@ -17,6 +17,8 @@ export function ActionBar({
   onEnd,
   onJailPay,
   onJailCard,
+  canBurnExchangeJailCard,
+  onBurnExchangeJailCard,
 }: {
   state: GameState;
   selfId: string;
@@ -31,6 +33,8 @@ export function ActionBar({
   onEnd: () => void;
   onJailPay: () => void;
   onJailCard: () => void;
+  canBurnExchangeJailCard?: boolean;
+  onBurnExchangeJailCard?: () => void;
 }) {
   const legal = legalActions(state, selfId);
   const canBuild = legal.some((a) => a.type === "build");
@@ -95,6 +99,15 @@ export function ActionBar({
             {inJail && jailCard ? (
               <button type="button" className="classic-btn classic-btn--chrome classic-btn--bar" onClick={onJailCard}>
                 <span>Use Card</span>
+              </button>
+            ) : null}
+            {inJail && canBurnExchangeJailCard && onBurnExchangeJailCard ? (
+              <button
+                type="button"
+                className="classic-btn classic-btn--chrome classic-btn--bar classic-btn--gold-orange"
+                onClick={onBurnExchangeJailCard}
+              >
+                <span>Burn Exchange Jail Card (Free Exit)</span>
               </button>
             ) : null}
           </>

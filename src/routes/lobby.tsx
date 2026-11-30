@@ -77,7 +77,6 @@ function LobbyPage() {
     <Shell username={wallet?.username}>
       <DedicatedLobby
         wallet={wallet}
-        onCreateDemo={() => setSetup(true)}
       />
     </Shell>
   );

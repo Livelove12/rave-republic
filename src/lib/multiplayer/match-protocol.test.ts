@@ -5,6 +5,8 @@ import { emptyLobby, reduce } from "../game/engine.ts";
 import type { Action, GameState, TokenId } from "../game/types.ts";
 import { standings } from "../game/match-insights.ts";
 import { applyPracticeRequest, isOlderSnapshot, type PracticeReceipts } from "./match-protocol.ts";
+import { spectatorState } from "./spectator-state.ts";
+import { practiceRematch } from "../game/rematch.ts";
 import { useSession } from "../game/session.ts";
 
 const NOW = 1_800_000_000_000;
@@ -15,6 +17,23 @@ function game() {
   }, { actorId: "a", now: NOW }).state;
 }
 const request = (g: GameState, action: Action) => ({ actionId: randomUUID(), expectedRevision: g.revision ?? 0, action });
+
+test("practice rematch resets holdings and rejects delayed moves from the previous game", () => {
+  const previous = game();
+  const delayed = request(previous, { type: "roll" });
+  previous.phase = "game_over";
+  previous.winnerId = "a";
+  previous.lots[1]!.ownerId = "a";
+  previous.players[1]!.bankrupt = true;
+  const next = practiceRematch(previous, NOW + 1000, 17);
+  assert.equal(next.phase, "awaiting_roll");
+  assert.equal(next.lots[1]!.ownerId, null);
+  assert.ok(next.players.every(p => !p.bankrupt && p.cash === 1500));
+  assert.deepEqual(next.players.map(p => p.id), previous.players.map(p => p.id));
+  assert.equal(next.revision, (previous.revision ?? 0) + 1);
+  assert.equal(applyPracticeRequest(next, "a", delayed, {}, NOW + 1001).ok, false);
+  assert.throws(() => practiceRematch(next, NOW + 2000, 18), /Finish/);
+});
 
 test("five simultaneous clients cannot overwrite a newer host state; reconnect converges all five", async () => {
   let host = game();
@@ -94,4 +113,16 @@ test("late responses after reconnection or leaving cannot regress or resurrect t
   useSession.getState().dispatch({ type: "roll" });
   useSession.getState().quit(); deliver(fresh); await Promise.resolve();
   assert.equal(useSession.getState().state, null);
+});
+test("spectator projection strips wallet addresses, rng and undealt cards without mutating the host state", () => {
+  const host = game();
+  host.chanceDeck = ["future-chance"];
+  host.chestDeck = ["future-chest"];
+  const view = spectatorState(host);
+  assert.ok(view.players.every(player => player.wallet === ""));
+  assert.equal(view.rng, 0);
+  assert.deepEqual(view.chanceDeck, []);
+  assert.deepEqual(view.chestDeck, []);
+  assert.ok(host.players.every(player => player.wallet !== ""));
+  assert.deepEqual(host.chanceDeck, ["future-chance"]);
 });

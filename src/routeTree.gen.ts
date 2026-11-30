@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as CreateRouteImport } from './routes/create'
 import { Route as EconomyRouteImport } from './routes/economy'
+import { Route as ExchangeRouteImport } from './routes/exchange'
 import { Route as HelpRouteImport } from './routes/help'
 import { Route as LobbyRouteImport } from './routes/lobby'
 import { Route as LoginRouteImport } from './routes/login'
@@ -24,11 +25,14 @@ import { Route as TermsRouteImport } from './routes/terms'
 import { Route as WalletRouteImport } from './routes/wallet'
 import { Route as ApiRoomsRouteImport } from './routes/api/rooms'
 import { Route as ApiRtcRouteImport } from './routes/api/rtc'
+import { Route as ApiWatchRouteImport } from './routes/api/watch'
 import { Route as DemoCodeRouteImport } from './routes/demo.$code'
 import { Route as PlayCodeRouteImport } from './routes/play.$code'
 import { Route as RoomCodeRouteImport } from './routes/room.$code'
+import { Route as WatchCodeRouteImport } from './routes/watch.$code'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiEconomyJobsRouteImport } from './routes/api/economy/jobs'
+import { Route as ApiWebhooksHeliusOutboundRouteImport } from './routes/api/webhooks/helius-outbound'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -43,6 +47,11 @@ const CreateRoute = CreateRouteImport.update({
 const EconomyRoute = EconomyRouteImport.update({
   id: '/economy',
   path: '/economy',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ExchangeRoute = ExchangeRouteImport.update({
+  id: '/exchange',
+  path: '/exchange',
   getParentRoute: () => rootRouteImport,
 } as any)
 const HelpRoute = HelpRouteImport.update({
@@ -105,6 +114,11 @@ const ApiRtcRoute = ApiRtcRouteImport.update({
   path: '/api/rtc',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiWatchRoute = ApiWatchRouteImport.update({
+  id: '/api/watch',
+  path: '/api/watch',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const DemoCodeRoute = DemoCodeRouteImport.update({
   id: '/demo/$code',
   path: '/demo/$code',
@@ -120,6 +134,11 @@ const RoomCodeRoute = RoomCodeRouteImport.update({
   path: '/room/$code',
   getParentRoute: () => rootRouteImport,
 } as any)
+const WatchCodeRoute = WatchCodeRouteImport.update({
+  id: '/watch/$code',
+  path: '/watch/$code',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   id: '/api/auth/$',
   path: '/api/auth/$',
@@ -130,11 +149,18 @@ const ApiEconomyJobsRoute = ApiEconomyJobsRouteImport.update({
   path: '/api/economy/jobs',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiWebhooksHeliusOutboundRoute =
+  ApiWebhooksHeliusOutboundRouteImport.update({
+    id: '/api/webhooks/helius-outbound',
+    path: '/api/webhooks/helius-outbound',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/create': typeof CreateRoute
   '/economy': typeof EconomyRoute
+  '/exchange': typeof ExchangeRoute
   '/help': typeof HelpRoute
   '/lobby': typeof LobbyRoute
   '/login': typeof LoginRoute
@@ -147,16 +173,20 @@ export interface FileRoutesByFullPath {
   '/wallet': typeof WalletRoute
   '/api/rooms': typeof ApiRoomsRoute
   '/api/rtc': typeof ApiRtcRoute
+  '/api/watch': typeof ApiWatchRoute
   '/demo/$code': typeof DemoCodeRoute
   '/play/$code': typeof PlayCodeRoute
   '/room/$code': typeof RoomCodeRoute
+  '/watch/$code': typeof WatchCodeRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/economy/jobs': typeof ApiEconomyJobsRoute
+  '/api/webhooks/helius-outbound': typeof ApiWebhooksHeliusOutboundRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/create': typeof CreateRoute
   '/economy': typeof EconomyRoute
+  '/exchange': typeof ExchangeRoute
   '/help': typeof HelpRoute
   '/lobby': typeof LobbyRoute
   '/login': typeof LoginRoute
@@ -169,17 +199,21 @@ export interface FileRoutesByTo {
   '/wallet': typeof WalletRoute
   '/api/rooms': typeof ApiRoomsRoute
   '/api/rtc': typeof ApiRtcRoute
+  '/api/watch': typeof ApiWatchRoute
   '/demo/$code': typeof DemoCodeRoute
   '/play/$code': typeof PlayCodeRoute
   '/room/$code': typeof RoomCodeRoute
+  '/watch/$code': typeof WatchCodeRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/economy/jobs': typeof ApiEconomyJobsRoute
+  '/api/webhooks/helius-outbound': typeof ApiWebhooksHeliusOutboundRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/create': typeof CreateRoute
   '/economy': typeof EconomyRoute
+  '/exchange': typeof ExchangeRoute
   '/help': typeof HelpRoute
   '/lobby': typeof LobbyRoute
   '/login': typeof LoginRoute
@@ -192,11 +226,14 @@ export interface FileRoutesById {
   '/wallet': typeof WalletRoute
   '/api/rooms': typeof ApiRoomsRoute
   '/api/rtc': typeof ApiRtcRoute
+  '/api/watch': typeof ApiWatchRoute
   '/demo/$code': typeof DemoCodeRoute
   '/play/$code': typeof PlayCodeRoute
   '/room/$code': typeof RoomCodeRoute
+  '/watch/$code': typeof WatchCodeRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/economy/jobs': typeof ApiEconomyJobsRoute
+  '/api/webhooks/helius-outbound': typeof ApiWebhooksHeliusOutboundRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -204,6 +241,7 @@ export interface FileRouteTypes {
     | '/'
     | '/create'
     | '/economy'
+    | '/exchange'
     | '/help'
     | '/lobby'
     | '/login'
@@ -216,16 +254,20 @@ export interface FileRouteTypes {
     | '/wallet'
     | '/api/rooms'
     | '/api/rtc'
+    | '/api/watch'
     | '/demo/$code'
     | '/play/$code'
     | '/room/$code'
+    | '/watch/$code'
     | '/api/auth/$'
     | '/api/economy/jobs'
+    | '/api/webhooks/helius-outbound'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/create'
     | '/economy'
+    | '/exchange'
     | '/help'
     | '/lobby'
     | '/login'
@@ -238,16 +280,20 @@ export interface FileRouteTypes {
     | '/wallet'
     | '/api/rooms'
     | '/api/rtc'
+    | '/api/watch'
     | '/demo/$code'
     | '/play/$code'
     | '/room/$code'
+    | '/watch/$code'
     | '/api/auth/$'
     | '/api/economy/jobs'
+    | '/api/webhooks/helius-outbound'
   id:
     | '__root__'
     | '/'
     | '/create'
     | '/economy'
+    | '/exchange'
     | '/help'
     | '/lobby'
     | '/login'
@@ -260,17 +306,21 @@ export interface FileRouteTypes {
     | '/wallet'
     | '/api/rooms'
     | '/api/rtc'
+    | '/api/watch'
     | '/demo/$code'
     | '/play/$code'
     | '/room/$code'
+    | '/watch/$code'
     | '/api/auth/$'
     | '/api/economy/jobs'
+    | '/api/webhooks/helius-outbound'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   CreateRoute: typeof CreateRoute
   EconomyRoute: typeof EconomyRoute
+  ExchangeRoute: typeof ExchangeRoute
   HelpRoute: typeof HelpRoute
   LobbyRoute: typeof LobbyRoute
   LoginRoute: typeof LoginRoute
@@ -283,11 +333,14 @@ export interface RootRouteChildren {
   WalletRoute: typeof WalletRoute
   ApiRoomsRoute: typeof ApiRoomsRoute
   ApiRtcRoute: typeof ApiRtcRoute
+  ApiWatchRoute: typeof ApiWatchRoute
   DemoCodeRoute: typeof DemoCodeRoute
   PlayCodeRoute: typeof PlayCodeRoute
   RoomCodeRoute: typeof RoomCodeRoute
+  WatchCodeRoute: typeof WatchCodeRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiEconomyJobsRoute: typeof ApiEconomyJobsRoute
+  ApiWebhooksHeliusOutboundRoute: typeof ApiWebhooksHeliusOutboundRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -311,6 +364,13 @@ declare module '@tanstack/react-router' {
       path: '/economy'
       fullPath: '/economy'
       preLoaderRoute: typeof EconomyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/exchange': {
+      id: '/exchange'
+      path: '/exchange'
+      fullPath: '/exchange'
+      preLoaderRoute: typeof ExchangeRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/help': {
@@ -397,6 +457,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiRtcRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/watch': {
+      id: '/api/watch'
+      path: '/api/watch'
+      fullPath: '/api/watch'
+      preLoaderRoute: typeof ApiWatchRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/demo/$code': {
       id: '/demo/$code'
       path: '/demo/$code'
@@ -418,6 +485,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof RoomCodeRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/watch/$code': {
+      id: '/watch/$code'
+      path: '/watch/$code'
+      fullPath: '/watch/$code'
+      preLoaderRoute: typeof WatchCodeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/auth/$': {
       id: '/api/auth/$'
       path: '/api/auth/$'
@@ -432,6 +506,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiEconomyJobsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/webhooks/helius-outbound': {
+      id: '/api/webhooks/helius-outbound'
+      path: '/api/webhooks/helius-outbound'
+      fullPath: '/api/webhooks/helius-outbound'
+      preLoaderRoute: typeof ApiWebhooksHeliusOutboundRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -439,6 +520,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   CreateRoute: CreateRoute,
   EconomyRoute: EconomyRoute,
+  ExchangeRoute: ExchangeRoute,
   HelpRoute: HelpRoute,
   LobbyRoute: LobbyRoute,
   LoginRoute: LoginRoute,
@@ -451,11 +533,14 @@ const rootRouteChildren: RootRouteChildren = {
   WalletRoute: WalletRoute,
   ApiRoomsRoute: ApiRoomsRoute,
   ApiRtcRoute: ApiRtcRoute,
+  ApiWatchRoute: ApiWatchRoute,
   DemoCodeRoute: DemoCodeRoute,
   PlayCodeRoute: PlayCodeRoute,
   RoomCodeRoute: RoomCodeRoute,
+  WatchCodeRoute: WatchCodeRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiEconomyJobsRoute: ApiEconomyJobsRoute,
+  ApiWebhooksHeliusOutboundRoute: ApiWebhooksHeliusOutboundRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

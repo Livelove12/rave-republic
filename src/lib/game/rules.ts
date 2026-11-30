@@ -194,3 +194,53 @@ export function nearestOf(from: number, targets: readonly number[]): number {
 export function spaceLabel(space: Space): string {
   return space.name;
 }
+
+export interface ActiveBoardProgress {
+  ownedCount: number;
+  totalOwnable: number;
+  thresholdCount: number;
+  meetsHalfBoard: boolean;
+  allSurvivingHumansOwnOne: boolean;
+  qualified: boolean;
+}
+
+export function activeBoardProgress(state: GameState): ActiveBoardProgress {
+  const ownable = SPACES.filter(isOwnable);
+  const totalOwnable = ownable.length;
+  const thresholdCount = Math.ceil(totalOwnable / 2);
+  if (totalOwnable === 0) {
+    return {
+      ownedCount: 0,
+      totalOwnable: 0,
+      thresholdCount: 0,
+      meetsHalfBoard: false,
+      allSurvivingHumansOwnOne: false,
+      qualified: false,
+    };
+  }
+
+  const validOwners = new Set(state.players.map((p) => p.id));
+  let ownedCount = 0;
+  for (const space of ownable) {
+    const ownerId = state.lots[space.id]?.ownerId;
+    if (ownerId && validOwners.has(ownerId)) {
+      ownedCount += 1;
+    }
+  }
+  const meetsHalfBoard = ownedCount * 2 >= totalOwnable;
+  const survivingHumans = state.players.filter((p) => !p.isBot && !p.bankrupt && !p.forfeited);
+  const allSurvivingHumansOwnOne =
+    survivingHumans.length > 0 &&
+    survivingHumans.every((player) =>
+      ownable.some((space) => state.lots[space.id]?.ownerId === player.id),
+    );
+
+  return {
+    ownedCount,
+    totalOwnable,
+    thresholdCount,
+    meetsHalfBoard,
+    allSurvivingHumansOwnOne,
+    qualified: meetsHalfBoard || allSurvivingHumansOwnOne,
+  };
+}

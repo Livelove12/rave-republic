@@ -2,6 +2,7 @@ import type { TokenId } from "../../lib/game/types.ts";
 import { RULESETS, TIERS, type Ruleset, type StakeTier } from "../../lib/rave/constants.ts";
 
 export type CreateRoomMode = "account" | "demo";
+export type ClearingRoomMode = "public_clearing" | "friend_clearing";
 
 export interface CreateRoomDraft {
   mode: CreateRoomMode;
@@ -13,12 +14,15 @@ export interface CreateRoomDraft {
   useUsdEntry: boolean;
   usdEntry: string;
   wagerEnabled: boolean;
+  clearingMode?: ClearingRoomMode;
+  friendClearingRemaining?: number;
 }
 
 export interface CreateRoomErrors {
   hostName?: string;
   playerLimit?: string;
   usdEntry?: string;
+  clearingMode?: string;
 }
 
 export interface CreateRoomValidation {
@@ -30,6 +34,7 @@ export interface CreateRoomValidation {
 
 export interface CreateRoomSummary {
   modeLabel: string;
+  clearingLabel: string;
   hostLabel: string;
   seatsLabel: string;
   rulesetLabel: string;
@@ -55,6 +60,7 @@ export function validateCreateRoomDraft(draft: CreateRoomDraft): CreateRoomValid
   }
 
   let cleanUsdEntry: string | undefined;
+  const clearingMode = draft.clearingMode ?? "public_clearing";
   if (draft.mode === "account" && draft.wagerEnabled && draft.useUsdEntry) {
     const rawUsd = draft.usdEntry.trim();
     const numeric = Number(rawUsd);
@@ -62,6 +68,14 @@ export function validateCreateRoomDraft(draft: CreateRoomDraft): CreateRoomValid
       errors.usdEntry = "Enter a valid USD amount (for example, 5 or 10.50).";
     } else {
       cleanUsdEntry = rawUsd;
+    }
+    if (
+      clearingMode === "friend_clearing" &&
+      draft.friendClearingRemaining !== undefined &&
+      draft.friendClearingRemaining <= 0
+    ) {
+      errors.clearingMode =
+        "Daily Friend Clearing limit reached (0 left today). Switch to Public Clearing (5% Fee) or Practice Mode (GC Only).";
     }
   }
 
@@ -80,6 +94,7 @@ export function summarizeCreateRoomDraft(draft: CreateRoomDraft): CreateRoomSumm
   if (draft.mode === "demo") {
     return {
       modeLabel: "Public demo room",
+      clearingLabel: "Practice Mode (Demo)",
       hostLabel: cleanHost,
       seatsLabel: `${draft.playerLimit} players`,
       rulesetLabel: "Classic board",
@@ -91,9 +106,17 @@ export function summarizeCreateRoomDraft(draft: CreateRoomDraft): CreateRoomSumm
   const tierDef = TIERS[draft.tier];
   const rulesetLabel = RULESETS[draft.ruleset]?.label ?? "Classic floor";
   const hasUsd = draft.wagerEnabled && draft.useUsdEntry && draft.usdEntry.trim();
+  const clearingMode = draft.clearingMode ?? "public_clearing";
+  const clearingLabel =
+    draft.wagerEnabled && draft.useUsdEntry
+      ? clearingMode === "friend_clearing"
+        ? "Friend Clearing (9% Fee)"
+        : "Public Clearing (5% Fee)"
+      : "Practice Mode (GC Only)";
 
   return {
     modeLabel: hasUsd ? "Funded SPL room" : "Account room",
+    clearingLabel,
     hostLabel: cleanHost,
     seatsLabel: `${draft.playerLimit} players`,
     rulesetLabel,

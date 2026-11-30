@@ -1,4 +1,5 @@
 import { TokenGlyph, TOKEN_LABEL } from "@/components/game/token-glyph.tsx";
+import { RivalriesPanel } from "@/components/rave/rivalries-panel.tsx";
 import { useGameWallet } from "@/components/rave/game-wallet-provider";
 import { TOKENS, type TokenId } from "@/lib/game/types.ts";
 import type { LeaderboardEntry } from "@/lib/player/rankings.server.ts";
@@ -312,6 +313,8 @@ export function ProfileView({
               })}
             </ul>
           )}
+
+          <RivalriesPanel matches={matches} selfId={wallet.userId} embedded />
         </section>
 
         {/* Account Information */}

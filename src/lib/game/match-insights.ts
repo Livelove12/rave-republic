@@ -12,6 +12,9 @@ export interface MatchInsights {
   players: Record<string, MatchCounters>;
   reactions: Record<string, number>;
   activity: Array<{ id: number; at: number; text: string; players: string[]; spaceId?: number }>;
+  biggestRent?: { amount: number; fromName: string; toName: string; spaceId: number };
+  lastElimination?: string;
+  worstRank?: Record<string, number>;
 }
 export const emptyCounters = (): MatchCounters => ({ rentPaid: 0, rentCollected: 0, purchased: 0, traded: 0, auctionWins: 0 });
 export function insights(g: GameState, now: number, fromStart = false): MatchInsights {
@@ -28,6 +31,8 @@ export function activity(g: GameState, now: number, text: string, players: strin
 export function propertyActivity(g: GameState, spaceId: number, e: PropertyActivity) {
   const name = SPACES[spaceId]!.name;
   if (e.kind === "rent") {
+    const h = insights(g, e.at);
+    if (!h.biggestRent || e.amount > h.biggestRent.amount) h.biggestRent = { amount: e.amount, fromName: e.fromName, toName: e.toName, spaceId };
     counters(g, e.fromId, e.at).rentPaid += e.amount;
     counters(g, e.toId, e.at).rentCollected += e.amount;
     activity(g, e.at, `${e.fromName} paid ${e.toName} $${e.amount} rent on ${name}${e.recovered ? " (bankruptcy recovery)" : ""}.`, [e.fromId, e.toId], spaceId);
@@ -37,6 +42,32 @@ export function propertyActivity(g: GameState, spaceId: number, e: PropertyActiv
     const owner = g.lots[spaceId]?.ownerId;
     activity(g, e.at, `${name}: ${e.kind === "mortgage" ? e.mortgaged ? "mortgaged" : "mortgage cleared" : e.after === 5 ? "hotel built" : `${e.after} houses`}.`, owner ? [owner] : [], spaceId);
   }
+}
+
+export function recordMatchMilestones(before: GameState, after: GameState, now: number) {
+  const h = insights(after, now);
+  const ranks = h.worstRank ??= {};
+  for (const row of standings(after)) if (!row.bankrupt) ranks[row.id] = Math.max(ranks[row.id] ?? 1, row.rank);
+  for (const p of after.players) {
+    if (p.bankrupt && before.players.some(old => old.id === p.id && !old.bankrupt)) {
+      h.lastElimination = `${p.name} ${p.forfeited ? "forfeited" : "went bankrupt"}.`;
+    }
+  }
+}
+
+export function matchRecap(g: GameState): string[] {
+  const lines: string[] = [];
+  const h = g.insights;
+  if (h?.biggestRent) {
+    const r = h.biggestRent;
+    lines.push(`Biggest rent: ${r.fromName} paid ${r.toName} $${r.amount} on ${SPACES[r.spaceId]?.name}.`);
+  }
+  const best = Object.entries(g.propertyHistory?.spaces ?? {}).sort((a, b) => b[1].rentCollected - a[1].rentCollected)[0];
+  if (best && best[1].rentCollected > 0) lines.push(`Top deed: ${SPACES[Number(best[0])]?.name} collected $${best[1].rentCollected}.`);
+  if (h?.lastElimination) lines.push(`Final elimination: ${h.lastElimination}`);
+  const rank = g.winnerId ? h?.worstRank?.[g.winnerId] : undefined;
+  if (rank && rank > 1) lines.push(`Comeback: ${g.players.find(p => p.id === g.winnerId)?.name} climbed from rank ${rank} to win.`);
+  return lines;
 }
 /** Holdings are always derived, never copied into a competing ownership cache.
  * Traded counts deeds entering OR leaving a player's portfolio, once per deal. */

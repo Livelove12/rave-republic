@@ -15,13 +15,24 @@ import {
   createTransferCheckedIx,
   decodeBase58,
   deriveAssociatedTokenAddress,
+  MAINNET_USDC_MINT,
   MEMO_PROGRAM_ID,
   parseSolanaSecretKey,
   SPL_TOKEN_PROGRAM_ID,
 } from "../solana/spl-transfer.ts";
 import { readWagerPrice } from "../solana/wager-prices.server.ts";
-import type { AutomationAdapters } from "./automation.server.ts";
+import { buildDirectEpochClaimTransaction, type AutomationAdapters, type DirectEpochClaimAdapter } from "./automation.server.ts";
 import { withdrawalOperationHash, type BasketAdapters, type BasketWithdrawalOperation } from "./basket-settlement.server.ts";
+import {
+  buildExchangeBidAcceptReleaseTransaction,
+  buildExchangeBidCancelRefundTransaction,
+  type ExchangeBidEscrowAdapter,
+} from "./boardwalk-exchange.server.ts";
+import type { DirectPayoutAdapter } from "./direct-payout-worker.server.ts";
+import type { DirectTreasurySettlementAdapter } from "./credit-bureau.server.ts";
+import type { DirectBackingStakeAdapter } from "./player-backing.server.ts";
+import { readLiveSplTokenBalanceServer } from "../solana/external-rpc.server.ts";
+import { buildAndSponsorSplTransfer, shouldSponsorGas } from "../solana/embedded-signer.server.ts";
 import { PAYMENT_BLOCKER } from "./readiness.ts";
 
 export interface MainnetVaultConfig {
@@ -336,6 +347,243 @@ export function createMainnetVaultAdapters(
     },
   };
 
+  const directPayouts: DirectPayoutAdapter = {
+    enabled: true,
+    network: "mainnet-beta",
+    transaction,
+    broadcastDirectPayout: async (op) => {
+      await verifyWagerNetwork(rpc, "mainnet-beta");
+      const tokenProgram = op.tokenProgram || (await resolveMintTokenProgram(rpc, op.mint, op.decimals));
+      const blockhashRes = await rpc<{ value: { blockhash: string } }>("getLatestBlockhash", [
+        { commitment: "finalized" },
+      ]);
+      const actionType = op.actionType ?? "match_payout";
+      const sponsorGas = shouldSponsorGas(actionType);
+      const built = buildAndSponsorSplTransfer({
+        actionType,
+        idempotencyKey: op.idempotencyKey,
+        sourceOwner: cfg.vaultPubkey,
+        destinationOwner: op.destinationEmbeddedPubkey,
+        amountAtoms: op.netPayoutAtoms,
+        label: actionType,
+        mint: op.mint,
+        decimals: op.decimals,
+        tokenProgram,
+        recentBlockhash: blockhashRes.value.blockhash,
+        sponsorGas,
+        relayerKeypair: sponsorGas ? cfg.vaultKeypair : null,
+        memoExtra: { match: op.matchId },
+      });
+      built.transaction.sign(cfg.vaultKeypair);
+      const rawBase64 = bytesToBase64(built.transaction.serialize());
+      const signature = await rpc<string>("sendTransaction", [
+        rawBase64,
+        { encoding: "base64", preflightCommitment: "confirmed", maxRetries: 3 },
+      ]);
+      if (!isWagerSignature(signature)) {
+        throw new Error("RPC returned an invalid direct payout signature");
+      }
+      return { signature };
+    },
+    confirmDirectPayout: async (op) => {
+      if (!op.txSignature) return { status: "pending" };
+      for (let attempt = 0; attempt < 6; attempt++) {
+        if (attempt > 0) await sleep(1500);
+        const finality = await checkTransactionFinality(rpc, op.txSignature);
+        if (finality.status === "failed") {
+          return { status: "failed", terminal: true };
+        }
+        if (finality.status === "confirmed" && finality.slot) {
+          return {
+            status: "confirmed",
+            signature: op.txSignature,
+            slot: finality.slot,
+          };
+        }
+      }
+      return { status: "pending" };
+    },
+  };
+
+  const epochClaimMint = process.env.SOLANA_ECONOMY_MINT?.trim();
+  const directEpochClaims: DirectEpochClaimAdapter = {
+    enabled: true,
+    mint: epochClaimMint && isSolanaAddress(epochClaimMint) ? epochClaimMint : MAINNET_USDC_MINT,
+    decimals: 6,
+    tokenProgram: SPL_TOKEN_PROGRAM_ID,
+    epochTreasuryPubkey: cfg.vaultPubkey,
+    transaction,
+    broadcastAndConfirmEpochClaim: async (req) => {
+      await verifyWagerNetwork(rpc, "mainnet-beta");
+      const tokenProgram = req.tokenProgram || (await resolveMintTokenProgram(rpc, req.mint, req.decimals));
+      const blockhashRes = await rpc<{ value: { blockhash: string } }>("getLatestBlockhash", [
+        { commitment: "finalized" },
+      ]);
+      const built = buildDirectEpochClaimTransaction({
+        epochTreasuryPubkey: cfg.vaultPubkey,
+        recipientEmbeddedPubkey: req.recipientEmbeddedPubkey,
+        mint: req.mint,
+        decimals: req.decimals,
+        tokenProgram,
+        amountAtoms: req.amountAtoms,
+        idempotencyKey: req.idempotencyKey,
+        recentBlockhash: blockhashRes.value.blockhash,
+        protocolRelayerPubkey: cfg.vaultPubkey,
+        relayerKeypair: cfg.vaultKeypair,
+      });
+      built.transaction.sign(cfg.vaultKeypair);
+      const rawBase64 = bytesToBase64(built.transaction.serialize());
+      const signature = await rpc<string>("sendTransaction", [
+        rawBase64,
+        { encoding: "base64", preflightCommitment: "confirmed", maxRetries: 3 },
+      ]);
+      if (!isWagerSignature(signature)) {
+        throw new Error("RPC returned an invalid direct epoch claim signature");
+      }
+      for (let attempt = 0; attempt < 14; attempt++) {
+        await sleep(1500);
+        const finality = await checkTransactionFinality(rpc, signature);
+        if (finality.status === "failed") {
+          throw new Error("Epoch rent claim transaction failed on mainnet");
+        }
+        if (finality.status === "confirmed" && finality.slot) {
+          return { txSignature: signature, slot: finality.slot };
+        }
+      }
+      throw new Error("Epoch rent claim awaiting finality; please retry");
+    },
+  };
+
+  const exchangeBidEscrow: ExchangeBidEscrowAdapter = {
+    enabled: true,
+    network: "mainnet-beta",
+    bidEscrowPubkey: cfg.vaultPubkey,
+    epochTreasuryPubkey: cfg.vaultPubkey,
+    mint: directEpochClaims.mint,
+    decimals: 6,
+    tokenProgram: SPL_TOKEN_PROGRAM_ID,
+    transaction,
+    readLiveSplBalance: async (embeddedPubkey, mint) =>
+      readLiveSplTokenBalanceServer({ address: embeddedPubkey, mint, network: "mainnet-beta" }),
+    broadcastAndConfirmBidEscrowDeposit: async () => {
+      throw new Error("Buyer embedded wallet signature required for escrowed bid deposit");
+    },
+    releaseBidEscrowSplit: async (req) => {
+      await verifyWagerNetwork(rpc, "mainnet-beta");
+      const tokenProgram = req.tokenProgram || (await resolveMintTokenProgram(rpc, req.mint, req.decimals));
+      const blockhashRes = await rpc<{ value: { blockhash: string } }>("getLatestBlockhash", [
+        { commitment: "finalized" },
+      ]);
+      const built = buildExchangeBidAcceptReleaseTransaction({
+        idempotencyKey: req.idempotencyKey,
+        bidId: req.bidId,
+        bidEscrowPubkey: cfg.vaultPubkey,
+        sellerEmbeddedPubkey: req.sellerEmbeddedPubkey,
+        epochTreasuryPubkey: cfg.vaultPubkey,
+        mint: req.mint,
+        decimals: req.decimals,
+        tokenProgram,
+        bidPriceAtoms: req.bidPriceAtoms,
+        assetKey: req.assetKey,
+        recentBlockhash: blockhashRes.value.blockhash,
+        protocolRelayerPubkey: cfg.vaultPubkey,
+        relayerKeypair: cfg.vaultKeypair,
+      });
+      built.transaction.sign(cfg.vaultKeypair);
+      const rawBase64 = bytesToBase64(built.transaction.serialize());
+      const signature = await rpc<string>("sendTransaction", [
+        rawBase64,
+        { encoding: "base64", preflightCommitment: "confirmed", maxRetries: 3 },
+      ]);
+      if (!isWagerSignature(signature)) {
+        throw new Error("RPC returned an invalid bid acceptance release signature");
+      }
+      for (let attempt = 0; attempt < 14; attempt++) {
+        await sleep(1500);
+        const finality = await checkTransactionFinality(rpc, signature);
+        if (finality.status === "failed") {
+          throw new Error("Bid acceptance release transaction failed on mainnet");
+        }
+        if (finality.status === "confirmed" && finality.slot) {
+          return { txSignature: signature, slot: finality.slot };
+        }
+      }
+      throw new Error("Bid acceptance release awaiting finality; please retry");
+    },
+    refundCancelledBidEscrow: async (req) => {
+      await verifyWagerNetwork(rpc, "mainnet-beta");
+      const tokenProgram = req.tokenProgram || (await resolveMintTokenProgram(rpc, req.mint, req.decimals));
+      const blockhashRes = await rpc<{ value: { blockhash: string } }>("getLatestBlockhash", [
+        { commitment: "finalized" },
+      ]);
+      const built = buildExchangeBidCancelRefundTransaction({
+        idempotencyKey: req.idempotencyKey,
+        bidId: req.bidId,
+        bidEscrowPubkey: cfg.vaultPubkey,
+        buyerEmbeddedPubkey: req.buyerEmbeddedPubkey,
+        mint: req.mint,
+        decimals: req.decimals,
+        tokenProgram,
+        bidPriceAtoms: req.bidPriceAtoms,
+        assetKey: req.assetKey,
+        recentBlockhash: blockhashRes.value.blockhash,
+        protocolRelayerPubkey: cfg.vaultPubkey,
+        userSolBalanceLamports: req.userSolBalanceLamports,
+        splFeeOffset: req.splFeeOffset,
+      });
+      if (built.gasPolicy.mode !== "user_spl_fee_offset") {
+        throw new Error("Buyer SOL gas signature required when cancelling an open bid without SPL fee offset");
+      }
+      built.transaction.sign(cfg.vaultKeypair);
+      const rawBase64 = bytesToBase64(built.transaction.serialize());
+      const signature = await rpc<string>("sendTransaction", [
+        rawBase64,
+        { encoding: "base64", preflightCommitment: "confirmed", maxRetries: 3 },
+      ]);
+      if (!isWagerSignature(signature)) {
+        throw new Error("RPC returned an invalid bid cancel refund signature");
+      }
+      for (let attempt = 0; attempt < 14; attempt++) {
+        await sleep(1500);
+        const finality = await checkTransactionFinality(rpc, signature);
+        if (finality.status === "failed") {
+          throw new Error("Bid cancel refund transaction failed on mainnet");
+        }
+        if (finality.status === "confirmed" && finality.slot) {
+          return { txSignature: signature, slot: finality.slot, gasSponsored: false };
+        }
+      }
+      throw new Error("Bid cancel refund awaiting finality; please retry");
+    },
+  };
+
+  const directTreasury: DirectTreasurySettlementAdapter = {
+    mint: directEpochClaims.mint,
+    decimals: 6,
+    tokenProgram: SPL_TOKEN_PROGRAM_ID,
+    centralBankTreasuryPubkey: cfg.vaultPubkey,
+    transaction,
+    readLiveSplBalance: async (embeddedPubkey, mint) =>
+      readLiveSplTokenBalanceServer({ address: embeddedPubkey, mint, network: "mainnet-beta" }),
+    broadcastAndConfirmTransfer: async () => {
+      throw new Error("Embedded wallet signature session required for direct treasury settlement");
+    },
+  };
+
+  const directBacking: DirectBackingStakeAdapter = {
+    enabled: true,
+    mint: directEpochClaims.mint,
+    decimals: 6,
+    tokenProgram: SPL_TOKEN_PROGRAM_ID,
+    roomBackingEscrowPubkey: cfg.vaultPubkey,
+    transaction,
+    readLiveSplBalance: async (embeddedPubkey, mint) =>
+      readLiveSplTokenBalanceServer({ address: embeddedPubkey, mint, network: "mainnet-beta" }),
+    broadcastAndConfirmStake: async () => {
+      throw new Error("Embedded wallet signature session required for direct backing stake");
+    },
+  };
+
   return {
     enabled: true,
     asset: {
@@ -358,6 +606,11 @@ export function createMainnetVaultAdapters(
       transaction,
     },
     baskets,
+    directPayouts,
+    directEpochClaims,
+    exchangeBidEscrow,
+    directTreasury,
+    directBacking,
     wagering: {
       enabled: true,
       network: "mainnet-beta",

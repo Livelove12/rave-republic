@@ -7,15 +7,35 @@ export interface FeaturePurchaseOperation extends WithdrawalOperation {
   configurationVersion: string;
 }
 
+export class EconomyFundsError extends Error {
+  readonly code = "UNCLEARED_FUNDS_RESTRICTED" as const;
+  constructor(message: string) {
+    super(message);
+    this.name = "EconomyFundsError";
+  }
+}
+
+export function assertClearedEconomyFundsSource(
+  fundingSource?: string,
+  allowed: ReadonlyArray<"eligible_winnings" | "basket_entitlements"> = ["eligible_winnings", "basket_entitlements"],
+): void {
+  if (fundingSource !== undefined && !allowed.includes(fundingSource as never)) {
+    throw new EconomyFundsError(
+      "UNCLEARED_FUNDS_RESTRICTED: Practice gc_balance and uncleared funds cannot be used for economy spending or claims; only cleared winnings (basket_entitlements or economy_accounts.eligible_winnings) are permitted",
+    );
+  }
+}
+
 /** Only trusted, versioned catalog prices are charged. Caller owns a transaction.
  * This reserves funds for real on-chain fulfillment, never issues a preview NFT.
  */
 export async function reserveFeaturePurchase(sql: Sql, userId: string, input: {
-  requestId: string; featureId: string; configurationVersion: string;
+  requestId: string; featureId: string; configurationVersion: string; fundingSource?: string;
 }, now: number): Promise<{ id: string; status: string }> {
+  assertClearedEconomyFundsSource(input.fundingSource, ["eligible_winnings"]);
   if (![userId, input.requestId, input.featureId, input.configurationVersion].every((s) => typeof s === "string" && s.trim().length > 0 && s.length <= 256) || !Number.isSafeInteger(now) || now < 0) throw new Error("Invalid feature purchase");
   const [balance] = await sql<{ available: string; eligible: string }>`select available::text,eligible_winnings::text as eligible from economy_accounts where user_id=${userId} for update`;
-  if (!balance) throw new Error("Verified net winnings required");
+  if (!balance) throw new EconomyFundsError("UNCLEARED_FUNDS_RESTRICTED: Verified net winnings required; gc_balance and uncleared funds cannot fund economy purchases");
   const [previous] = await sql<{ id: string; status: string; feature_id: string; configuration_version: string }>`select id,status,feature_id,configuration_version from economy_feature_orders where user_id=${userId} and request_id=${input.requestId}`;
   if (previous) {
     if (previous.feature_id !== input.featureId || previous.configuration_version !== input.configurationVersion) throw new Error("Feature purchase request conflict");
@@ -24,7 +44,9 @@ export async function reserveFeaturePurchase(sql: Sql, userId: string, input: {
   const [feature] = await sql<{ price: string }>`select price::text from economy_feature_catalog where feature_id=${input.featureId} and configuration_version=${input.configurationVersion} and enabled=true for share`;
   if (!feature) throw new Error("Feature or reviewed price is unavailable");
   const cost = BigInt(feature.price);
-  if (cost <= 0n || cost > BigInt(balance.available) || cost > BigInt(balance.eligible)) throw new Error("Insufficient played-through funds");
+  if (cost <= 0n || cost > BigInt(balance.available) || cost > BigInt(balance.eligible)) {
+    throw new EconomyFundsError("UNCLEARED_FUNDS_RESTRICTED: Insufficient played-through funds; only cleared eligible_winnings may fund economy feature orders");
+  }
   const [wallet] = await sql<{ pubkey: string }>`select pubkey from verified_wallets where user_id=${userId} for share`;
   if (!wallet) throw new Error("Verified linked wallet required");
   await sql`update economy_accounts set available=available-${feature.price}::numeric,eligible_winnings=eligible_winnings-${feature.price}::numeric,reserved=reserved+${feature.price}::numeric where user_id=${userId}`;

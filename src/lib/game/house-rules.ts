@@ -21,6 +21,7 @@ export interface HouseRuleSettings {
   forcedAuctions: boolean;
   turnLimit: number;
   bankruptcyLimit: number;
+  speedBlitz?: boolean;
 }
 
 export const OFFICIAL_RULES: HouseRuleSettings = {
@@ -72,14 +73,15 @@ export function parseHouseRules(raw: unknown): HouseRuleSettings {
     maxJailTurns: oneOf(o.maxJailTurns, [1, 2, 3, 4] as const, OFFICIAL_RULES.maxJailTurns),
     bail: oneOf(o.bail, [0, 50, 100, 200] as const, OFFICIAL_RULES.bail),
     mortgageRate: oneOf(o.mortgageRate, [0, 5, 10, 20] as const, OFFICIAL_RULES.mortgageRate),
-    dealtAtStart: oneOf(o.dealtAtStart, [0, 2, 4, "all"] as const, OFFICIAL_RULES.dealtAtStart),
+    dealtAtStart: o.speedBlitz === true ? 2 : oneOf(o.dealtAtStart, [0, 2, 4, "all"] as const, OFFICIAL_RULES.dealtAtStart),
     bidToStart: typeof o.bidToStart === "boolean" ? o.bidToStart : OFFICIAL_RULES.bidToStart,
     evenBuild: typeof o.evenBuild === "boolean" ? o.evenBuild : OFFICIAL_RULES.evenBuild,
     doubleGo: typeof o.doubleGo === "boolean" ? o.doubleGo : OFFICIAL_RULES.doubleGo,
     auctionBankrupt: typeof o.auctionBankrupt === "boolean" ? o.auctionBankrupt : OFFICIAL_RULES.auctionBankrupt,
-    forcedAuctions: typeof o.forcedAuctions === "boolean" ? o.forcedAuctions : OFFICIAL_RULES.forcedAuctions,
+    forcedAuctions: o.speedBlitz === true || (typeof o.forcedAuctions === "boolean" ? o.forcedAuctions : OFFICIAL_RULES.forcedAuctions),
     turnLimit: Number.isFinite(turn) ? Math.max(0, Math.min(200, Math.round(turn))) : 0,
     bankruptcyLimit: oneOf(o.bankruptcyLimit, [0, 1, 2, 3, 4], 0),
+    speedBlitz: o.speedBlitz === true,
   };
 }
 
@@ -112,5 +114,6 @@ export function toEngineRules(s: HouseRuleSettings): HouseRules {
     forcedAuctions: rules.forcedAuctions,
     turnLimit: rules.turnLimit,
     bankruptcyLimit: rules.bankruptcyLimit,
+    speedBlitz: rules.speedBlitz,
   };
 }

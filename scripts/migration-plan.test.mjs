@@ -10,7 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { isMigrationFile, migrationName, pendingMigrations } from "./migration-plan.mjs";
+import { isMigrationFile, migrationName, migrationPrefix, pendingMigrations, assertUniqueMigrationOrder } from "./migration-plan.mjs";
 import { projectRoot } from "./with-app-env.mjs";
 
 const AUTH_MIGRATION = "0001_auth.sql";
@@ -58,8 +58,87 @@ test("non-.sql entries are dropped (readdir also yields the auth/ directory)", (
 
 test("the auth schema ships outside the globbed directory", () => {
   const migrationsDir = join(projectRoot(), "migrations");
-  assert.deepEqual(pendingMigrations(readdirSync(migrationsDir), []), []);
   assert.ok(readdirSync(join(migrationsDir, "auth")).includes("0001_auth.sql"));
+  // Sign-in copies the auth schema up verbatim (enforced below); the app's own
+  // migrations must always be discoverable from the globbed directory.
+  assert.ok(
+    pendingMigrations(readdirSync(migrationsDir), []).some(({ name }) => name === "0002_rave.sql"),
+  );
+});
+
+test("a duplicate migration number is rejected before anything applies", () => {
+  assert.throws(
+    () => pendingMigrations(["/migrations/0033_a.sql", "/migrations/0033_b.sql"], []),
+    /Duplicate migration number 0033/,
+  );
+  assert.throws(
+    () => assertUniqueMigrationOrder(["0028_a.sql", "0028_b.sql"]),
+    /Duplicate migration number 0028/,
+  );
+  assert.throws(
+    () => pendingMigrations(["0033_a.sql", "0033_b.sql"], ["0033_a.sql", "0033_b.sql"]),
+    /Duplicate migration number 0033/,
+  );
+});
+
+test("the same basename from two directories is not a duplicate number", () => {
+  assert.doesNotThrow(() =>
+    assertUniqueMigrationOrder(["/migrations/0001_auth.sql", "/migrations/auth/0001_auth.sql"]),
+  );
+});
+
+test("migrationPrefix reads the numeric ordering prefix", () => {
+  assert.equal(migrationPrefix("/migrations/0033_name.sql"), "0033");
+  assert.equal(migrationPrefix("0001_auth.sql"), "0001");
+  assert.equal(migrationPrefix("no_prefix.sql"), null);
+});
+
+test("this workspace's migrations have unique numbers", () => {
+  const migrationsDir = join(projectRoot(), "migrations");
+  assert.doesNotThrow(() => assertUniqueMigrationOrder(readdirSync(migrationsDir)));
+});
+
+test("the full chain preserves consolidated receipt actions and upgrades earlier table shapes", async () => {
+  const { PGlite } = await import("@electric-sql/pglite");
+  const db = new PGlite();
+  const dir = join(projectRoot(), "migrations");
+  const plan = pendingMigrations(readdirSync(dir), []);
+  const consolidated = readFileSync(join(dir, "0035_non_custodial_final_architecture.sql"), "utf8");
+  try {
+    for (const { name } of plan) await db.exec(readFileSync(join(dir, name), "utf8"));
+    assert.deepEqual(pendingMigrations(readdirSync(dir), plan.map(({ name }) => name)), []);
+
+    // Reproduce the older shapes that CREATE TABLE IF NOT EXISTS cannot repair.
+    await db.exec(`
+      ALTER TABLE cleared_provenance_allowance DROP COLUMN total_exited_external_atoms;
+      ALTER TABLE onchain_economy_receipts DROP CONSTRAINT onchain_economy_receipts_action_type_check;
+      ALTER TABLE onchain_economy_receipts ADD CONSTRAINT legacy_receipt_actions
+        CHECK (action_type IN ('match_payout'));
+    `);
+    await db.exec(consolidated);
+    await db.exec(consolidated);
+    const wallet = "1".repeat(32);
+    await db.query(`INSERT INTO cleared_provenance_allowance
+      (user_id, embedded_pubkey, mint, updated_at) VALUES ('upgrade-user', $1, $1, 1)`, [wallet]);
+    assert.equal((await db.query(`SELECT total_exited_external_atoms::text AS exits
+      FROM cleared_provenance_allowance WHERE user_id = 'upgrade-user'`)).rows[0].exits, "0");
+    const actions = [
+      "match_payout", "exchange_trade", "bank_right_buy", "foreclosure", "backing_bet",
+      "epoch_claim", "exchange_instant_buy", "exchange_bid_accept", "mortgage_disburse", "backing_payout",
+    ];
+    for (const action of actions) {
+      await db.query(`INSERT INTO onchain_economy_receipts
+        (action_type, user_id, mint, amount_atoms, tx_signature, slot, created_at)
+        VALUES ($1, 'upgrade-user', $2, 1, $1, 1, 1)`, [action, wallet]);
+    }
+    await assert.rejects(db.query(`INSERT INTO onchain_economy_receipts
+      (action_type, user_id, mint, amount_atoms, tx_signature, slot, created_at)
+      VALUES ('unknown', 'upgrade-user', $1, 1, 'invalid', 1, 1)`, [wallet]), /check constraint/);
+    await assert.rejects(db.exec("DELETE FROM onchain_economy_receipts"), /append-only/);
+    assert.equal((await db.query(`SELECT to_regprocedure('guard_game_external_wallet_separation()') IS NOT NULL AS present`)).rows[0].present, true);
+  } finally {
+    await db.close();
+  }
 });
 
 test("this workspace's auth schema copy is byte-identical to its source", () => {

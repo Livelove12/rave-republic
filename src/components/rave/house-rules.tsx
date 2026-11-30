@@ -170,6 +170,13 @@ export function HouseRulesSlide({
         </ul>
 
         <section className="skeuo-rule-row mb-4 rounded-lg p-3" aria-labelledby="ending-title">
+          <label className="mb-3 flex min-h-11 items-center gap-3">
+            <input type="checkbox" checked={Boolean(draft.speedBlitz)} disabled={!editable} onChange={e => {
+              if (!editable) return;
+              setDraft(d => ({ ...d, speedBlitz: e.target.checked, ...(e.target.checked ? { dealtAtStart: 2, forcedAuctions: true } : {}) }));
+            }} />
+            <span>Speed-Blitz · 15 minutes, 2 deeds each, forced auctions</span>
+          </label>
           <label id="ending-title" htmlFor="ending-rule" className="block font-display text-sm uppercase">Winning / end-game criteria</label>
           <select id="ending-rule" className="account-field mt-2 min-h-11 w-full rounded px-3" disabled={!editable}
             value={draft.bankruptcyLimit ?? 0} onChange={event => set("bankruptcyLimit", Number(event.target.value))}>
@@ -180,6 +187,7 @@ export function HouseRulesSlide({
           </select>
           <p className="mt-2 text-xs leading-relaxed">At the bankruptcy limit, the remaining player with the highest net worth wins; seat order breaks ties. Forfeits count as eliminations. The limit is capped at one fewer than the starting players. Timed and turn limits still apply.</p>
           <p className="mt-2 text-xs leading-relaxed">Forfeit: cash + unmortgaged deeds at mortgage value + buildings at half cost are split equally among the remaining players (including bots) and the bank. Mortgaged deeds pay nothing again; cards return to their decks. Whole-MM change stays with the bank.</p>
+          <p className="mt-2 text-xs leading-relaxed">When every human is out, the remaining bot with the highest net worth wins; seat order breaks ties.</p>
         </section>
 
         <section className="mb-4 space-y-2">
@@ -192,7 +200,7 @@ export function HouseRulesSlide({
                     <button
                       key={String(opt.value)}
                       type="button"
-                      disabled={!editable}
+                      disabled={!editable || (Boolean(draft.speedBlitz) && row.key === "dealtAtStart")}
                       className={`min-h-11 rounded py-1.5 text-xs tracking-wide disabled:cursor-not-allowed disabled:opacity-40 ${on ? "skeuo-btn-selected font-black" : "skeuo-btn-unselected font-bold"}`}
                       onClick={() => set(row.key, opt.value as never)}
                     >
@@ -216,7 +224,7 @@ export function HouseRulesSlide({
                 <button
                   key={row.key}
                   type="button"
-                  disabled={!editable}
+                  disabled={!editable || (Boolean(draft.speedBlitz) && row.key === "forcedAuctions")}
                   className="skeuo-rule-row flex min-h-11 w-full items-center gap-2.5 rounded-lg p-1.5 text-left disabled:cursor-not-allowed disabled:opacity-40"
                   onClick={() => set(row.key, !on as never)}
                 >

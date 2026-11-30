@@ -11,21 +11,23 @@ import {
 import { RoomListingRow } from "@/components/rave/room-listing.tsx";
 import { listPracticeRooms } from "@/lib/multiplayer/practice-rooms.ts";
 import { joinRoom, listRooms } from "@/lib/rave/api.ts";
-import type { WalletView } from "@/lib/rave/types.ts";
+import type { RoomView, SeatView, WalletView } from "@/lib/rave/types.ts";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Plus, RefreshCw, Search } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { PlayerBackingSeatStats, PlayerBackingSlipDialog } from "./player-backing-slip.tsx";
 
 export function DedicatedLobby({
   wallet,
 }: {
   wallet: WalletView | null;
-  onCreateDemo?: () => void;
 }) {
   const nav = useNavigate();
   const signedIn = Boolean(wallet);
 
   const [rooms, setRooms] = useState<LobbyRoom[]>([]);
+  const [accountRooms, setAccountRooms] = useState<RoomView[]>([]);
+  const [backingSelection, setBackingSelection] = useState<{ room: RoomView; seat: SeatView } | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -49,10 +51,12 @@ export function DedicatedLobby({
       const [practiceRes, accountRes] = await Promise.allSettled([practicePromise, accountPromise]);
 
       const merged: LobbyRoom[] = [];
+      let rawAccountRooms: RoomView[] = [];
       let anySucceeded = false;
 
       if (accountRes.status === "fulfilled") {
         anySucceeded = true;
+        rawAccountRooms = accountRes.value;
         for (const r of accountRes.value) {
           merged.push(mapAccountRoomToLobby(r));
         }
@@ -74,7 +78,7 @@ export function DedicatedLobby({
         throw firstErr instanceof Error ? firstErr : new Error("Could not load game rooms.");
       }
 
-      return merged;
+      return { merged, rawAccountRooms };
     },
     [signedIn],
   );
@@ -89,7 +93,8 @@ export function DedicatedLobby({
       try {
         const next = await fetchAllRooms(controller.signal);
         if (!controller.signal.aborted) {
-          setRooms(next);
+          setRooms(next.merged);
+          setAccountRooms(next.rawAccountRooms);
           setError(null);
         }
       } catch (err) {
@@ -210,6 +215,9 @@ export function DedicatedLobby({
 
   const visible = filterLobbyRooms(rooms, { query, status, scope, seats });
   const hasFilters = Boolean(query.trim()) || status !== "open" || scope !== "all" || seats !== 0;
+  const openFundedRooms = accountRooms.filter(
+    (r) => Boolean(r.wager) && r.status === "open" && r.seats.some((s) => !s.isBot),
+  );
 
   return (
     <main className="mx-auto max-w-5xl space-y-5 px-3 py-5 sm:py-7">
@@ -427,6 +435,97 @@ export function DedicatedLobby({
           </div>
         )}
       </section>
+
+      {/* Player Backing Markets for Open Funded Clearing Rooms */}
+      {signedIn && openFundedRooms.length > 0 ? (
+        <section
+          className="classic-panel p-4 sm:p-6"
+          aria-label="Player Backing Markets"
+          data-testid="lobby-player-backing"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#8ed8d1]/25 pb-3">
+            <div>
+              <p className="account-label text-[10px]">Pre-Match Cleared Funds Staking</p>
+              <h2 className="account-title mt-0.5 text-2xl">
+                Player Backing · Open Clearing Rooms
+              </h2>
+              <p className="mt-1 text-xs text-[#a9e9df]/90">
+                Back (LONG) or fade (SHORT) seated human players before match start using cleared winnings. 5% House Rake · 7.5% Captain&apos;s Cut on Long wins.
+              </p>
+            </div>
+            <span className="lobby-chip is-active !min-h-7 !px-3 !text-[11px]">
+              {openFundedRooms.length} Open Table{openFundedRooms.length === 1 ? "" : "s"}
+            </span>
+          </div>
+
+          <div className="mt-4 space-y-4">
+            {openFundedRooms.map((room) => (
+              <div key={room.id} className="account-panel-inset rounded-xl p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="lobby-code-chip">{room.id}</span>
+                    <span className="font-display text-base tracking-wide text-[#fbf9ee] uppercase">
+                      {room.wager?.entryUsd} Clearing Entry
+                    </span>
+                    <span className="font-mono text-[11px] text-[#a9e9df] tabular-nums">
+                      {room.seats.length}/{room.playerLimit} seated
+                    </span>
+                  </div>
+                  <Link
+                    to="/room/$code"
+                    params={{ code: room.id }}
+                    className="classic-btn classic-btn--tiny"
+                  >
+                    Open Waiting Room
+                  </Link>
+                </div>
+
+                <ul className="wait-seat-grid">
+                  {room.seats
+                    .filter((s) => !s.isBot)
+                    .map((seat) => (
+                      <li key={seat.userId} className="wait-seat-card">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="truncate font-display text-base tracking-wider text-[#fbf9ee] uppercase">
+                              {seat.name}
+                            </p>
+                            {seat.userId === room.creatorId ? (
+                              <span className="wallet-pill">Host</span>
+                            ) : null}
+                            {seat.username ? (
+                              <span className="font-mono text-xs text-[#a9e9df]/85">
+                                @{seat.username}
+                              </span>
+                            ) : null}
+                          </div>
+
+                          <PlayerBackingSeatStats
+                            seat={seat}
+                            showLeveraged={Boolean(seat.isLeveragedEntry)}
+                            showBackAction={true}
+                            onOpenBacking={() => setBackingSelection({ room, seat })}
+                          />
+                        </div>
+                      </li>
+                    ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : null}
+
+      <PlayerBackingSlipDialog
+        open={backingSelection !== null}
+        roomId={backingSelection?.room.id ?? ""}
+        seat={backingSelection?.seat ?? null}
+        entryUsd={backingSelection?.room.wager?.entryUsd}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setBackingSelection(null);
+        }}
+        onBetPlaced={() => setRefreshTick((n) => n + 1)}
+      />
     </main>
   );
 }

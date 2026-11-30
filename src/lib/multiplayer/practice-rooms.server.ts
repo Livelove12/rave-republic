@@ -27,6 +27,8 @@ export async function handlePracticeRooms(request: Request, database?: Sql, now 
     if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
     const origin = request.headers.get("origin");
     if (origin && origin !== new URL(request.url).origin) return json({ error: "Cross-origin room updates are not allowed" }, 403);
+    const fetchSite = request.headers.get("sec-fetch-site");
+    if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") return json({ error: "Cross-site room updates are not allowed" }, 403);
     const text = await request.text();
     if (text.length > 2048) return json({ error: "Room request too large" }, 413);
     let input: unknown;
@@ -36,6 +38,16 @@ export async function handlePracticeRooms(request: Request, database?: Sql, now 
     const data = parsed.data;
     const hash = createHash("sha256").update(data.key).digest("hex");
     if (data.op === "create") {
+      const [counts] = await sql.query<{ open_count: number; recent_count: number }>(
+        `SELECT
+           count(*) FILTER (WHERE status = 'open')::integer AS open_count,
+           count(*) FILTER (WHERE created_at > now() - interval '60 seconds')::integer AS recent_count
+         FROM public_practice_rooms WHERE host_key_hash = $1`,
+        [hash],
+      );
+      if ((counts?.open_count ?? 0) >= 5 || (counts?.recent_count ?? 0) >= 10) {
+        return json({ error: "Too many practice rooms created. Wait before creating another." }, 429);
+      }
       const code = randomBytes(4).toString("hex").toUpperCase();
       await sql.query("INSERT INTO public_practice_rooms (code, host_key_hash, host_name, player_limit, occupied, status, creator_last_active_at) VALUES ($1,$2,$3,$4,1,'open',$5)", [code, hash, data.hostName, data.limit, new Date(now).toISOString()]);
       return json({ code }, 201);

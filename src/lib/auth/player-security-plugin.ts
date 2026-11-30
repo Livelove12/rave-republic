@@ -68,7 +68,6 @@ export function playerSecurity(storage: PlayerSecurityStorage) {
             "/set-password": "password-set",
             "/revoke-sessions": "sessions-revoked",
             "/revoke-other-sessions": "other-sessions-revoked",
-            "/reset-password": "password-reset",
           };
           const kind = kindMap[ctx.path ?? ""];
           if (!kind) return;
@@ -104,6 +103,17 @@ export function playerSecurity(storage: PlayerSecurityStorage) {
           if (rows.length !== 1) throw new APIError("FORBIDDEN", { message: "Account link expired or was already used" });
           await (await storage.database()).query("INSERT INTO player_account_events(player_id,kind,metadata) VALUES($1,'sign-in-method-linked',$2::jsonb)", [session.user.id, JSON.stringify({ provider: account.providerId })]);
         } },
+      } },
+      // Better Auth's supported reset hook. The account update hook only sees
+      // the affected-row count, so the owner is resolved here instead. The
+      // `enabled: false` is only a merge default: real options win in defu, so
+      // this can never switch password auth on.
+      emailAndPassword: { enabled: false, onPasswordReset: async ({ user }) => {
+        try {
+          await recordAccountAuditEvent(await storage.database(), user.id, "password-reset", {});
+        } catch {
+          // Never break a completed password reset if audit logging fails.
+        }
       } } } };
     },
     endpoints: {

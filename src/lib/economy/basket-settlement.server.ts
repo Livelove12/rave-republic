@@ -8,6 +8,7 @@ import { isSolanaAddress, type SolanaNetwork } from "../solana/network.ts";
 import { isWagerSignature, isSupportedTokenProgram, type WagerRpc } from "../solana/helius-wagers.server.ts";
 import { verifyBasketCustody, verifyBasketWithdrawalMovement } from "../solana/helius-baskets.server.ts";
 import type { WagerPrice } from "../solana/wager-prices.server.ts";
+import { assertClearedEconomyFundsSource } from "./feature-purchases.server.ts";
 
 const decode = <T>(value: unknown): T => typeof value === "string" ? JSON.parse(value) : value as T;
 function canonical(value: unknown): string {
@@ -46,7 +47,7 @@ function ready(adapter: BasketAdapters) {
   if (!adapter.enabled || !adapter.onchainIdempotency || adapter.network !== "mainnet-beta" || !adapter.escrowProgram || !isSolanaAddress(adapter.escrowProgram)) throw new Error("Reviewed multi-asset escrow integration is disabled");
 }
 
-async function derivePlan(sql: Sql, matchId: string): Promise<BasketPlan> {
+async function derivePlan(sql: Pick<Sql, "query">, matchId: string): Promise<BasketPlan> {
   const [match] = await sql.query<{ room_id: string; state: unknown; action_revision: number; entry_usd_micros: string }>(`SELECT m.room_id,m.state,m.action_revision,c.entry_usd_micros::text
     FROM matches m JOIN match_currency_terms c ON c.match_id=m.id WHERE m.id=$1 FOR UPDATE OF m`, [matchId]);
   if (!match) throw new Error("Funded match currency terms required");
@@ -55,8 +56,10 @@ async function derivePlan(sql: Sql, matchId: string): Promise<BasketPlan> {
   const balances = journal && decode<{ balances: Record<string, string> }>(journal.payload).balances;
   const frame = gameplayBalances(state);
   if (!balances || !sameBalances(frame, Object.fromEntries(Object.keys(frame).map(key => [key, balances[key]!])))) throw new Error("Final game money journal does not reconcile");
-  const rows = await sql.query<any>(`SELECT d.*,d.id::text AS deposit_id,d.token_atoms::text AS atoms,d.usd_micros::text AS usd,t.escrow_program
+  const rows = await sql.query<any>(`SELECT d.*,d.id::text AS deposit_id,d.token_atoms::text AS atoms,d.usd_micros::text AS usd,t.escrow_program,t.clearing_fee_bps
     FROM wager_deposits d JOIN room_wager_terms t ON t.room_id=d.room_id WHERE d.room_id=$1 ORDER BY d.id`, [match.room_id]);
+  const clearingFeeBps = rows.length ? Number(rows[0].clearing_fee_bps ?? 0) : 0;
+  if (rows.some(row => Number(row.clearing_fee_bps ?? 0) !== clearingFeeBps)) throw new Error("Inconsistent room clearing fee rate");
   const lots: BasketLot[] = rows.map(row => {
     const receipt = decode<any>(row.receipt);
     if (row.usd !== match.entry_usd_micros) throw new Error("Accepted game value mismatch");
@@ -64,11 +67,45 @@ async function derivePlan(sql: Sql, matchId: string): Promise<BasketPlan> {
       tokenAtoms: row.atoms, usdMicros: row.usd, price: decode(row.price), conversionRate: decode(row.conversion_rate), signature: row.signature,
       acceptedAt: Number(row.accepted_at), startingUnits: 1500, escrowProgram: row.escrow_program, vaultTokenAccount: receipt.vaultTokenAccount, vaultOwner: receipt.vaultOwner };
   });
-  return planBasketSettlement({ matchId, roomId: match.room_id, revision: Number(match.action_revision), stateHash: basketHash(state), state, lots });
+  const basePlan = planBasketSettlement({ matchId, roomId: match.room_id, revision: Number(match.action_revision), stateHash: basketHash(state), state, lots, clearingFeeBps });
+  const [hasPnl] = await sql.query<{ exists: boolean }>("SELECT to_regclass('match_bank_settlement_pnl') IS NOT NULL AS exists");
+  if (!hasPnl?.exists) return basePlan;
+  const [pnl] = await sql.query<{ capped_topup_atoms: string }>(
+    "SELECT capped_topup_atoms::text FROM match_bank_settlement_pnl WHERE match_id=$1",
+    [matchId],
+  );
+  const topup = pnl ? BigInt(pnl.capped_topup_atoms) : 0n;
+  if (topup <= 0n) return basePlan;
+  const totalEligible = BigInt(basePlan.totalEligibleUnits);
+  const payouts = basePlan.holdings
+    .filter(h => BigInt(h.eligibleUnits) > 0n)
+    .sort((a, b) => a.userId.localeCompare(b.userId))
+    .map(h => ({
+      userId: h.userId,
+      atoms: (topup * BigInt(h.eligibleUnits) / totalEligible).toString(),
+    }));
+  const [hasVault] = await sql.query<{ exists: boolean }>("SELECT to_regclass('central_bank_vault') IS NOT NULL AS exists");
+  const vaultRow = hasVault?.exists
+    ? (await sql.query<{ mint: string }>("SELECT mint FROM central_bank_vault WHERE id=1"))[0]
+    : undefined;
+  return planBasketSettlement({
+    matchId,
+    roomId: match.room_id,
+    revision: Number(match.action_revision),
+    stateHash: basketHash(state),
+    state,
+    lots,
+    clearingFeeBps,
+    centralBankTopup: {
+      mint: vaultRow?.mint ?? lots[0]?.mint ?? null,
+      cappedTopupAtoms: topup.toString(),
+      payouts,
+    },
+  });
 }
 
 /** Existing match completion transaction: plan only, never credits money. */
-export async function queueBasketSettlement(sql: Sql, matchId: string, now: number): Promise<void> {
+export async function queueBasketSettlement(sql: Pick<Sql, "query">, matchId: string, now: number): Promise<void> {
   time(now);
   const plan = await derivePlan(sql, matchId), hash = basketHash(plan);
   await sql.query("INSERT INTO basket_settlement_plans(match_id,room_id,plan_hash,state_hash,action_revision,payload,created_at) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7) ON CONFLICT DO NOTHING", [matchId, plan.roomId, hash, plan.stateHash, plan.revision, JSON.stringify(plan), now]);
@@ -112,8 +149,9 @@ export async function verifyAndCreditBasket(sql: Sql, adapter: BasketAdapters, m
   });
 }
 
-export async function reserveBasketWithdrawal(sql: Sql, userId: string, input: { requestId: string; network: SolanaNetwork; mint: string; amount: string; destination: string }, now: number): Promise<{ id: string; status: string }> {
+export async function reserveBasketWithdrawal(sql: Sql, userId: string, input: { requestId: string; network: SolanaNetwork; mint: string; amount: string; destination: string; fundingSource?: string }, now: number): Promise<{ id: string; status: string }> {
   time(now);
+  assertClearedEconomyFundsSource(input.fundingSource, ["basket_entitlements"]);
   if (userId === "dev-user" || !isSolanaAddress(input.destination) || !isSolanaAddress(input.mint) || input.network !== "mainnet-beta" || positive(input.amount) > 18_446_744_073_709_551_615n) throw new Error("Invalid authenticated asset withdrawal");
   await sql.query("SELECT pg_advisory_xact_lock(hashtext($1)::bigint)", [`basket:${userId}`]);
   const [previous] = await sql.query<any>("SELECT id::text,status,network,mint,amount::text,destination FROM basket_withdrawals WHERE user_id=$1 AND request_id=$2", [userId, input.requestId]);
@@ -171,7 +209,26 @@ export async function runBasketAutomation(sql: Sql, adapter: BasketAdapters, now
     try { await adapter.transaction(tx => queueBasketSettlement(tx, intent.match_id, now)); }
     catch { result.pending++; /* Remains reserved and retryable; never mint a fallback payout. */ }
   }
-  const plans = await sql.query<{ match_id: string }>("SELECT p.match_id FROM basket_settlement_plans p LEFT JOIN basket_settlement_receipts r ON r.match_id=p.match_id WHERE r.match_id IS NULL ORDER BY p.created_at,p.match_id LIMIT 100");
+  const [hasOutboxReg] = await sql.query<{ exists: boolean }>(
+    "SELECT to_regclass('direct_payout_outbox') IS NOT NULL AS exists",
+  );
+  const plans = await sql.query<{ match_id: string }>(
+    hasOutboxReg?.exists
+      ? `SELECT p.match_id
+           FROM basket_settlement_plans p
+           LEFT JOIN basket_settlement_receipts r ON r.match_id = p.match_id
+           LEFT JOIN direct_payout_outbox o ON o.match_id = p.match_id
+          WHERE r.match_id IS NULL
+            AND o.match_id IS NULL
+          ORDER BY p.created_at, p.match_id
+          LIMIT 100`
+      : `SELECT p.match_id
+           FROM basket_settlement_plans p
+           LEFT JOIN basket_settlement_receipts r ON r.match_id = p.match_id
+          WHERE r.match_id IS NULL
+          ORDER BY p.created_at, p.match_id
+          LIMIT 100`,
+  );
   for (const plan of plans) {
     try { if (await verifyAndCreditBasket(sql, adapter, plan.match_id, now)) result.confirmed++; }
     catch { result.pending++; }

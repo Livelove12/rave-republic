@@ -1,3 +1,5 @@
+import type { Sql } from "../db.ts";
+
 /** Resolve origin from the server request, never from a submitted domain/URI. */
 async function proofContext(userId: string, bearerToken?: string) {
   if (userId === "dev-user") throw new Error("Sign in with a real account to verify wallet ownership");
@@ -11,7 +13,7 @@ async function proofContext(userId: string, bearerToken?: string) {
   if (origin !== requestOrigin || request.headers.get("origin") !== origin) throw new Error("Wallet proof requires the exact application origin");
   const headers = new Headers(request.headers);
   if (bearerToken) headers.set("Authorization", `Bearer ${bearerToken}`);
-  const session = await auth.api.getSession({ headers });
+  const session = await auth.api.getSession({ headers, query: { disableCookieCache: true } });
   if (!session?.session?.id || session.user.id !== userId) throw new Error("Sign in to verify wallet ownership");
   const network = process.env.VITE_SOLANA_NETWORK ?? "devnet";
   if (network !== "devnet" && network !== "mainnet-beta") throw new Error("Unsupported Solana network");
@@ -22,6 +24,26 @@ async function proofContext(userId: string, bearerToken?: string) {
 }
 
 type ProofSession = { userId: string; bearerToken?: string };
+
+/**
+ * Rotating a verified wallet must invalidate every session and wallet-login
+ * grant that was derived from the previous key. Migration 0021 also enforces
+ * this in the database; this explicit delete keeps the guarantee inside the
+ * verification transaction and covers schemas where the trigger is absent.
+ */
+export async function revokeRotatedWalletGrants(
+  sql: Pick<Sql, "query">,
+  userId: string,
+  previousPubkey: string,
+  nextPubkey: string,
+): Promise<void> {
+  if (previousPubkey === nextPubkey) return;
+  await sql.query(
+    `DELETE FROM "session" WHERE id IN (SELECT session_id FROM player_wallet_sessions WHERE player_id = $1)`,
+    [userId],
+  );
+  await sql.query("DELETE FROM player_wallet_logins WHERE player_id = $1 AND pubkey <> $2", [userId, nextPubkey]);
+}
 
 /** Server-only implementation; context must come from authMiddleware. */
 export async function requestWalletChallengeForSession(context: ProofSession, data: { pubkey: string }) {
@@ -51,8 +73,10 @@ export async function requestWalletChallengeForSession(context: ProofSession, da
 /** Server-only implementation; context must come from authMiddleware. */
 export async function verifyWalletChallengeForSession(context: ProofSession, data: { challengeId: string; signature: string }) {
     const binding = await proofContext(context.userId, context.bearerToken);
-    const { withSqlTransaction } = await import("@/lib/db");
+    const { getSql, withSqlTransaction } = await import("@/lib/db");
+    const { limitPlayerRequest } = await import("@/lib/player/accounts.server");
     const { verifyWalletProof } = await import("./wallet-proof");
+    await limitPlayerRequest(await getSql(), context.userId, "wallet-proof-verify", 15, 300);
     type Row = {
       id: string; user_id: string; session_id: string; pubkey: string; domain: string; uri: string;
       network: "devnet" | "mainnet-beta"; nonce: string; message: string;
@@ -72,10 +96,16 @@ export async function verifyWalletChallengeForSession(context: ProofSession, dat
         WHERE id = ${row.id} AND user_id = ${context.userId} AND session_id = ${binding.sessionId}
         AND used_at IS NULL AND expires_at > clock_timestamp() RETURNING id`;
       if (consumed.length !== 1) throw new Error("Wallet challenge expired or already used");
+      const [previous] = await sql<{ pubkey: string }>`SELECT pubkey FROM verified_wallets WHERE user_id = ${context.userId} FOR UPDATE`;
       // Unique pubkey constraint rejects wallets already verified by another account.
       const [wallet] = await sql<{ pubkey: string; verified_at: string | Date }>`INSERT INTO verified_wallets (user_id, pubkey)
         VALUES (${context.userId}, ${row.pubkey}) ON CONFLICT (user_id)
         DO UPDATE SET pubkey = EXCLUDED.pubkey, verified_at = clock_timestamp() RETURNING pubkey, verified_at`;
+      // Rotating the verified wallet must revoke wallet-derived sessions and
+      // disable any wallet-login grant tied to the previous key.
+      if (previous) {
+        await revokeRotatedWalletGrants(sql, context.userId, previous.pubkey, row.pubkey);
+      }
       return { pubkey: wallet.pubkey, verifiedAt: new Date(wallet.verified_at).toISOString() };
     });
 }

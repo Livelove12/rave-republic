@@ -77,8 +77,22 @@ test("summarizeCreateRoomDraft produces clean summary metadata for each room mod
   assert.equal(demo.seatsLabel, "3 players");
 
   const usd = summarizeCreateRoomDraft(
-    makeDraft({ mode: "account", wagerEnabled: true, useUsdEntry: true, usdEntry: "5" }),
+    makeDraft({ mode: "account", wagerEnabled: true, useUsdEntry: true, usdEntry: "5", clearingMode: "friend_clearing" }),
   );
   assert.equal(usd.modeLabel, "Funded SPL room");
+  assert.equal(usd.clearingLabel, "Friend Clearing (9% Fee)");
   assert.equal(usd.entryLabel, "$5.00 USD (SPL)");
+
+  const cappedFriend = validateCreateRoomDraft(
+    makeDraft({
+      mode: "account",
+      wagerEnabled: true,
+      useUsdEntry: true,
+      usdEntry: "5",
+      clearingMode: "friend_clearing",
+      friendClearingRemaining: 0,
+    }),
+  );
+  assert.equal(cappedFriend.valid, false);
+  assert.match(cappedFriend.errors.clearingMode ?? "", /0 left today/i);
 });

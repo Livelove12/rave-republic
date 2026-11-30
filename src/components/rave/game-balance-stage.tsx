@@ -4,8 +4,12 @@ import { useGameWallet } from "@/components/rave/game-wallet-provider";
 import {
   computeInGamePortfolio,
   exactUsdToNumber,
-  formatWithdrawalStatus,
 } from "@/components/rave/game-wallet-holdings.ts";
+import {
+  ClearedAllowanceMeter,
+  solscanAccountUrl,
+  SolscanReceiptLink,
+} from "@/components/rave/solscan-receipt-link.tsx";
 import {
   AssetIcon,
   formatPct,
@@ -13,20 +17,47 @@ import {
   formatUsdDelta,
   tokenDisplayName,
 } from "@/components/rave/wallet-asset-icon.tsx";
-import type { getBasketMarketValues } from "@/lib/economy/account-api.ts";
+import {
+  sendFromEmbeddedWallet,
+  type EmbeddedWalletOverviewPayload,
+  type getBasketMarketValues,
+} from "@/lib/economy/account-api.ts";
 import type { BasketAccountView } from "@/lib/economy/basket-account.server.ts";
 import type { ExactUsd } from "@/lib/economy/basket-values.ts";
 import type { ApprovedWagerToken } from "@/lib/economy/wagers.server.ts";
 import type { MatchHistoryEntry, WalletView } from "@/lib/rave/types.ts";
-import { explorerTx, formatUnits, networkConfig, type SolanaNetwork } from "@/lib/solana/network.ts";
-import { ExternalLink, Gamepad2, Landmark } from "lucide-react";
-import type { ReactNode } from "react";
+import { formatUnits, isSolanaAddress, networkConfig, type SolanaNetwork } from "@/lib/solana/network.ts";
+import { ArrowUpRight, Check, Copy, ExternalLink, Gamepad2, Landmark } from "lucide-react";
+import { useState, type FormEvent, type ReactNode } from "react";
 
 type BasketMark = Awaited<ReturnType<typeof getBasketMarketValues>>[number];
 
 function shortRef(value: string): string {
   return `${value.slice(0, 6)}…${value.slice(-4)}`;
 }
+
+function decimalToAtoms(raw: string, decimals: number): string | null {
+  const cleaned = raw.trim();
+  if (!/^\d+(?:\.\d+)?$/.test(cleaned)) return null;
+  const [whole = "0", frac = ""] = cleaned.split(".");
+  if (frac.length > decimals) return null;
+  const combined = `${whole}${frac.padEnd(decimals, "0")}`.replace(/^0+/, "");
+  if (!combined || !/^[1-9]\d{0,19}$/.test(combined)) return null;
+  return combined;
+}
+
+const ACTION_RECEIPT_LABEL: Record<string, string> = {
+  match_payout: "Match Payout",
+  exchange_trade: "Boardwalk Exchange Trade",
+  exchange_instant_buy: "Boardwalk Instant Buy",
+  exchange_bid_accept: "Boardwalk Bid Accepted",
+  bank_right_buy: "Bank Right Purchase",
+  mortgage_disburse: "Mortgage Disbursement",
+  foreclosure: "Foreclosure Settlement",
+  backing_bet: "Backing Escrow Stake",
+  backing_payout: "Backing Settlement Payout",
+  epoch_claim: "5h Epoch Rent Claim",
+};
 
 type MergedSplHolding = {
   key: string;
@@ -50,6 +81,8 @@ export function GameBalanceStage({
   basketMarks,
   wlTokens,
   matches,
+  embeddedOverview,
+  onEmbeddedTransferSuccess,
   isDevFallback,
   error,
 }: {
@@ -59,21 +92,52 @@ export function GameBalanceStage({
   basketMarks: BasketMark[];
   wlTokens: ApprovedWagerToken[];
   matches: MatchHistoryEntry[];
+  embeddedOverview?: EmbeddedWalletOverviewPayload | null;
+  onEmbeddedTransferSuccess?: () => void;
   isDevFallback: boolean;
   error: string | null;
 }) {
   const gameWallet = useGameWallet();
+  const [copiedAddr, setCopiedAddr] = useState(false);
+  const [sendOpen, setSendOpen] = useState(false);
+  const [sendDest, setSendDest] = useState("");
+  const [sendMint, setSendMint] = useState<string>(embeddedOverview?.primaryMint ?? "");
+  const [sendAmountInput, setSendAmountInput] = useState("");
+  const [sendBusy, setSendBusy] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
+  const [sendSuccessTx, setSendSuccessTx] = useState<string | null>(null);
 
-  let configuredNetwork: SolanaNetwork = "devnet";
-  try {
-    configuredNetwork = networkConfig(import.meta.env).network;
-  } catch {
-    configuredNetwork = "devnet";
+  let configuredNetwork: SolanaNetwork = embeddedOverview?.network ?? "devnet";
+  if (!embeddedOverview?.network) {
+    try {
+      configuredNetwork = networkConfig(import.meta.env).network;
+    } catch {
+      configuredNetwork = "devnet";
+    }
   }
 
-  // Merge allowlisted SPL tokens earned through finished Monopoly matches.
+  // Merge live on-chain SPL holdings from the user's embedded Solana wallet with allowlisted tokens.
   const rowsMap = new Map<string, MergedSplHolding>();
+  for (const token of embeddedOverview?.tokens ?? []) {
+    rowsMap.set(`${configuredNetwork}:${token.mint}`, {
+      key: `${configuredNetwork}:${token.mint}`,
+      network: configuredNetwork,
+      mint: token.mint,
+      symbol: token.symbol,
+      name: token.name || tokenDisplayName(token.symbol),
+      decimals: token.decimals,
+      house: false,
+      availableAtoms: token.amountAtoms,
+      reservedAtoms: "0",
+      withdrawnAtoms: "0",
+      referenceUsd: null,
+      liveMark: null,
+    });
+  }
+
   for (const asset of basket?.assets ?? []) {
+    const key = `${asset.network}:${asset.mint}`;
+    const existing = rowsMap.get(key);
     const mark =
       basketMarks.find(
         (m) =>
@@ -81,20 +145,26 @@ export function GameBalanceStage({
           m.mint === asset.mint &&
           m.availableAtoms === asset.availableAtoms,
       ) ?? null;
-    rowsMap.set(`${asset.network}:${asset.mint}`, {
-      key: `${asset.network}:${asset.mint}`,
-      network: asset.network,
-      mint: asset.mint,
-      symbol: asset.symbol,
-      name: tokenDisplayName(asset.symbol),
-      decimals: asset.decimals,
-      house: false,
-      availableAtoms: asset.availableAtoms,
-      reservedAtoms: asset.reservedAtoms,
-      withdrawnAtoms: asset.withdrawnAtoms,
-      referenceUsd: asset.availableReferenceUsd,
-      liveMark: mark,
-    });
+    if (existing) {
+      existing.reservedAtoms = asset.reservedAtoms;
+      existing.referenceUsd = existing.referenceUsd ?? asset.availableReferenceUsd;
+      existing.liveMark = mark;
+    } else {
+      rowsMap.set(key, {
+        key,
+        network: asset.network,
+        mint: asset.mint,
+        symbol: asset.symbol,
+        name: tokenDisplayName(asset.symbol),
+        decimals: asset.decimals,
+        house: false,
+        availableAtoms: embeddedOverview?.liveRpcStatus === "ok" ? "0" : asset.availableAtoms,
+        reservedAtoms: asset.reservedAtoms,
+        withdrawnAtoms: asset.withdrawnAtoms,
+        referenceUsd: asset.availableReferenceUsd,
+        liveMark: mark,
+      });
+    }
   }
 
   for (const token of wlTokens) {
@@ -126,10 +196,22 @@ export function GameBalanceStage({
     splHoldings,
     basket,
   );
+  const heroBalanceDisplay =
+    embeddedOverview?.liveRpcStatus === "ok"
+      ? embeddedOverview.totalOnChainUsdDisplay
+      : heroSplDisplay;
+
+  const embeddedAddress = embeddedOverview?.address ?? null;
+  const activeSendMint =
+    sendMint && splHoldings.some((h) => h.mint === sendMint)
+      ? sendMint
+      : embeddedOverview?.primaryMint || splHoldings[0]?.mint || "";
+  const selectedSendHolding =
+    splHoldings.find((h) => h.mint === activeSendMint) ?? splHoldings[0] ?? null;
 
   const gameWalletPill =
     gameWallet.state?.status === "ready"
-      ? { label: "Auto wallet: Ready", tone: "wallet-pill--ok" }
+      ? { label: "Self-Custody Ready", tone: "wallet-pill--ok" }
       : gameWallet.state && !gameWallet.state.providerConfigured
         ? { label: "Auto wallet: Off", tone: "" }
         : gameWallet.state?.status === "revoked"
@@ -138,26 +220,111 @@ export function GameBalanceStage({
             ? { label: "Auto wallet: Retry", tone: "wallet-pill--warn" }
             : { label: "Auto wallet: Syncing", tone: "" };
 
-  const withdrawals = basket?.withdrawals ?? [];
-  const hasActivity = withdrawals.length > 0 || matches.length > 0;
+  const onchainReceipts = embeddedOverview?.onchainReceipts ?? [];
+  const hasActivity = onchainReceipts.length > 0 || matches.length > 0;
   const playerLabel = wallet.username ? `@${wallet.username}` : wallet.name;
+
+  async function handleCopyAddress() {
+    if (!embeddedAddress || !navigator.clipboard) return;
+    try {
+      await navigator.clipboard.writeText(embeddedAddress);
+      setCopiedAddr(true);
+      window.setTimeout(() => setCopiedAddr(false), 1800);
+    } catch {
+      // Ignore clipboard permission failures cleanly.
+    }
+  }
+
+  async function handleSendExternal(e: FormEvent) {
+    e.preventDefault();
+    if (sendBusy || !embeddedAddress || !selectedSendHolding) return;
+    const dest = sendDest.trim();
+    if (!isSolanaAddress(dest)) {
+      setSendError("Enter a valid Solana wallet address (Phantom, Solflare, etc.).");
+      return;
+    }
+    const atoms = decimalToAtoms(sendAmountInput, selectedSendHolding.decimals);
+    if (!atoms) {
+      setSendError(`Enter a valid ${selectedSendHolding.symbol} amount (up to ${selectedSendHolding.decimals} decimals).`);
+      return;
+    }
+    setSendBusy(true);
+    setSendError(null);
+    setSendSuccessTx(null);
+    try {
+      const res = await sendFromEmbeddedWallet({
+        data: {
+          destinationAddress: dest,
+          mint: selectedSendHolding.mint,
+          amountAtoms: atoms,
+          decimals: selectedSendHolding.decimals,
+          requestId: crypto.randomUUID(),
+        },
+      });
+      setSendSuccessTx(res.txSignature);
+      setSendAmountInput("");
+      onEmbeddedTransferSuccess?.();
+    } catch (err) {
+      setSendError(
+        err instanceof Error ? err.message : "Could not broadcast self-custody transfer.",
+      );
+    } finally {
+      setSendBusy(false);
+    }
+  }
 
   return (
     <section className="classic-panel ext-wallet-shell p-5 sm:p-7" aria-label="Game Balance Wallet">
-      {/* 1. Account selector at top (no Refresh button) */}
+      {/* 1. Account selector + Address Copy / Solscan Pill */}
       <header className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           {accountSelector}
           <ContextualHelp
-            label="About Game Balance Wallet"
-            title="Game Balance Wallet"
-            summary="Holds allowlisted USDC, USDT, and WL tokens settled from finished Monopoly matches. Outside funds never mix in here."
+            label="About Embedded Solana Wallet"
+            title="Non-Custodial Embedded Wallet"
+            summary="Your embedded Ed25519 Solana wallet holds live on-chain SPL tokens with 100% self-custody and zero withdrawal gate. Cleared match winnings also unlock Exchange, Rights, and Backing access."
             category="wallet"
             topic="game-balance-wallet"
           />
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {!isDevFallback && gameWalletPill.label !== "Auto wallet: Ready" ? (
+          {embeddedAddress ? (
+            <div
+              className="wallet-pill wallet-pill--ok inline-flex items-center gap-2 font-[family-name:var(--font-mono)]"
+              data-testid="embedded-wallet-address-pill"
+            >
+              <span>{shortRef(embeddedAddress)}</span>
+              <button
+                type="button"
+                onClick={() => void handleCopyAddress()}
+                className="inline-flex items-center gap-1 underline underline-offset-2 hover:text-[#fbf9ee]"
+                title="Copy embedded Solana address"
+              >
+                {copiedAddr ? (
+                  <>
+                    <Check className="h-3 w-3" aria-hidden="true" />
+                    <span>Copied</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3 w-3" aria-hidden="true" />
+                    <span>Copy</span>
+                  </>
+                )}
+              </button>
+              <span aria-hidden="true">·</span>
+              <a
+                href={solscanAccountUrl(embeddedAddress)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-0.5 underline underline-offset-2 hover:text-[#fbf9ee]"
+                title="View embedded wallet on Solscan"
+              >
+                <span>View on Solscan</span>
+                <ExternalLink className="h-3 w-3" aria-hidden="true" />
+              </a>
+            </div>
+          ) : !isDevFallback && gameWalletPill.label !== "Self-Custody Ready" ? (
             <span className={`wallet-pill ${gameWalletPill.tone}`}>{gameWalletPill.label}</span>
           ) : (
             <span className="wallet-pill">In-game Solana</span>
@@ -165,16 +332,21 @@ export function GameBalanceStage({
         </div>
       </header>
 
-      {/* 2. Prominent in-game SPL portfolio balance */}
+      {/* 2. Live On-Chain Embedded Wallet Balance */}
       <div className="mt-5">
-        <p className="ext-hero-balance tabular-nums">{heroSplDisplay}</p>
+        <p className="font-[family-name:var(--font-mono)] text-[10px] tracking-[0.16em] text-[#a9e9df]/90 uppercase">
+          Live On-Chain Embedded Wallet Balance
+        </p>
+        <p className="ext-hero-balance mt-0.5 tabular-nums" data-testid="embedded-hero-balance">
+          {heroBalanceDisplay}
+        </p>
 
-        {/* 3. In-game portfolio performance & grounded game-room entry status */}
+        {/* 3. Live SOL / portfolio standing */}
         <div className="ext-perf-row mt-2.5">
           {perfDeltaUsd !== null && perfDeltaPct !== null ? (
             <>
               <span
-                className={`font-mono text-sm font-semibold tabular-nums ${perfDeltaUsd >= 0 ? "ext-perf-value--up" : "ext-perf-value--down"}`}
+                className={`font-[family-name:var(--font-mono)] text-sm font-semibold tabular-nums ${perfDeltaUsd >= 0 ? "ext-perf-value--up" : "ext-perf-value--down"}`}
               >
                 {formatUsdDelta(perfDeltaUsd)}
               </span>
@@ -183,20 +355,32 @@ export function GameBalanceStage({
               >
                 {formatPct(perfDeltaPct)}
               </span>
-              <span className="font-mono text-xs text-[#a9e9df]/85">· vs match entry</span>
             </>
           ) : null}
-          <p className="font-mono text-xs text-[#a9e9df]/90">
-            {playerLabel} · Match-settled SPL
+          <p className="font-[family-name:var(--font-mono)] text-xs text-[#a9e9df]/90">
+            {playerLabel} · {embeddedOverview ? `${embeddedOverview.solBalance} SOL · Zero Lockup` : "Self-Custody SPL"}
           </p>
           {hasReservedSpl ? (
-            <span className="wallet-pill">Reserved payout pending</span>
+            <span className="wallet-pill">In-flight match escrow</span>
           ) : null}
         </div>
       </div>
 
-      {/* 4. Two equal-width rounded primary action buttons side by side */}
-      <div className="ext-action-row mt-6">
+      {/* 4. Cleared Economy Allowance Meter inside .sunken-recess */}
+      {!isDevFallback ? (
+        <div className="mt-4">
+          <ClearedAllowanceMeter
+            onChainAtoms={embeddedOverview?.onChainPrimaryAtoms ?? "0"}
+            clearedAllowanceAtoms={embeddedOverview?.clearedAllowanceAtoms ?? "0"}
+            symbol={embeddedOverview?.primarySymbol ?? "USDC"}
+            decimals={embeddedOverview?.primaryDecimals ?? 6}
+            liveRpcStatus={embeddedOverview?.liveRpcStatus ?? "unprovisioned"}
+          />
+        </div>
+      ) : null}
+
+      {/* 5. Action row: Play, Economy, and 100% Self-Custody Send to External Wallet */}
+      <div className="ext-action-row mt-5 flex-wrap">
         <Link to="/" className="classic-btn classic-btn--green ext-action-pill gap-2">
           <Gamepad2 className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span>Play</span>
@@ -205,7 +389,121 @@ export function GameBalanceStage({
           <Landmark className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span>Economy</span>
         </Link>
+        {!isDevFallback ? (
+          <button
+            type="button"
+            className="classic-btn classic-btn--gold-orange ext-action-pill gap-2"
+            disabled={!embeddedAddress}
+            onClick={() => {
+              setSendOpen((prev) => !prev);
+              setSendError(null);
+            }}
+            title="Send SPL to an external wallet (user-paid SOL gas · not relayer sponsored)"
+            data-testid="open-external-send-btn"
+          >
+            <ArrowUpRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>Send to External Wallet</span>
+          </button>
+        ) : null}
       </div>
+
+      {/* Zero-Lockup External Wallet Transfer Drawer */}
+      {sendOpen && embeddedAddress ? (
+        <form
+          onSubmit={(e) => void handleSendExternal(e)}
+          className="sunken-recess mt-4 space-y-3 rounded-lg border border-[#8ed8d1]/30 p-4"
+          data-testid="external-self-custody-form"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="font-display text-sm tracking-wide text-[#fbf9ee] uppercase">
+                Send to External Wallet (Phantom / Solflare)
+              </h3>
+              <p className="font-[family-name:var(--font-mono)] text-[11px] text-[#a9e9df]">
+                100% self-custody. Sending tokens out to an external wallet removes their Cleared Allowance. User-paid SOL gas · not relayer sponsored.
+              </p>
+            </div>
+            <span className="wallet-pill wallet-pill--warn font-[family-name:var(--font-mono)]">User-Paid SOL Gas</span>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-3">
+            <label className="block sm:col-span-2">
+              <span className="mb-1 block font-[family-name:var(--font-mono)] text-[10px] font-bold tracking-wider text-[#a9e9df] uppercase">
+                Destination Solana Address
+              </span>
+              <input
+                type="text"
+                value={sendDest}
+                onChange={(e) => setSendDest(e.target.value)}
+                placeholder="Phantom / Solflare public address"
+                className="w-full rounded border border-[#8ed8d1]/35 bg-[#072624] px-3 py-2 font-[family-name:var(--font-mono)] text-xs text-[#fbf9ee] placeholder:text-[#a9e9df]/50"
+                required
+              />
+            </label>
+
+            <label className="block">
+              <span className="mb-1 block font-[family-name:var(--font-mono)] text-[10px] font-bold tracking-wider text-[#a9e9df] uppercase">
+                Token &amp; Amount ({selectedSendHolding?.symbol ?? "USDC"})
+              </span>
+              <div className="flex gap-1.5">
+                {splHoldings.length > 1 ? (
+                  <select
+                    value={activeSendMint}
+                    onChange={(e) => setSendMint(e.target.value)}
+                    className="rounded border border-[#8ed8d1]/35 bg-[#072624] px-2 py-2 font-[family-name:var(--font-mono)] text-xs text-[#fbf9ee]"
+                    aria-label="SPL token mint"
+                  >
+                    {splHoldings.map((h) => (
+                      <option key={h.mint} value={h.mint}>
+                        {h.symbol}
+                      </option>
+                    ))}
+                  </select>
+                ) : null}
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={sendAmountInput}
+                  onChange={(e) => setSendAmountInput(e.target.value)}
+                  placeholder="0.00"
+                  className="min-w-0 flex-1 rounded border border-[#8ed8d1]/35 bg-[#072624] px-3 py-2 font-[family-name:var(--font-mono)] text-xs text-[#fbf9ee] placeholder:text-[#a9e9df]/50"
+                  required
+                />
+              </div>
+            </label>
+          </div>
+
+          {sendError ? (
+            <p className="font-[family-name:var(--font-mono)] text-xs text-[#ffb4a8]" role="alert">
+              {sendError}
+            </p>
+          ) : null}
+
+          {sendSuccessTx ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#7ee95b]/40 bg-[#0d2b18]/75 px-3 py-2 text-xs text-[#8ef06a]" role="status">
+              <span>External self-custody transfer submitted on Solana.</span>
+              <SolscanReceiptLink txSignature={sendSuccessTx} />
+            </div>
+          ) : null}
+
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <button
+              type="button"
+              className="classic-btn classic-btn--tiny"
+              onClick={() => setSendOpen(false)}
+            >
+              Close
+            </button>
+            <button
+              type="submit"
+              className="classic-btn classic-btn--green classic-btn--tiny"
+              disabled={sendBusy}
+            >
+              {sendBusy ? "Signing & Sending…" : "Send SPL Now"}
+            </button>
+          </div>
+        </form>
+      ) : null}
 
       {error ? (
         <p className="mt-3 text-sm text-[#ffb4a8]" role="alert">
@@ -215,11 +513,13 @@ export function GameBalanceStage({
 
       <hr className="ext-divider my-6" />
 
-      {/* 5. In-game SPL holdings earned through finished Monopoly matches */}
+      {/* 6. Live On-Chain Embedded SPL Holdings */}
       <section aria-label="Game wallet holdings">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="account-label text-[11px]">Game wallet holdings</h2>
-          <span className="font-mono text-[11px] text-[#a9e9df]/80">USDC, USDT &amp; WL tokens</span>
+          <h2 className="account-label text-[11px]">Embedded wallet on-chain holdings</h2>
+          <span className="font-[family-name:var(--font-mono)] text-[11px] text-[#a9e9df]/80">
+            USDC, USDT &amp; WL SPL tokens
+          </span>
         </div>
 
         <ul className="ext-list mt-2">
@@ -230,10 +530,10 @@ export function GameBalanceStage({
                   USDC / USDT / WL tokens
                 </p>
                 <p className="mt-0.5 text-xs text-[#a9e9df]/85">
-                  Finish a Monopoly game room to earn allowlisted SPL tokens into this wallet.
+                  Finish a Monopoly game room to receive SPL tokens directly in your embedded wallet.
                 </p>
               </div>
-              <span className="font-mono text-sm text-[#fbf9ee] tabular-nums">$0.00</span>
+              <span className="font-[family-name:var(--font-mono)] text-sm text-[#fbf9ee] tabular-nums">$0.00</span>
             </li>
           ) : (
             splHoldings.map((asset) => {
@@ -254,12 +554,12 @@ export function GameBalanceStage({
                   : null;
 
               const statusLabel = hasBalance
-                ? "Won"
+                ? "On-Chain"
                 : hasReserved
-                  ? "Reserved"
+                  ? "In-Flight"
                   : asset.house
                     ? "House WL"
-                    : "WL · Allowed";
+                    : "WL · Ready";
 
               return (
                 <li key={asset.key} className="ext-row">
@@ -274,21 +574,21 @@ export function GameBalanceStage({
                           {statusLabel}
                         </span>
                       </div>
-                      <p className="font-mono text-xs text-[#a9e9df]/90">
+                      <p className="font-[family-name:var(--font-mono)] text-xs text-[#a9e9df]/90">
                         {asset.symbol} · {asset.network}
                       </p>
                     </div>
                   </div>
 
                   <div className="text-right">
-                    <p className="font-mono text-sm font-semibold text-[#fbf9ee] tabular-nums">
+                    <p className="font-[family-name:var(--font-mono)] text-sm font-semibold text-[#fbf9ee] tabular-nums">
                       {liveUsdNum !== null
                         ? formatUsd(liveUsdNum)
                         : asset.referenceUsd
                           ? asset.referenceUsd.display
                           : `${availableQty} ${asset.symbol}`}
                     </p>
-                    <div className="mt-0.5 flex flex-wrap items-center justify-end gap-2 font-mono text-xs tabular-nums">
+                    <div className="mt-0.5 flex flex-wrap items-center justify-end gap-2 font-[family-name:var(--font-mono)] text-xs tabular-nums">
                       <span className="text-[#a9e9df]/90">
                         {availableQty} {asset.symbol}
                         {reservedQty ? ` · ${reservedQty} reserved` : ""}
@@ -309,52 +609,38 @@ export function GameBalanceStage({
 
       <hr className="ext-divider my-6" />
 
-      {/* 6. Game wallet activity (finished game rooms & SPL payouts only) */}
+      {/* 7. On-Chain Economy Receipts & Settled Match Activity */}
       <section aria-label="Game wallet activity">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="account-label text-[11px]">Game wallet activity</h2>
-          <span className="font-mono text-[11px] text-[#a9e9df]/80">Finished games &amp; payouts</span>
+          <h2 className="account-label text-[11px]">On-chain settlements &amp; match receipts</h2>
+          <span className="font-[family-name:var(--font-mono)] text-[11px] text-[#a9e9df]/80">
+            Solscan-verified receipts
+          </span>
         </div>
 
         {!hasActivity ? (
           <p className="mt-3 py-2 text-sm text-[#a9e9df]/90">
-            No game wallet activity yet. Finish a Monopoly game room to earn tokens into this wallet.
+            No on-chain settlement receipts yet. Finish a Monopoly game room to earn cleared SPL tokens directly into your wallet.
           </p>
         ) : (
           <ul className="ext-list mt-2">
-            {withdrawals.slice(0, 8).map((w) => {
-              const ws = formatWithdrawalStatus(w.status);
-              const pillClass =
-                ws.tone === "ok"
-                  ? "wallet-pill--ok"
-                  : ws.tone === "warn"
-                    ? "wallet-pill--warn"
-                    : "";
-              return (
-                <li key={`w-${w.id}`} className="ext-row">
-                  <div className="min-w-0">
-                    <p className="font-display text-sm tracking-wide text-[#fbf9ee] uppercase">
-                      SPL payout · {formatUnits(BigInt(w.netAtoms), w.decimals)} net
-                    </p>
-                    <p className="mt-0.5 flex flex-wrap items-center gap-2 font-mono text-xs text-[#a9e9df]/85">
-                      <span>To {shortRef(w.destination)}</span>
-                      {w.signature ? (
-                        <a
-                          href={explorerTx(w.signature, w.network)}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-[#c3f6f0] underline"
-                        >
-                          <span>{shortRef(w.signature)}</span>
-                          <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                        </a>
-                      ) : null}
-                    </p>
-                  </div>
-                  <span className={`wallet-pill ${pillClass}`}>{ws.label}</span>
-                </li>
-              );
-            })}
+            {onchainReceipts.slice(0, 10).map((r) => (
+              <li key={r.receiptId} className="ext-row" data-testid={`onchain-receipt-${r.actionType}`}>
+                <div className="min-w-0">
+                  <p className="font-display text-sm tracking-wide text-[#fbf9ee] uppercase">
+                    {ACTION_RECEIPT_LABEL[r.actionType] ?? r.actionType}
+                  </p>
+                  <p className="mt-0.5 flex flex-wrap items-center gap-2 font-[family-name:var(--font-mono)] text-xs text-[#a9e9df]/85">
+                    <span>{BigInt(r.amountAtoms).toLocaleString()} atoms</span>
+                    <span>·</span>
+                    <SolscanReceiptLink txSignature={r.txSignature} />
+                  </p>
+                </div>
+                <span className="wallet-pill wallet-pill--ok font-[family-name:var(--font-mono)]">
+                  Slot {r.slot.toLocaleString()}
+                </span>
+              </li>
+            ))}
 
             {matches.slice(0, 10).map((m) => {
               const statusLabel =
@@ -380,14 +666,15 @@ export function GameBalanceStage({
                         .map((p) => `${p.name}${p.username ? ` (@${p.username})` : ""}${p.isBot ? " [Bot]" : ""}`)
                         .join(", ")}
                     </p>
-                    <p className="mt-0.5 font-mono text-[11px] text-[#a9e9df]/75">
+                    <div className="mt-0.5 flex flex-wrap items-center gap-2 font-[family-name:var(--font-mono)] text-[11px] text-[#a9e9df]/75">
                       <time dateTime={m.endedAt ?? m.startedAt}>
                         {new Date(m.endedAt ?? m.startedAt).toLocaleString()}
                       </time>
                       {m.winnerName
-                        ? ` · Winner ${m.winnerName}${m.winnerUsername ? ` (@${m.winnerUsername})` : ""}`
+                        ? `· Winner ${m.winnerName}${m.winnerUsername ? ` (@${m.winnerUsername})` : ""}`
                         : ""}
-                    </p>
+                      {m.payoutTxSignature ? <SolscanReceiptLink txSignature={m.payoutTxSignature} /> : null}
+                    </div>
                   </div>
 
                   <div className="shrink-0 text-right">

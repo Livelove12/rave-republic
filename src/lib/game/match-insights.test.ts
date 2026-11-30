@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { emptyLobby, reduce, clockActor } from "./engine.ts";
-import { standings, matchNotice } from "./match-insights.ts";
+import { standings, matchNotice, matchRecap, recordMatchMilestones } from "./match-insights.ts";
 import { recordRentReceipt } from "./property-history.ts";
 import { TOKENS, type Action, type GameState } from "./types.ts";
 
@@ -60,4 +60,21 @@ test("five-player unanswered auctions and trades finish using only existing expi
   const cash = g.players.map(p => p.cash);
   g = act(g, { type: "shot_clock" }, "e", g.turnDeadline!);
   assert.equal(g.trade, null); assert.equal(g.phase, "awaiting_roll"); assert.deepEqual(g.players.map(p => p.cash), cash);
+});
+test("match recap surfaces biggest rent, top deed, final elimination and comeback", () => {
+  const g = game();
+  recordRentReceipt(g, 39, "a", "b", 600, NOW + 5);
+  recordRentReceipt(g, 3, "c", "b", 8, NOW + 6);
+  g.winnerId = "b";
+  g.insights!.worstRank = { b: 4 };
+  const before = structuredClone(g);
+  g.players[2]!.bankrupt = true;
+  g.players[2]!.forfeited = true;
+  recordMatchMilestones(before, g, NOW + 7);
+
+  const recap = matchRecap(g);
+  assert.ok(recap.some(line => line.includes("Biggest rent") && line.includes("$600")));
+  assert.ok(recap.some(line => line.includes("Top deed") && line.includes("Boardwalk")));
+  assert.ok(recap.some(line => line.includes("forfeited")));
+  assert.ok(recap.some(line => line.includes("Comeback") && line.includes("rank 4")));
 });

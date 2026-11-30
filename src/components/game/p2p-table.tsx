@@ -19,6 +19,8 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import { Table } from "./table.tsx";
 import { ClassicLogo } from "./classic/classic-chrome.tsx";
 import { TokenGlyph, TOKEN_LABEL } from "./token-glyph.tsx";
+import { spectatorState } from "@/lib/multiplayer/spectator-state.ts";
+import { practiceRematch } from "@/lib/game/rematch.ts";
 
 interface LobbySeat {
   id: string;
@@ -41,6 +43,7 @@ interface LobbyMsg {
 }
 
 type Wire =
+  | { t: "watch" }
   | { t: "state"; state: GameState }
   | { t: "action"; request: PracticeRequest }
   | { t: "receipt"; actionId: string; ok: boolean; error?: string; state: GameState }
@@ -245,6 +248,11 @@ export function P2PTable({
     return onMessage((from, data) => {
       const msg = data as Wire;
       if (!msg || typeof msg !== "object") return;
+      if (msg.t === "watch") {
+        send({ t: "lobby", lobby: lobbyRef.current }, from);
+        if (stateRef.current) send({ t: "state", state: spectatorState(stateRef.current) }, from);
+        return;
+      }
       if (msg.t === "hello") {
         const current = lobbyRef.current;
         const alreadySeated = current.seats.some((s) => s.id === from);
@@ -266,7 +274,7 @@ export function P2PTable({
             seats: [...l.seats, { id: from, name: (msg.name || "Guest").slice(0, 18), pref: msg.token, token: freeToken(msg.token, used), isBot: false, skill: "dealer" }],
           };
         });
-        if (stateRef.current) send({ t: "state", state: stateRef.current }, from);
+        if (stateRef.current) send({ t: "state", state: spectatorState(stateRef.current) }, from);
         return;
       }
       if (msg.t === "pick") {
@@ -283,13 +291,14 @@ export function P2PTable({
       if (msg.t === "action") {
         const cur = useSession.getState().state;
         if (!cur) return;
+        if (!cur.players.some(p => p.id === from && !p.isBot)) return;
         // Never let a guest claim another seat via a client-supplied actor ID.
         const actorId = from;
         const r = applyPracticeRequest(cur, actorId, msg.request, receipts.current, Date.now());
         sessionStorage.setItem(snapshotKey, JSON.stringify({ state: r.state, receipts: receipts.current, lobby: lobbyRef.current }));
         if (r.ok) hydrate(r.state, selfId);
-        send({ t: "receipt", actionId: msg.request?.actionId, ok: r.ok, error: r.error, state: r.state }, from);
-        send({ t: "state", state: r.ok ? r.state : cur });
+        send({ t: "receipt", actionId: msg.request?.actionId, ok: r.ok, error: r.error, state: spectatorState(r.state) }, from);
+        send({ t: "state", state: spectatorState(r.ok ? r.state : cur) });
         return;
       }
     });
@@ -346,7 +355,7 @@ export function P2PTable({
   // Re-send the current state when a late data connection becomes ready too.
   useEffect(() => {
     if (!host || !state) return;
-    send({ t: "state", state });
+    send({ t: "state", state: spectatorState(state) });
   }, [host, send, state?.seq, state, peersKey]);
 
   // Lobby snapshots go out so late/laggy peers converge. Re-broadcasting on
@@ -358,22 +367,7 @@ export function P2PTable({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [host, lobby, send, joined, peersKey]);
 
-  // Fallback seating for peers that connected without a hello.
-  useEffect(() => {
-    if (!host || lobby.started) return;
-    const rostered = new Set(lobby.seats.map((s) => s.id));
-    for (const p of peers) {
-      if (p.connectionState !== "connected") continue;
-      if (rostered.has(p.id)) continue;
-      setLobby((l) => {
-        if (l.started || l.seats.some((s) => s.id === p.id)) return l;
-        const humansSoFar = l.seats.filter((s) => !s.isBot).length;
-        if (humansSoFar >= l.limit - l.bots) return l;
-        const used = new Set(l.seats.map((s) => s.pref ?? s.token));
-        return { ...l, seats: [...l.seats, { id: p.id, name: (p.name || "Guest").slice(0, 18), token: freeToken(undefined, used), isBot: false, skill: "dealer" }] };
-      });
-    }
-  }, [host, lobby.started, lobby.seats, peers]);
+  // Only explicit hello messages claim seats; connected spectators never do.
 
   // A disconnected host is not an explicit close. Keep the last snapshot and
   // rejoin the same authority; never elect competing hosts or roll locally.
@@ -482,7 +476,13 @@ export function P2PTable({
         <p className="classic-room-chip">
           Room {lobby.code} · {peers.length + 1} linked{host ? " · host" : !joined || !peers.some((p) => p.id === authority.current) ? " · reconnecting to host" : ""}
         </p>
-        <Table onQuit={leave} />
+        <Table onQuit={leave} onRematch={host ? () => {
+          const previous = useSession.getState().state;
+          if (!previous || previous.phase !== "game_over" || roomClosed || hostGone) return;
+          const next = practiceRematch(previous, Date.now(), crypto.getRandomValues(new Uint32Array(1))[0]!);
+          hydrate(next, selfId);
+          send({ t: "state", state: spectatorState(next) });
+        } : null} />
       </div>
     );
   }

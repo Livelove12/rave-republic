@@ -17,30 +17,39 @@ export interface BasketPlan {
   feePolicy: PayoutFeePolicy;
   holdings: Array<{ userId: string; finalUnits: string; eligibleUnits: string; forfeitedUnits: string; forfeitureSnapshot: unknown; reason: string }>;
   totalEligibleUnits: string; acceptedUsd: ExactUsd;
-  pools: Array<{ lot: BasketLot; allocatedAtoms: string; remainingAtoms: string; feeAtoms: "0";
+  pools: Array<{ lot: BasketLot; allocatedAtoms: string; remainingAtoms: string; feeAtoms: string;
     allocations: Array<{ userId: string; atoms: string; referenceUsd: ExactUsd }> }>;
+  centralBankTopup?: {
+    mint: string | null;
+    cappedTopupAtoms: string;
+    payouts: Array<{ userId: string; atoms: string }>;
+  };
 }
 
-/** Agreed payout policy: 0.3% on real-money exits (withdrawal, marketplace and
- * peer protocol transfers), 20% Bank / 20% buyback-burn / 60% team-business.
- * Entry is never charged, and a win is credited to the in-game wallet in full.
- * Versioned: changing the rate is a new version recorded before the game, never
- * a retroactive deduction. */
+/** Agreed payout policy: clearing fee (`500` bps public / `900` bps friend)
+ * is retained at settlement on funded clearing rooms, plus `0.3%` on real-money
+ * exits (withdrawal, marketplace and peer protocol transfers). Versioned before
+ * the game, never a retroactive deduction. */
 export const PAYOUT_FEE = {
   version: "payout-fee-v1", settlementBps: 0, withdrawalBps: 30,
   splitBps: { bank: 2000, buyback: 2000, team: 6000 },
 } as const;
 export type PayoutFeePolicy = {
-  version: typeof PAYOUT_FEE.version; settlementBps: 0; withdrawalBps: 30;
-  splitBps: { bank: 2000; buyback: 2000; team: 6000 };
+  version: typeof PAYOUT_FEE.version; settlementBps: number; withdrawalBps: number;
+  splitBps: { bank: number; buyback: number; team: number };
 };
 
 /** Uses the existing engine's asset valuation and winner/tie ordering. The
  * pool-share payout is separate from the practice GC rank-weighted rewards. */
 export function planBasketSettlement(input: {
-  matchId: string; roomId: string; revision: number; stateHash: string; state: GameState; lots: BasketLot[];
+  matchId: string; roomId: string; revision: number; stateHash: string; state: GameState; lots: BasketLot[]; clearingFeeBps?: number;
+  centralBankTopup?: { mint: string | null; cappedTopupAtoms: string; payouts: Array<{ userId: string; atoms: string }> };
 }): BasketPlan {
   const { state } = input;
+  const clearingFeeBps = input.clearingFeeBps ?? 0;
+  if (!Number.isInteger(clearingFeeBps) || clearingFeeBps < 0 || clearingFeeBps > 10_000) {
+    throw new Error("Invalid clearing fee rate");
+  }
   if (state.phase !== "game_over" || state.players.length < 2 || state.players.length > 5 || !state.winnerId) throw new Error("Completed funded game required");
   if (new Set(state.players.map(p => p.id)).size !== state.players.length || state.players.some(p => p.isBot)) throw new Error("Funded human game identities required");
   const alive = state.players.filter(p => !p.bankrupt && !p.forfeited);
@@ -70,15 +79,28 @@ export function planBasketSettlement(input: {
     assertEqualUsd(lot.tokenAtoms, lot.decimals, lot.price.price, lot.usdMicros);
     if (lot.price.mint !== lot.mint || positive(lot.conversionRate.numerator) * positive(lot.price.price.numerator) !== positive(lot.conversionRate.denominator) * positive(lot.price.price.denominator)) throw new Error("Original deposit conversion record mismatch");
     acceptedUsd = addUsd(acceptedUsd, exactUsd(positive(lot.usdMicros)));
+    const accepted = positive(lot.tokenAtoms);
+    const feeAtoms = clearingFeeBps === 0 ? 0n : (accepted * BigInt(clearingFeeBps) + 9_999n) / 10_000n;
+    const distributable = accepted - feeAtoms;
     const allocations = holdings.filter(h => BigInt(h.eligibleUnits) > 0n).sort((a, b) => a.userId.localeCompare(b.userId)).map(h => {
-      const atoms = (positive(lot.tokenAtoms) * BigInt(h.eligibleUnits) / total).toString();
+      const atoms = (distributable * BigInt(h.eligibleUnits) / total).toString();
       return { userId: h.userId, atoms, referenceUsd: lotUsd(atoms, lot.tokenAtoms, lot.usdMicros) };
     });
     const allocated = allocations.reduce((sum, a) => sum + BigInt(a.atoms), 0n);
-    // Indivisible atoms stay explicitly in escrow. They are not a hidden fee or
-    // awarded to the winner by an undocumented tie-break/rounding policy.
-    return { lot, allocations, allocatedAtoms: allocated.toString(), remainingAtoms: (positive(lot.tokenAtoms) - allocated).toString(), feeAtoms: "0" as const };
+    // Clearing fee + any indivisible dust stay explicitly partitioned inside escrow.
+    return {
+      lot,
+      allocations,
+      allocatedAtoms: allocated.toString(),
+      remainingAtoms: (distributable - allocated).toString(),
+      feeAtoms: feeAtoms.toString(),
+    };
   });
-  return { version: "holdings-basket-v1", matchId: input.matchId, roomId: input.roomId, revision: input.revision, stateHash: input.stateHash, winnerId: state.winnerId,
-    feePolicy: { ...PAYOUT_FEE, splitBps: { ...PAYOUT_FEE.splitBps } }, holdings, totalEligibleUnits: total.toString(), acceptedUsd, pools };
+  return {
+    version: "holdings-basket-v1", matchId: input.matchId, roomId: input.roomId, revision: input.revision, stateHash: input.stateHash, winnerId: state.winnerId,
+    feePolicy: { ...PAYOUT_FEE, settlementBps: clearingFeeBps, splitBps: { ...PAYOUT_FEE.splitBps } }, holdings, totalEligibleUnits: total.toString(), acceptedUsd, pools,
+    ...(input.centralBankTopup && BigInt(input.centralBankTopup.cappedTopupAtoms) > 0n
+      ? { centralBankTopup: input.centralBankTopup }
+      : {}),
+  };
 }

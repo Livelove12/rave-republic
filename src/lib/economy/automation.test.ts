@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 import type { Sql } from "../db.ts";
@@ -7,14 +8,18 @@ import {
   ingestVerifiedSettlement,
   requestWithdrawal,
   readEconomyAccount,
+  readEconomyLiveState,
+  collectUserRewardClaims,
   runEconomyAutomation,
   snapshotRewardEntitlements,
   approveEconomyBankExpense,
   configureEconomyAsset,
+  sweepProtocolFeesToEpochs,
 } from "./automation.server.ts";
 import type { AutomationAdapters, VerifiedMatchSettlement } from "./automation.server.ts";
 import { ECONOMY_POLICY } from "./policy.ts";
-import { reserveFeaturePurchase } from "./feature-purchases.server.ts";
+import { EconomyFundsError, reserveFeaturePurchase } from "./feature-purchases.server.ts";
+import { reserveBasketWithdrawal } from "./basket-settlement.server.ts";
 import { reserveGameOverdraft, cancelGameOverdraft } from "./overdraft.server.ts";
 import type { Card } from "./cards.ts";
 import { processOverdraftFunding, type OverdraftFundingAdapter, type VerifiedOverdraftFunding } from "./overdraft-funding.server.ts";
@@ -254,7 +259,18 @@ async function setup() {
   };
   await sql`insert into verified_wallets values ('alice','wallet-alice')`;
   await db.exec("create table rooms(id text primary key); create table matches(id text primary key,room_id text);");
+  await db.exec(await readFile(new URL("../../../migrations/0007_match_integrity.sql", import.meta.url), "utf8"));
   await db.exec(await readFile(new URL("../../../migrations/0011_multi_token_wagers.sql", import.meta.url), "utf8"));
+  await db.exec(await readFile(new URL("../../../migrations/0013_basket_settlement.sql", import.meta.url), "utf8"));
+  await db.exec(await readFile(new URL("../../../migrations/0019_payout_withdrawal_fee.sql", import.meta.url), "utf8"));
+  await db.exec(await readFile(new URL("../../../migrations/0027_clearing_modes_and_caps.sql", import.meta.url), "utf8"));
+  await db.exec(await readFile(new URL("../../../migrations/0028_escrow_pots.sql", import.meta.url), "utf8"));
+  const bridge = await readFile(new URL("../../../migrations/0029_fee_epoch_bridge.sql", import.meta.url), "utf8");
+  await db.exec(bridge);
+  await db.exec(await readFile(new URL("../../../migrations/0030_central_bank_two_way_netting.sql", import.meta.url), "utf8"));
+  await db.exec(await readFile(new URL("../../../migrations/0031_clearing_fee_pool_lots.sql", import.meta.url), "utf8"));
+  // Re-applying the bridge must stay idempotent after the later migrations.
+  await db.exec(bridge);
   await transaction((s) => configureEconomyAsset(s, asset));
   return { db, sql, transaction, adapters };
 }
@@ -666,4 +682,243 @@ test("unknown feature fulfillment stays reserved; only proven terminal failure r
     assert.equal(balance.eligibleWinnings, "1800");
     assert.equal(balance.reserved, "0");
   } finally { await db.close(); }
+});
+
+test("bridges matching-mint realized clearing and 0.3% withdrawal fees into economy_epochs and pools while isolating foreign mints and pending withdrawals", async () => {
+  const { db, sql, transaction: tx, adapters } = await setup();
+  try {
+    const depMatchMint = randomUUID();
+    const depForeignMint = randomUUID();
+    const wConfirmedId = randomUUID();
+    const wPendingId = randomUUID();
+    const foreignMint = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+
+    await sql`insert into rooms values ('BRG')`;
+    await sql`insert into room_wager_terms values ('BRG',${asset.network},${asset.escrowProgram},10000000,'usd-exact-v1',1,'public_clearing',500)`;
+    await sql`insert into matches(id,room_id) values ('m-brg','BRG')`;
+    await sql`insert into wager_entry_quotes values (${depMatchMint},'BRG','alice','wallet-alice',${asset.mint},'v1','{}',1,1000)`;
+    await sql`insert into wager_entry_quotes values (${depForeignMint},'BRG','bob','wallet-bob',${foreignMint},'v1','{}',1,1000)`;
+    await sql`insert into wager_deposits values (${depMatchMint},'BRG','alice',${asset.network},${asset.mint},'SOL',14000,9,10000000,'{}','{}','sig-match',100,10,'{}')`;
+    await sql`insert into wager_deposits values (${depForeignMint},'BRG','bob',${asset.network},${foreignMint},'USDC',100000,6,10000000,'{}','{}','sig-foreign',101,10,'{}')`;
+    await sql`insert into basket_settlement_plans values ('m-brg','BRG','plan-brg','state-brg',1,'{}',20)`;
+    await sql`insert into basket_settlement_receipts values ('m-brg',${asset.network},'receipt-brg',200,'{}',30)`;
+    // 700 matching-mint clearing fee + 5000 foreign-mint clearing fee (must be ignored by single-mint sweep)
+    await sql`insert into basket_pool_lots values (${depMatchMint},'m-brg',14000,13300,700,0)`;
+    await sql`insert into basket_pool_lots values (${depForeignMint},'m-brg',100000,95000,5000,0)`;
+    // Confirmed 0.3% withdrawal fee (300) + pending withdrawal fee (900, must not sweep yet)
+    await sql`insert into basket_withdrawals(id,user_id,request_id,network,mint,decimals,amount,destination,status,created_at,updated_at,fee_bps,fee_atoms)
+              values (${wConfirmedId},'alice',${randomUUID()},${asset.network},${asset.mint},9,100000,'wallet-alice','confirmed',40,50,30,300),
+                     (${wPendingId},'alice',${randomUUID()},${asset.network},${asset.mint},9,300000,'wallet-alice','submitted',40,50,30,900)`;
+
+    const result = await runEconomyAutomation(sql, adapters, EPOCH + 1);
+    assert.equal(result.epochs, 1);
+
+    const sweeps = await sql<{ source_kind: string; fee_atoms: string; mint: string }>`select source_kind,fee_atoms::text,mint from economy_protocol_fee_sweeps order by source_kind`;
+    assert.deepEqual(
+      sweeps.map((s) => [s.source_kind, s.fee_atoms, s.mint]),
+      [
+        ["basket_clearing_fee", "700", asset.mint],
+        ["basket_withdrawal_fee", "300", asset.mint],
+      ],
+    );
+
+    const [epoch] = await sql<{ revenue: string }>`select revenue::text from economy_epochs where start_at=0`;
+    assert.equal(epoch?.revenue, "1000");
+
+    // Matches ECONOMY_POLICY.revenueBps (40% Bank / 5% Mayor / 25% Community / 30% House)
+    const pools = Object.fromEntries(
+      (await sql<{ pool: string; amount: string }>`select pool,amount::text from economy_pools`).map((p) => [p.pool, p.amount]),
+    );
+    assert.equal(pools.bank, "400");
+    assert.equal(pools.mayor, "50");
+    assert.equal(pools.community, "250");
+    assert.equal(pools.house, "300");
+
+    // Replay is idempotent and yields zero additional sweeps.
+    const replaySweep = await tx((s) => sweepProtocolFeesToEpochs(s, asset, EPOCH + 2));
+    assert.equal(replaySweep.swept, 0);
+
+    // DB triggers enforce single-mint guard and append-only sweeps.
+    await assert.rejects(
+      sql`insert into economy_protocol_fee_sweeps(source_kind,source_id,network,mint,fee_atoms,epoch_start,swept_at) values ('basket_clearing_fee','spoof',${asset.network},${foreignMint},100,${EPOCH},10)`,
+      /single mint/,
+    );
+    await assert.rejects(sql`delete from economy_protocol_fee_sweeps`, /append-only/);
+  } finally {
+    await db.close();
+  }
+});
+
+test("rejects gc_balance and uncleared funds across economy purchases and withdrawals with UNCLEARED_FUNDS_RESTRICTED", async () => {
+  const { db, sql, transaction: tx, adapters } = await setup();
+  try {
+    await sql`insert into economy_feature_catalog(feature_id,configuration_version,price,enabled) values ('apex','v1',500,true)`;
+
+    // 1. User with no economy_accounts / only uncleared rewards cannot purchase features.
+    await assert.rejects(
+      tx((s) => reserveFeaturePurchase(s, "alice", { requestId: randomUUID(), featureId: "apex", configurationVersion: "v1" }, 1)),
+      (err: unknown) => err instanceof EconomyFundsError && err.code === "UNCLEARED_FUNDS_RESTRICTED",
+    );
+
+    // 2. Explicitly attempting to pass gc_balance as fundingSource rejects immediately with UNCLEARED_FUNDS_RESTRICTED.
+    await tx((s) => ingestVerifiedSettlement(s, adapters, proof(), 2));
+    await assert.rejects(
+      tx((s) => reserveFeaturePurchase(s, "alice", { requestId: randomUUID(), featureId: "apex", configurationVersion: "v1", fundingSource: "gc_balance" }, 3)),
+      (err: unknown) => err instanceof EconomyFundsError && err.code === "UNCLEARED_FUNDS_RESTRICTED",
+    );
+    await assert.rejects(
+      tx((s) => requestWithdrawal(s, "alice", { requestId: randomUUID(), amount: "1000", destination: "wallet-alice", fundingSource: "gc_balance" }, 4)),
+      (err: unknown) => err instanceof EconomyFundsError && err.code === "UNCLEARED_FUNDS_RESTRICTED",
+    );
+    await assert.rejects(
+      tx((s) => reserveBasketWithdrawal(s, "alice", { requestId: randomUUID(), network: "mainnet-beta", mint: "So11111111111111111111111111111111111111112", amount: "10000", destination: "11111111111111111111111111111112", fundingSource: "gc_balance" }, 5)),
+      (err: unknown) => err instanceof EconomyFundsError && err.code === "UNCLEARED_FUNDS_RESTRICTED",
+    );
+
+    // 3. Uncleared reward balance (available > 0, eligible_winnings = 0) rejects with UNCLEARED_FUNDS_RESTRICTED.
+    await sql`insert into economy_accounts(user_id,available,eligible_winnings,reserved) values ('reward-only',2000,0,0)`;
+    await assert.rejects(
+      tx((s) => reserveFeaturePurchase(s, "reward-only", { requestId: randomUUID(), featureId: "apex", configurationVersion: "v1" }, 6)),
+      (err: unknown) => err instanceof EconomyFundsError && err.code === "UNCLEARED_FUNDS_RESTRICTED",
+    );
+  } finally {
+    await db.close();
+  }
+});
+
+test("readEconomyLiveState and collectUserRewardClaims expose live pools and collect claims without inflating eligible_winnings", async () => {
+  const { db, sql, transaction: tx, adapters } = await setup();
+  try {
+    await tx((s) => ingestVerifiedSettlement(s, adapters, proof(), 10));
+    await sql`insert into economy_epochs(start_at,end_at,revenue,bank_expenses,allocation) values (0,${EPOCH},1000,0,'{"bank":"400","mayor":"50","community":"250","house":"300"}'::jsonb)`;
+    await sql`update economy_pools set amount=400 where pool='bank'`;
+    await sql`insert into economy_reward_claims(id,epoch_start,card_id,user_id,pool,amount) values ('0:card-1',0,'card-1','alice','bank',125)`;
+
+    const liveBefore = await readEconomyLiveState(sql, "alice", EPOCH + 100);
+    assert.equal(liveBefore.eligibility.unlocked, true);
+    assert.equal(liveBefore.eligibility.clearedMatchCount, 1);
+    assert.equal(liveBefore.latestEpoch?.revenue, "1000");
+    assert.equal(liveBefore.pools.find((p) => p.pool === "bank")?.amount, "400");
+    assert.equal(liveBefore.unclaimedRewardTotal, "125");
+    assert.equal(liveBefore.claimedRewardTotal, "0");
+
+    const acctBefore = await readEconomyAccount(sql, "alice");
+    const claimed = await tx((s) => collectUserRewardClaims(s, "alice", EPOCH + 200));
+    assert.equal(claimed.claimedCount, 1);
+    assert.equal(claimed.totalClaimed, "125");
+
+    const acctAfter = await readEconomyAccount(sql, "alice");
+    assert.equal(BigInt(acctAfter.available) - BigInt(acctBefore.available), 125n);
+    assert.equal(acctAfter.eligibleWinnings, acctBefore.eligibleWinnings);
+
+    const liveAfter = await readEconomyLiveState(sql, "alice", EPOCH + 300);
+    assert.equal(liveAfter.unclaimedRewardTotal, "0");
+    assert.equal(liveAfter.claimedRewardTotal, "125");
+
+    const replay = await tx((s) => collectUserRewardClaims(s, "alice", EPOCH + 400));
+    assert.equal(replay.claimedCount, 0);
+  } finally {
+    await db.close();
+  }
+});
+
+test("Central Bank match_surplus_inflow routes 70% to Bank Pool after deducting bank-topup expenses and distributes to Rights holders", async () => {
+  const { db, sql, transaction: tx, adapters } = await setup();
+  try {
+    await sql`insert into central_bank_vault(id,mint,initial_reserve_atoms,available_reserve_atoms,total_topups_atoms,total_surplus_absorbed_atoms,max_match_topup_bps,updated_at) values (1,${asset.mint},300000000,300000800,200,1000,5000,1)`;
+    await sql`insert into economy_bank_expenses(id,amount,approved_at) values ('bank-topup:m1',200,${EPOCH + 10})`;
+    await sql`insert into central_bank_drip_ledger(match_id,epoch_id,entry_type,amount_atoms,status,idempotency_key,created_at) values (null,${EPOCH},'match_surplus_inflow',1000,'queued','bank:match_surplus:msur',${EPOCH + 15})`;
+
+    const cards: Card[] = [
+      { id: "apex:1", kind: "apex", serial: 1, owner: "alice", tier: null, revision: 0, positionId: "pos-a", retired: false },
+      { id: "executive:1", kind: "executive", serial: 1, owner: "bob", tier: null, revision: 0, positionId: "pos-e", retired: false },
+      { id: "department:1", kind: "department", serial: 1, owner: "carol", tier: null, revision: 0, positionId: "pos-d", retired: false },
+    ];
+    await tx((s) =>
+      snapshotRewardEntitlements(
+        s,
+        { cards },
+        { epochStart: EPOCH, configurationVersion: "v1", stakes: [{ cardId: "apex:1" }, { cardId: "executive:1" }, { cardId: "department:1" }] },
+        EPOCH - 1,
+      ),
+    );
+
+    const openPnl = await readEconomyLiveState(sql, "alice", EPOCH + 100);
+    assert.equal(openPnl.centralBank.provisioned, true);
+    assert.equal(openPnl.centralBank.totalSurplusAbsorbedAtoms, "1000");
+    assert.equal(openPnl.currentEpochPnl.revenueAtoms, "1000");
+    assert.equal(openPnl.currentEpochPnl.bankExpensesAtoms, "200");
+
+    const res = await runEconomyAutomation(sql, adapters, EPOCH * 2 + 10);
+    assert.equal(res.epochs, 1);
+
+    const [epoch] = await sql<{ revenue: string; bank_expenses: string; allocation: Record<string, string> }>`select revenue::text, bank_expenses::text, allocation from economy_epochs where start_at=${EPOCH}`;
+    assert.equal(epoch?.revenue, "1000");
+    assert.equal(epoch?.bank_expenses, "200");
+    // 70% of 1000 = 700 gross bank - 200 expense = 500 net bank; 10% each to mayor/community/house
+    assert.equal(epoch?.allocation.bank, "500");
+    assert.equal(epoch?.allocation.mayor, "100");
+    assert.equal(epoch?.allocation.community, "100");
+    assert.equal(epoch?.allocation.house, "100");
+
+    // 500 net bank distributes across apex (40% = 200), executive (30% = 150), department (30% = 150)
+    assert.equal((await readEconomyAccount(sql, "alice")).available, "200");
+    assert.equal((await readEconomyAccount(sql, "bob")).available, "150");
+    assert.equal((await readEconomyAccount(sql, "carol")).available, "150");
+  } finally {
+    await db.close();
+  }
+});
+
+test("readEconomyLiveState exposes Bank Rights portfolio and Mayor seat, and collectUserRewardClaims filters by cardPrefix", async () => {
+  const { db, sql, transaction: tx } = await setup();
+  try {
+    await sql`insert into economy_epochs(start_at,end_at,revenue,bank_expenses,allocation) values (0,${EPOCH},1000,200,'{"bank":"500","mayor":"100","community":"100","house":"100"}'::jsonb)`;
+    await sql`update economy_pools set amount=500 where pool='bank'`;
+    await sql`update economy_pools set amount=100 where pool='mayor'`;
+    await sql`insert into economy_bank_expenses(id,amount,approved_at) values ('bank-topup:live',100,${EPOCH + 10})`;
+    await sql`insert into central_bank_vault(id,mint,initial_reserve_atoms,available_reserve_atoms,total_topups_atoms,total_surplus_absorbed_atoms,max_match_topup_bps,updated_at) values (1,${asset.mint},300000000,299999900,100,1000,5000,1)`;
+    await sql`insert into central_bank_drip_ledger(match_id,epoch_id,entry_type,amount_atoms,status,idempotency_key,created_at) values (null,${EPOCH},'match_surplus_inflow',1000,'queued','bank:match_surplus:live',${EPOCH + 15})`;
+
+    const cards: Card[] = [
+      { id: "apex:1", kind: "apex", serial: 1, owner: "alice", tier: null, revision: 0, positionId: "pos-a", retired: false },
+      { id: "executive:1", kind: "executive", serial: 1, owner: "bob", tier: null, revision: 0, positionId: "pos-e", retired: false },
+      { id: "department:1", kind: "department", serial: 1, owner: "carol", tier: null, revision: 0, positionId: "pos-d", retired: false },
+      { id: "mayor:1", kind: "mayor", serial: 1, owner: "alice", tier: null, revision: 0, positionId: "pos-m", retired: false },
+    ];
+    await tx((s) =>
+      snapshotRewardEntitlements(
+        s,
+        { cards },
+        { epochStart: EPOCH, configurationVersion: "v1", stakes: [{ cardId: "apex:1" }, { cardId: "executive:1" }, { cardId: "department:1" }, { cardId: "mayor:1" }] },
+        EPOCH - 1,
+      ),
+    );
+    await sql`insert into economy_reward_claims(id,epoch_start,card_id,user_id,pool,amount) values ('claim:apex:1',0,'apex:1','alice','bank',200),('claim:mayor:1',0,'mayor:1','alice','mayor',100),('claim:exec:1',0,'executive:1','bob','bank',150)`;
+
+    const live = await readEconomyLiveState(sql, "alice", EPOCH + 100);
+    assert.deepEqual(live.rightsPortfolio.activeCounts, { apex: 1, executive: 1, department: 1, mayor: 1 });
+    assert.deepEqual(live.rightsPortfolio.ownedCounts, { apex: 1, executive: 0, department: 0, mayor: 1 });
+    // Current epoch revenue = 1000 -> 70% Bank = 700 minus 100 expense = 600 net Bank P&L
+    assert.equal(live.rightsPortfolio.currentEpochNetBankPnlAtoms, "600");
+    assert.equal(live.mayorSeat.poolBalanceAtoms, "100");
+    assert.equal(live.mayorSeat.projectedEpochInflowAtoms, "100");
+    assert.equal(live.mayorSeat.holders.length, 1);
+    assert.equal(live.mayorSeat.holders[0]?.cardId, "mayor:1");
+    assert.equal(live.mayorSeat.holders[0]?.isCurrentUser, true);
+
+    const apexClaimed = await tx((s) => collectUserRewardClaims(s, "alice", EPOCH + 120, undefined, "apex"));
+    assert.equal(apexClaimed.claimedCount, 1);
+    assert.equal(apexClaimed.totalClaimed, "200");
+    assert.deepEqual(apexClaimed.claimIds, ["claim:apex:1"]);
+
+    const remaining = await sql<{ id: string }>`select id from economy_reward_claims where user_id='alice' and collected_at is null`;
+    assert.deepEqual(remaining.map((r) => r.id), ["claim:mayor:1"]);
+
+    const mayorClaimed = await tx((s) => collectUserRewardClaims(s, "alice", EPOCH + 125, undefined, "mayor"));
+    assert.equal(mayorClaimed.claimedCount, 1);
+    assert.equal(mayorClaimed.totalClaimed, "100");
+  } finally {
+    await db.close();
+  }
 });

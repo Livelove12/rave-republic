@@ -1,8 +1,24 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { describe, it } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import type { Sql } from "../db.ts";
+import { initializeGameCurrency, recordGameCurrency } from "../economy/game-currency.server.ts";
+import { escrowService } from "../economy/escrow.server.ts";
+import { initializeCentralBankVault } from "../economy/central-bank-drip.server.ts";
+import { type BasketPlan } from "../economy/basket-settlement.ts";
+import { reputationDelta } from "../economy/unlocks.ts";
+import { parseUsd } from "../economy/wager-values.ts";
+import {
+  acceptWagerDeposit,
+  ClearingGuardError,
+  configureRoomWager,
+  issueWagerQuote,
+  matchClearingReceipt,
+  type WagerAdapters,
+  type WagerQuote,
+} from "../economy/wagers.server.ts";
 import { changeUsername, readPlayerAccount } from "../player/accounts.server.ts";
 import {
   appendGamePointEntry,
@@ -14,11 +30,17 @@ import { auditPointProvenance } from "../economy/game-point-provenance.server.ts
 import { botAction } from "../game/bots.ts";
 import { automaticTurnActor, emptyLobby, reduce } from "../game/engine.ts";
 import { standings } from "../game/match-insights.ts";
-import { assetValue } from "../game/rules.ts";
+import { activeBoardProgress, assetValue } from "../game/rules.ts";
 import { SHOT_CLOCK_MS, type Action, type GameState, type TokenId } from "../game/types.ts";
 import { applyPracticeRequest, type PracticeReceipts } from "../multiplayer/match-protocol.ts";
 import { authenticatedRoomInactive, CREATOR_INACTIVITY_MS } from "../multiplayer/room-lifecycle.server.ts";
+import { SPL_TOKEN_PROGRAM, type WagerRpc } from "../solana/helius-wagers.server.ts";
 import { applySettleMatch } from "../solana/runtime.ts";
+import {
+  assertBotsAllowedInRoom,
+  enforceClearingTradeFairness,
+  settleFundedClearingMatch,
+} from "./clearing-settlement.server.ts";
 import { PROTOCOL_USER, ROOM_TTL_MS, STARTER_GC } from "./constants.ts";
 import {
   hydrateStateUsernames,
@@ -35,9 +57,21 @@ const MIGRATIONS = [
   "0005_house_rules.sql",
   "0006_public_practice_rooms.sql",
   "0007_match_integrity.sql",
+  "0008_economy_automation.sql",
   "0009_wallet_proof.sql",
   "0010_room_inactivity.sql",
   "0011_multi_token_wagers.sql",
+  "0012_game_currency_ledger.sql",
+  "0013_basket_settlement.sql",
+  "0015_wager_token_display_order.sql",
+  "0017_active_card_rewards.sql",
+  "0019_payout_withdrawal_fee.sql",
+  "0020_economy_withdrawal_fee.sql",
+  "0027_clearing_modes_and_caps.sql",
+  "0028_escrow_pots.sql",
+  "0029_fee_epoch_bridge.sql",
+  "0030_central_bank_two_way_netting.sql",
+  "0031_clearing_fee_pool_lots.sql",
   "0021_player_identity.sql",
   "0023_game_point_ledger.sql",
   "0024_game_point_provenance.sql",
@@ -49,10 +83,13 @@ async function setupDb() {
     const sqlText = await readFile(new URL(`../../../migrations/${file}`, import.meta.url), "utf8");
     await db.exec(sqlText);
   }
-  const sql = {
-    query: async <T = Record<string, unknown>>(query: string, params: unknown[] = []) =>
-      (await db.query<T>(query, params)).rows,
-  } as unknown as Sql;
+  const makeSql = (conn: { query: PGlite["query"] }) =>
+    ({
+      query: async <T = Record<string, unknown>>(query: string, params: unknown[] = []) =>
+        (await conn.query<T>(query, params)).rows,
+    }) as unknown as Sql;
+  const sql = makeSql(db);
+  const transaction = <T>(work: (tx: Sql) => Promise<T>) => db.transaction((conn) => work(makeSql(conn)));
 
   await sql.query(
     "insert into wallets (user_id, display_name, gc_balance, solana_pubkey) values ($1, 'Rave Treasury', 0, 'treasury') on conflict (user_id) do nothing",
@@ -82,7 +119,7 @@ async function setupDb() {
     return updated;
   }
 
-  return { db, sql, createAccount };
+  return { db, sql, transaction, createAccount };
 }
 
 function act(
@@ -438,6 +475,479 @@ describe("player identity & internal account integration with Monopoly gameplay"
       assert.equal(g.lots[1]!.ownerId, null);
       assert.equal(g.players[g.currentPlayerIndex]!.id, ids[1]!);
       assert.equal(g.phase !== "game_over", true);
+    } finally {
+      await db.close();
+    }
+  });
+});
+
+describe("Clearinghouse end-to-end verification", () => {
+  const alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+  const addr = (n: number) => "1".repeat(31) + alphabet[n]!;
+  const sig = (n: number) => "1".repeat(63) + alphabet[n]!;
+
+  function makeAdapters(transaction: <T>(work: (tx: Sql) => Promise<T>) => Promise<T>) {
+    const mint = addr(1);
+    const receipts = new Map<string, WagerQuote>();
+    let inTransactionDepth = 0;
+
+    const trackedTx = async <T>(work: (tx: Sql) => Promise<T>) => {
+      inTransactionDepth += 1;
+      try {
+        return await transaction(work);
+      } finally {
+        inTransactionDepth -= 1;
+      }
+    };
+
+    const assertOutsideTx = (op: string) => {
+      assert.equal(inTransactionDepth, 0, `${op} must never execute inside a DB transaction`);
+    };
+
+    const rpc = (async (method: string, params: unknown[]) => {
+      assertOutsideTx(`RPC:${method}`);
+      if (method === "getGenesisHash") return "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
+      if (method === "getAccountInfo") {
+        return {
+          value: {
+            owner: SPL_TOKEN_PROGRAM,
+            data: { parsed: { type: "mint", info: { decimals: 6, isInitialized: true } } },
+          },
+        };
+      }
+      if (method === "getTransaction") {
+        const q = receipts.get(params[0] as string)!;
+        const b = (index: number, owner: string, amount: string) => ({
+          accountIndex: index,
+          mint,
+          owner,
+          uiTokenAmount: { amount, decimals: 6 },
+        });
+        return {
+          slot: 100,
+          blockTime: NOW / 1000,
+          transaction: {
+            signatures: [params[0]],
+            message: {
+              accountKeys: [
+                { pubkey: q.wallet, signer: true },
+                { pubkey: addr(20), signer: false },
+                { pubkey: addr(21), signer: false },
+              ],
+            },
+          },
+          meta: {
+            err: null,
+            preTokenBalances: [b(1, q.wallet, (BigInt(q.tokenAtoms) * 2n).toString()), b(2, addr(22), "0")],
+            postTokenBalances: [b(1, q.wallet, q.tokenAtoms), b(2, addr(22), q.tokenAtoms)],
+          },
+        };
+      }
+      throw new Error(`Unexpected RPC ${method}`);
+    }) as WagerRpc;
+
+    const adapters: WagerAdapters = {
+      enabled: true,
+      network: "mainnet-beta",
+      escrowProgram: addr(25),
+      supportsMultiAssetEscrow: true,
+      onchainIdempotency: true,
+      now: () => NOW,
+      transaction: trackedTx,
+      readPrice: async (token) => {
+        assertOutsideTx("readPrice");
+        return {
+          source: "jupiter-v3",
+          mint: token.mint,
+          price: { numerator: "1", denominator: "1" },
+          sourceSlot: 100,
+          publishedAt: NOW - 1_000,
+        };
+      },
+      verifyDeposit: async (q, signature) => {
+        assertOutsideTx("verifyDeposit");
+        receipts.set(signature, q);
+        return {
+          source: "helius-finalized-escrow",
+          finalized: true,
+          custody: "retained-in-escrow",
+          operationId: q.id,
+          roomId: q.roomId,
+          userId: q.userId,
+          wallet: q.wallet,
+          network: q.token.network,
+          mint: q.token.mint,
+          decimals: q.token.decimals,
+          tokenAtoms: q.tokenAtoms,
+          escrowProgram: q.terms.escrow_program,
+          signature,
+          slot: 100,
+          blockTime: NOW,
+          sourceTokenAccount: addr(20),
+          vaultTokenAccount: addr(21),
+          vaultOwner: addr(22),
+        };
+      },
+      submitRefund: async () => {
+        assertOutsideTx("submitRefund");
+        return { signature: sig(40) };
+      },
+      confirmRefund: async () => {
+        assertOutsideTx("confirmRefund");
+        return "pending";
+      },
+      rpc,
+    };
+
+    return { mint, adapters, trackedTx };
+  }
+
+  it("verifies bot quarantine, 24h friend_clearing cap, ±25% trade guardrail, round floor, atomic settlement, and lock order without RPC inside transactions", async () => {
+    const { db, sql, transaction, createAccount } = await setupDb();
+    try {
+      const { mint, adapters, trackedTx } = makeAdapters(transaction);
+      await sql.query(
+        "INSERT INTO wager_supported_tokens(network,mint,version,symbol,decimals,token_program,approved) VALUES ('mainnet-beta',$1,'v1','USDT',6,$2,true)",
+        [mint, SPL_TOKEN_PROGRAM],
+      );
+
+      await createAccount("acct-1", "Alice", "alice_c");
+      await createAccount("acct-2", "Bob", "bob_c");
+      await createAccount("acct-3", "Carol", "carol_c");
+      await sql.query("INSERT INTO verified_wallets(user_id, pubkey) VALUES ('acct-1', $1), ('acct-2', $2), ('acct-3', $3)", [
+        addr(10),
+        addr(11),
+        addr(12),
+      ]);
+      await trackedTx((tx) =>
+        initializeCentralBankVault(tx, { mint, initialReserveAtoms: 300_000_000_000_000n, now: NOW }),
+      );
+
+      const expIso = new Date(NOW + 300_000).toISOString();
+
+      // 1. Bot Quarantine: doFillBots guard fails on BOTH public_clearing and friend_clearing, succeeds on practice.
+      await sql.query(
+        "INSERT INTO rooms(id,creator_id,status,expiry_at,player_limit,stake_tier,ruleset,visibility,entry_gc,vault_gc,pubkey) VALUES ('PUBBOT','acct-1','open',$1,4,'street','classic','public',0,0,'pda-pub'),('FRDBOT','acct-1','open',$1,4,'street','classic','public',0,0,'pda-frd'),('PRACBOT','acct-1','open',$1,4,'street','classic','public',0,0,'pda-prac')",
+        [expIso],
+      );
+      await trackedTx((tx) => configureRoomWager(tx, adapters, "PUBBOT", parseUsd("10"), NOW, "public_clearing"));
+      await trackedTx((tx) => configureRoomWager(tx, adapters, "FRDBOT", parseUsd("10"), NOW, "friend_clearing"));
+
+      const pubBotCheck = await assertBotsAllowedInRoom(sql, "PUBBOT");
+      const frdBotCheck = await assertBotsAllowedInRoom(sql, "FRDBOT");
+      const pracBotCheck = await assertBotsAllowedInRoom(sql, "PRACBOT");
+      assert.equal(pubBotCheck.ok, false);
+      assert.equal(frdBotCheck.ok, false);
+      assert.equal(pracBotCheck.ok, true);
+      assert.equal((await sql.query("SELECT * FROM room_seats WHERE room_id IN ('PUBBOT','FRDBOT') AND is_bot=true")).length, 0);
+
+      // 2. Friend Clearing Cap: 6th friend_clearing attempt within 24h fails with FRIEND_CLEARING_CAP_REACHED.
+      for (let i = 0; i < 5; i++) {
+        const rid = `CAP${i}`;
+        const mid = `m-${rid}`;
+        await sql.query("INSERT INTO rooms(id,creator_id,status,expiry_at,player_limit,stake_tier,pubkey) VALUES ($1,'acct-3','open',$2,2,'street',$3)", [rid, expIso, `pda-${rid}`]);
+        await trackedTx((tx) => configureRoomWager(tx, adapters, rid, parseUsd("10"), NOW, "friend_clearing"));
+        await sql.query("UPDATE rooms SET status='settled' WHERE id=$1", [rid]);
+        await sql.query("INSERT INTO matches(id,room_id,status,state) VALUES ($1,$2,'settled','{}'::jsonb)", [mid, rid]);
+        await sql.query("INSERT INTO friend_clearing_tracker(user_id,match_id,room_id,cleared_at) VALUES ('acct-3',$1,$2,$3)", [
+          mid,
+          rid,
+          NOW - (i + 1) * 60_000,
+        ]);
+      }
+      await assert.rejects(
+        issueWagerQuote(sql, adapters, { roomId: "FRDBOT", userId: "acct-3", mint, tokenVersion: "v1" }, NOW),
+        (err: unknown) => err instanceof ClearingGuardError && err.code === "FRIEND_CLEARING_CAP_REACHED",
+      );
+      const pubAllowedQuote = await issueWagerQuote(sql, adapters, { roomId: "PUBBOT", userId: "acct-3", mint, tokenVersion: "v1" }, NOW);
+      assert.equal(pubAllowedQuote.roomId, "PUBBOT");
+
+      // 3. Trade Guardrail: ±25%+ lopsided trade fails in clearing room and succeeds in practice.
+      let tradeState = reduce(
+        emptyLobby({ hostId: "acct-1", roomCode: "PUBBOT", now: NOW }),
+        {
+          type: "start",
+          players: [
+            { id: "acct-1", name: "Alice", token: "hat", isBot: false, wallet: addr(10) },
+            { id: "acct-2", name: "Bob", token: "car", isBot: false, wallet: addr(11) },
+          ],
+          mode: "normal",
+          hostId: "acct-1",
+          roomCode: "PUBBOT",
+        },
+        { actorId: "acct-1", now: NOW },
+      ).state;
+      tradeState.lots[1] = { ownerId: "acct-1", houses: 0, mortgaged: false };
+      tradeState = act(tradeState, { type: "roll" }, "acct-1", NOW + 1, [4, 6]); // Space 10 (Just Visiting) -> post_move directly
+      assert.equal(tradeState.phase, "post_move");
+      const lopsidedPropose: Action = {
+        type: "propose_trade",
+        toId: "acct-2",
+        offerCash: 40, // $40 cash + $60 lot = $100
+        offerProps: [1],
+        requestCash: 500, // $500 cash -> 80% deviation
+        requestProps: [],
+      };
+      const clearingProposeGuard = await enforceClearingTradeFairness(sql, "PUBBOT", tradeState, lopsidedPropose);
+      assert.equal(clearingProposeGuard.ok, false);
+      if (!clearingProposeGuard.ok) {
+        assert.equal(clearingProposeGuard.code, "TRADE_VALUE_IMBALANCE");
+        assert.equal(clearingProposeGuard.offerValue, 100);
+        assert.equal(clearingProposeGuard.requestValue, 500);
+        assert.equal(clearingProposeGuard.deviationPercent, 80);
+      }
+
+      // Same trade succeeds in practice room and via engine reducer.
+      const practiceProposeGuard = await enforceClearingTradeFairness(sql, "PRACBOT", tradeState, lopsidedPropose);
+      assert.equal(practiceProposeGuard.ok, true);
+      const tradingState = act(tradeState, lopsidedPropose, "acct-1", NOW + 3);
+      assert.equal(tradingState.phase, "trading");
+
+      const acceptAction: Action = { type: "respond_trade", accept: true };
+      const clearingAcceptGuard = await enforceClearingTradeFairness(sql, "PUBBOT", tradingState, acceptAction);
+      assert.equal(clearingAcceptGuard.ok, false);
+      if (!clearingAcceptGuard.ok) assert.equal(clearingAcceptGuard.code, "TRADE_VALUE_IMBALANCE");
+
+      const practiceAcceptGuard = await enforceClearingTradeFairness(sql, "PRACBOT", tradingState, acceptAction);
+      assert.equal(practiceAcceptGuard.ok, true);
+      const acceptedState = act(tradingState, acceptAction, "acct-2", NOW + 4);
+      assert.equal(acceptedState.lots[1]?.ownerId, "acct-2");
+
+      // Helper to seed & start a 2-player funded clearing room cleanly.
+      async function setupFundedMatch(roomId: string, matchId: string, mode: "public_clearing" | "friend_clearing") {
+        await sql.query(
+          "INSERT INTO rooms(id,creator_id,status,expiry_at,player_limit,stake_tier,ruleset,visibility,entry_gc,vault_gc,pubkey) VALUES ($1,'acct-1','open',$2,2,'street','classic','public',0,0,$3)",
+          [roomId, expIso, `pda-${roomId}`],
+        );
+        await trackedTx((tx) => configureRoomWager(tx, adapters, roomId, parseUsd("10"), NOW, mode));
+        const q1 = await issueWagerQuote(sql, adapters, { roomId, userId: "acct-1", mint, tokenVersion: "v1" }, NOW);
+        const q2 = await issueWagerQuote(sql, adapters, { roomId, userId: "acct-2", mint, tokenVersion: "v1" }, NOW);
+        const s1 = sig(mode === "public_clearing" ? 5 : 15);
+        const s2 = sig(mode === "public_clearing" ? 6 : 16);
+        await acceptWagerDeposit(sql, adapters, { quoteId: q1.id, userId: "acct-1", signature: s1, name: "Alice", token: "hat" }, NOW + 1);
+        await acceptWagerDeposit(sql, adapters, { quoteId: q2.id, userId: "acct-2", signature: s2, name: "Bob", token: "car" }, NOW + 1);
+
+        const initial = reduce(
+          emptyLobby({ hostId: "acct-1", roomCode: roomId, now: NOW }),
+          {
+            type: "start",
+            players: [
+              { id: "acct-1", name: "Alice", token: "hat", isBot: false, wallet: addr(10) },
+              { id: "acct-2", name: "Bob", token: "car", isBot: false, wallet: addr(11) },
+            ],
+            mode: "normal",
+            hostId: "acct-1",
+            roomCode: roomId,
+          },
+          { actorId: "acct-1", now: NOW },
+        ).state;
+        await sql.query(
+          "INSERT INTO matches(id,room_id,status,state,seq,action_revision) VALUES ($1,$2,'live',$3::jsonb,$4,0)",
+          [matchId, roomId, JSON.stringify(initial), initial.seq],
+        );
+        const seats = await sql.query<any>("SELECT * FROM room_seats WHERE room_id=$1 ORDER BY seat", [roomId]);
+        await trackedTx(async (tx) => {
+          const locked = await escrowService.lockMatchEscrow(tx, {
+            matchId,
+            roomId,
+            room: { entry_gc: 0, vault_gc: 0 },
+            seats,
+            now: NOW + 10,
+          });
+          assert.equal(locked.ok, true);
+          await initializeGameCurrency(tx, matchId, NOW + 10);
+        });
+        return initial;
+      }
+
+      // 4. Minimum Round Floor: forfeiting on Round 3 sets voided-early-forfeit & queues refunds with 0 basket_entitlements.
+      const earlyInitial = await setupFundedMatch("FLOOR3", "m-FLOOR3", "public_clearing");
+      const preForfeitEarly = { ...earlyInitial, turnsPlayed: 6 }; // 3 full rounds (< 10 required)
+      const forfeitedEarly = act(preForfeitEarly, { type: "forfeit" }, "acct-2", NOW + 50);
+      assert.equal(forfeitedEarly.phase, "game_over");
+
+      await trackedTx(async (tx) => {
+        const res = await settleFundedClearingMatch(tx, {
+          roomId: "FLOOR3",
+          matchId: "m-FLOOR3",
+          state: forfeitedEarly,
+          now: NOW + 100,
+        });
+        assert.equal(res.alreadySettled, false);
+        if (!res.alreadySettled) assert.equal(res.outcome.status, "voided-early-forfeit");
+      });
+
+      const [floorIntent] = await sql.query<{ status: string }>("SELECT status FROM wager_settlement_intents WHERE match_id='m-FLOOR3'");
+      assert.equal(floorIntent?.status, "voided-early-forfeit");
+      assert.equal((await sql.query("SELECT * FROM wager_refund_intents WHERE room_id='FLOOR3' AND status='queued'")).length, 2);
+      assert.equal((await sql.query("SELECT * FROM basket_settlement_plans WHERE match_id='m-FLOOR3'")).length, 0);
+      assert.equal((await sql.query("SELECT * FROM basket_entitlements e JOIN wager_deposits d ON d.id=e.deposit_id WHERE d.room_id='FLOOR3'")).length, 0);
+      assert.equal((await sql.query<{ status: string }>("SELECT status FROM matches WHERE id='m-FLOOR3'"))[0]?.status, "settled");
+      assert.equal((await sql.query<{ status: string }>("SELECT status FROM rooms WHERE id='FLOOR3'"))[0]?.status, "settled");
+      assert.equal((await escrowService.readEscrowPot(sql, "m-FLOOR3"))?.status, "voided");
+      assert.equal((await sql.query("SELECT * FROM match_bank_settlement_pnl WHERE match_id='m-FLOOR3'")).length, 0);
+      assert.equal((await sql.query("SELECT * FROM central_bank_drip_ledger WHERE match_id='m-FLOOR3'")).length, 0);
+      assert.equal((await sql.query("SELECT * FROM economy_bank_expenses WHERE id='bank-topup:m-FLOOR3'")).length, 0);
+
+      // 5 & 6. Atomic Settlement (12+ round friend_clearing win with active-board Bank Top-Up) + strict Lock Ordering check.
+      const friendInitial = await setupFundedMatch("WINFRD", "m-WINFRD", "friend_clearing");
+      const steps: Array<{ rev: number; actor: string; action: Action; before: GameState; after: GameState; at: number }> = [];
+      let cur = friendInitial;
+      let rev = 0;
+      let t = NOW + 150;
+      const pushStep = (actor: string, action: Action, dice?: [number, number], beforeState: GameState = cur) => {
+        rev += 1;
+        t += 1;
+        const after = act(beforeState, action, actor, t, dice);
+        steps.push({ rev, actor, action, before: beforeState, after, at: t });
+        cur = after;
+      };
+      for (let i = 0; i < 5; i++) {
+        const readyP1: GameState = {
+          ...cur,
+          players: cur.players.map((p, idx) => (idx === 0 ? { ...p, position: 38 } : p)),
+        };
+        pushStep("acct-1", { type: "roll" }, [1, 2], readyP1); // pos 38 -> pos 1 (Pass GO +$200 -> 2500 MM total after 5 cycles)
+        if (i === 0) pushStep("acct-1", { type: "buy" }); // buy Mediterranean ($60), converts cash -> property
+        if (i === 4) {
+          const beforeEndTurn: GameState = { ...cur, turnsPlayed: 23 };
+          pushStep("acct-1", { type: "end_turn" }, undefined, beforeEndTurn); // turnsPlayed = 24 (12 full rounds)
+          break;
+        }
+        pushStep("acct-1", { type: "end_turn" });
+
+        const readyP2: GameState = {
+          ...cur,
+          players: cur.players.map((p, idx) => (idx === 1 ? { ...p, position: i === 0 ? 35 : 7 } : p)),
+        };
+        pushStep("acct-2", { type: "roll" }, [1, 2], readyP2); // i=0: Luxury Tax (-$100 -> $1400 cash); i>0: Just Visiting
+        pushStep("acct-2", { type: "end_turn" });
+      }
+      pushStep("acct-2", { type: "forfeit" }); // 50% of $1400 (+$700) to acct-1 -> 2500 + 700 = 3200 MM total worth
+      const forfeitedFriend = cur;
+      assert.equal(forfeitedFriend.phase, "game_over");
+      assert.equal(forfeitedFriend.winnerId, "acct-1");
+
+      const [aliceBefore] = await sql.query<{ reputation_score: number; wins: number; total_games: number }>(
+        "SELECT reputation_score, wins, total_games FROM wallets WHERE user_id='acct-1'",
+      );
+
+      const lockSequence: string[] = [];
+      await trackedTx(async (tx) => {
+        for (const s of steps) {
+          await recordGameCurrency(tx, {
+            matchId: "m-WINFRD",
+            revision: s.rev,
+            operationId: randomUUID(),
+            actorId: s.actor,
+            action: s.action,
+            before: s.before,
+            after: s.after,
+            now: s.at,
+          });
+          await tx.query("UPDATE matches SET state=$2::jsonb, seq=$3, action_revision=$4 WHERE id=$1", [
+            "m-WINFRD",
+            JSON.stringify(s.after),
+            s.after.seq,
+            s.rev,
+          ]);
+        }
+
+        const spyTx = {
+          query: async <T = Record<string, unknown>>(text: string, params?: unknown[]) => {
+            if (/for\s+update/i.test(text)) lockSequence.push(text.replace(/\s+/g, " ").trim());
+            return tx.query<T>(text, params);
+          },
+        } as unknown as Sql;
+
+        const res = await settleFundedClearingMatch(spyTx, {
+          roomId: "WINFRD",
+          matchId: "m-WINFRD",
+          state: forfeitedFriend,
+          now: NOW + 300,
+        });
+        assert.equal(res.alreadySettled, false);
+        if (!res.alreadySettled) assert.equal(res.outcome.status, "awaiting-verifier");
+      });
+
+      const [aliceAfter] = await sql.query<{ reputation_score: number; wins: number; total_games: number }>(
+        "SELECT reputation_score, wins, total_games FROM wallets WHERE user_id='acct-1'",
+      );
+      assert.equal(Number(aliceAfter!.reputation_score), Number(aliceBefore!.reputation_score) + reputationDelta(1, true));
+      assert.equal(Number(aliceAfter!.wins), Number(aliceBefore!.wins) + 1);
+      assert.equal(Number(aliceAfter!.total_games), Number(aliceBefore!.total_games) + 1);
+
+      const [pnlRow] = await sql.query<{
+        capped_topup_atoms: string;
+        active_board_qualified: boolean;
+      }>("SELECT capped_topup_atoms::text, active_board_qualified FROM match_bank_settlement_pnl WHERE match_id='m-WINFRD'");
+      assert.equal(pnlRow?.active_board_qualified, true);
+      assert.equal(pnlRow?.capped_topup_atoms, "1333333");
+
+      const [vaultRow] = await sql.query<{ available_reserve_atoms: string; total_topups_atoms: string }>(
+        "SELECT available_reserve_atoms::text, total_topups_atoms::text FROM central_bank_vault WHERE id=1",
+      );
+      assert.equal(vaultRow?.total_topups_atoms, "1333333");
+      assert.equal(vaultRow?.available_reserve_atoms, (300_000_000_000_000n - 1_333_333n).toString());
+
+      const [dripRow] = await sql.query<{ entry_type: string; amount_atoms: string; status: string }>(
+        "SELECT entry_type, amount_atoms::text, status FROM central_bank_drip_ledger WHERE match_id='m-WINFRD'",
+      );
+      assert.equal(dripRow?.entry_type, "match_topup");
+      assert.equal(dripRow?.amount_atoms, "1333333");
+      assert.equal(dripRow?.status, "queued");
+
+      const [expenseRow] = await sql.query<{ amount: string }>(
+        "SELECT amount::text FROM economy_bank_expenses WHERE id='bank-topup:m-WINFRD'",
+      );
+      assert.equal(expenseRow?.amount, "1333333");
+
+      const [frozenPlan] = await sql.query<{ plan_hash: string; payload: BasketPlan }>(
+        "SELECT plan_hash, payload FROM basket_settlement_plans WHERE match_id='m-WINFRD'",
+      );
+      assert.ok(frozenPlan?.plan_hash && frozenPlan.plan_hash.length === 64);
+      assert.equal(frozenPlan.payload.feePolicy.settlementBps, 900);
+      assert.ok(frozenPlan.payload.pools.every((p) => BigInt(p.feeAtoms) === (BigInt(p.lot.tokenAtoms) * 900n + 9_999n) / 10_000n));
+      assert.equal(frozenPlan.payload.centralBankTopup?.cappedTopupAtoms, "1333333");
+      assert.deepEqual(frozenPlan.payload.centralBankTopup?.payouts, [{ userId: "acct-1", atoms: "1333333" }]);
+
+      const trackerRows = await sql.query<{ user_id: string }>(
+        "SELECT user_id FROM friend_clearing_tracker WHERE match_id='m-WINFRD' AND room_id='WINFRD'",
+      );
+      assert.deepEqual(trackerRows.map((r) => r.user_id), ["acct-1"]);
+
+      // Verify Postgres FOR UPDATE lock order: matches -> rooms -> wallets (COLLATE "C") -> basket_settlement_plans -> central_bank_vault
+      const matchLockIdx = lockSequence.findIndex((q) => /from matches/i.test(q));
+      const roomLockIdx = lockSequence.findIndex((q) => /from rooms/i.test(q));
+      const walletLockIdx = lockSequence.findIndex((q) => /from wallets/i.test(q) && /order by user_id collate "C"/i.test(q));
+      const basketLockIdx = lockSequence.findIndex((q) => /from basket_settlement_plans/i.test(q));
+      const vaultLockIdx = lockSequence.findIndex((q) => /from central_bank_vault/i.test(q));
+      assert.ok(
+        matchLockIdx >= 0 &&
+          roomLockIdx > matchLockIdx &&
+          walletLockIdx > roomLockIdx &&
+          basketLockIdx > walletLockIdx &&
+          vaultLockIdx > basketLockIdx,
+        `Unexpected lock order: ${JSON.stringify(lockSequence)}`,
+      );
+
+      // Verify HUD active-board progress + Game-Over Central Bank Statement receipt
+      const startProgress = activeBoardProgress(friendInitial);
+      assert.equal(startProgress.qualified, false);
+      assert.equal(startProgress.ownedCount, 0);
+      assert.equal(startProgress.thresholdCount, 14);
+      const endProgress = activeBoardProgress(forfeitedFriend);
+      assert.equal(endProgress.qualified, true);
+
+      const receipt = await matchClearingReceipt(sql, "m-WINFRD", "WINFRD", "acct-1", forfeitedFriend);
+      assert.equal(receipt?.centralBankStatement?.startingUnits, 1500);
+      assert.equal(receipt?.centralBankStatement?.exchangeRateTokens, "10 USDT");
+      assert.equal(receipt?.centralBankStatement?.escrowedPotDisplay, "20 USDT");
+      assert.equal(receipt?.centralBankStatement?.finalBoardNetWorthDisplay, "21.333333 USDT");
+      assert.equal(receipt?.centralBankStatement?.finalBoardUnits, 3200);
+      assert.equal(receipt?.centralBankStatement?.outcome, "players_beat_bank");
+      assert.equal(receipt?.centralBankStatement?.deltaDisplay, "1.333333 USDT");
+      assert.equal(receipt?.centralBankStatement?.solvencyCapApplied, false);
     } finally {
       await db.close();
     }

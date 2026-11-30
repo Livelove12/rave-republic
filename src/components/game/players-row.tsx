@@ -110,6 +110,8 @@ function TokenPlate({ player }: { player: Player }) {
   );
 }
 
+import { AutoTurnBadge } from "./auto-turn-badge.tsx";
+
 export function PlayersRow({
   state,
   selfId,
@@ -141,6 +143,7 @@ export function PlayersRow({
                     {!p.isBot && p.username ? <span className="classic-you">@{p.username}</span> : null}
                     {mine ? <span className="classic-you">(You)</span> : null}
                     {p.inJail ? <span className="classic-jail-chip">In Jail</span> : null}
+                    <AutoTurnBadge player={p} />
                   </p>
                   <p className="classic-player-cash">{p.bankrupt ? "Out" : money(p.cash)}</p>
                 </div>
@@ -191,6 +194,7 @@ export function PlayersRow({
                 {!p.isBot && p.username ? <span className="classic-you">@{p.username}</span> : null}
                 {mine ? <span className="classic-you">(You)</span> : null}
                 {p.inJail ? <span className="classic-jail-chip">In Jail</span> : null}
+                <AutoTurnBadge player={p} />
               </p>
               <p className="classic-compact-cash">{p.bankrupt ? "Out" : money(p.cash)}</p>
               <button

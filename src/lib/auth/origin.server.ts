@@ -46,7 +46,8 @@ export function resolveTrustedOrigins(
   ].filter((origin): origin is string => Boolean(origin));
 
   if (explicit.length > 0) {
-    return [...new Set([...explicit, ...localDevOrigins])];
+    const isProd = readEnv(env, "VERCEL_ENV") === "production";
+    return [...new Set(isProd ? explicit : [...explicit, ...localDevOrigins])];
   }
 
   return [

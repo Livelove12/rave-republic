@@ -1,7 +1,7 @@
 import { COLOR_HEX, RAILROADS, SPACES, UTILITIES, groupIds, shortName } from "@/lib/game/board.ts";
 import type { ColorGroup, GameState } from "@/lib/game/types.ts";
 import { money } from "@/lib/utils.ts";
-import type { CSSProperties } from "react";
+import { useState, type CSSProperties } from "react";
 
 const GROUPS: Array<{ color: ColorGroup; label: string }> = [
   { color: "brown", label: "Brown" },
@@ -19,11 +19,15 @@ function Card({
   id,
   band,
   onPick,
+  onTrade,
+  canTrade,
 }: {
   state: GameState;
   id: number;
   band: string;
   onPick: (id: number) => void;
+  onTrade?: (id: number) => void;
+  canTrade?: boolean;
 }) {
   const space = SPACES[id]!;
   const lot = state.lots[id];
@@ -32,6 +36,7 @@ function Card({
   const status =
     houses >= 5 ? "Hotel" : houses > 0 ? `${houses} house${houses === 1 ? "" : "s"}` : space.color ? "No houses" : "Owned";
   return (
+    <div>
     <button
       type="button"
       className={`classic-holdings-card ${lot?.mortgaged ? "is-mortgaged" : ""}`}
@@ -46,6 +51,10 @@ function Card({
         {lot?.mortgaged ? "Mortgaged" : status}
       </span>
     </button>
+    {onTrade ? <button type="button" className="classic-btn classic-btn--tiny w-full" aria-label={`Trade ${space.name}`}
+      disabled={!canTrade || (space.color ? groupIds(space.color).some(i => (state.lots[i]?.houses ?? 0) > 0) : houses > 0)}
+      onClick={() => onTrade(id)}>Trade</button> : null}
+    </div>
   );
 }
 
@@ -56,15 +65,20 @@ function Card({
  */
 export function HoldingsSheet({
   state,
-  playerId,
+  playerId: initialPlayerId,
   onPick,
   onClose,
+  onTrade,
+  canTrade,
 }: {
   state: GameState;
   playerId: string;
   onPick: (spaceId: number) => void;
   onClose: () => void;
+  onTrade?: (spaceId: number) => void;
+  canTrade?: boolean;
 }) {
+  const [playerId, setPlayerId] = useState(initialPlayerId);
   const player = state.players.find((p) => p.id === playerId);
   const owned = SPACES.filter((s) => state.lots[s.id]?.ownerId === playerId);
   const value = owned.reduce((sum, s) => sum + (s.price ?? 0), 0);
@@ -84,6 +98,13 @@ export function HoldingsSheet({
           Close
         </button>
       </header>
+      <label className="classic-trade-partner">
+        <span>Player holdings</span>
+        <select className="classic-trade-select" value={playerId} onChange={e => setPlayerId(e.target.value)}>
+          {state.players.map(p => <option key={p.id} value={p.id}>{p.name}{p.id === initialPlayerId ? " (You)" : ""}</option>)}
+        </select>
+      </label>
+      {onTrade && !canTrade ? <p className="text-xs px-3">Trade on your turn when no other decision is pending.</p> : null}
 
       <div className="classic-holdings-scroll">
         {owned.length === 0 ? (
@@ -108,7 +129,7 @@ export function HoldingsSheet({
               </div>
               <div className="classic-holdings-cards" style={{ "--holding-columns": Math.max(2, ids.length) } as CSSProperties}>
                 {ids.map((id) => (
-                  <Card key={id} state={state} id={id} band={COLOR_HEX[color]} onPick={onPick} />
+                  <Card key={id} state={state} id={id} band={COLOR_HEX[color]} onPick={onPick} onTrade={onTrade} canTrade={canTrade} />
                 ))}
               </div>
             </section>
@@ -129,7 +150,7 @@ export function HoldingsSheet({
               </div>
               <div className="classic-holdings-cards" style={{ "--holding-columns": Math.max(2, rails.length) } as CSSProperties}>
                 {rails.map((id) => (
-                  <Card key={id} state={state} id={id} band="#e8e2ce" onPick={onPick} />
+                  <Card key={id} state={state} id={id} band="#e8e2ce" onPick={onPick} onTrade={onTrade} canTrade={canTrade} />
                 ))}
               </div>
             </section>
@@ -150,7 +171,7 @@ export function HoldingsSheet({
               </div>
               <div className="classic-holdings-cards" style={{ "--holding-columns": Math.max(2, utils.length) } as CSSProperties}>
                 {utils.map((id) => (
-                  <Card key={id} state={state} id={id} band="#f2c14b" onPick={onPick} />
+                  <Card key={id} state={state} id={id} band="#f2c14b" onPick={onPick} onTrade={onTrade} canTrade={canTrade} />
                 ))}
               </div>
             </section>

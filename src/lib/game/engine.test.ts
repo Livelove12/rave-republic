@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { chooseAction } from "./ai.ts";
-import { emptyLobby, legalActions, reduce } from "./engine.ts";
+import { emptyLobby, evaluateTradeFairness, legalActions, reduce } from "./engine.ts";
 import { assetValue, canBuildOn, calcRent, hasMonopoly, raisableCash } from "./rules.ts";
+import { DEMO_RULES } from "./house-rules.ts";
 import { CARDS, deckIds } from "./cards.ts";
 import type { Action, GameState, Player, ReduceCtx } from "./types.ts";
 
@@ -493,7 +494,7 @@ describe("tycoon engine", () => {
   });
 
   it("auctions deeds unmortgaged when a player goes broke to the bank", () => {
-    let g = startMany(["a", "b", "c"]);
+    let g = startMany(["a", "b", "c"], true);
     g.lots[1]!.ownerId = "a";
     g.lots[3]!.ownerId = "a";
     g.lots[3]!.mortgaged = true;
@@ -520,7 +521,7 @@ describe("tycoon engine", () => {
   });
 
   it("lets a creditor keep or lift a mortgaged deed after bankruptcy", () => {
-    let g = startMany(["a", "b", "c"]);
+    let g = startMany(["a", "b", "c"], true);
     g.lots[1]!.ownerId = "a";
     g.lots[1]!.mortgaged = true;
     g.lots[39]!.ownerId = "b";
@@ -539,7 +540,7 @@ describe("tycoon engine", () => {
     assert.equal(g.players[1]!.cash, 1507);
     assert.notEqual(g.phase, "mortgage_decision");
 
-    let lifted = startMany(["a", "b", "c"]);
+    let lifted = startMany(["a", "b", "c"], true);
     lifted.lots[1]!.ownerId = "a";
     lifted.lots[1]!.mortgaged = true;
     lifted.lots[39]!.ownerId = "b";
@@ -629,7 +630,7 @@ describe("ownership, controlled events and obligation recovery", () => {
   });
 
   it("completes a group through auction and bankruptcy transfers", () => {
-    let g = startMany(["a", "b", "c"]);
+    let g = startMany(["a", "b", "c"], true);
     g.lots[1]!.ownerId = "b";
     g = act(g, { type: "roll" }, "a", [1, 2]);
     g = act(g, { type: "decline_buy" }, "a");
@@ -639,7 +640,7 @@ describe("ownership, controlled events and obligation recovery", () => {
     assert.equal(hasMonopoly(g, "b", "brown"), true);
     assert.equal(g.log.filter((row) => row.text.includes("completes the brown")).length, 1);
 
-    g = startMany(["a", "b", "c"]);
+    g = startMany(["a", "b", "c"], true);
     g.lots[1]!.ownerId = "a";
     g.lots[3]!.ownerId = "b";
     g.players[0]!.cash = 0;
@@ -810,7 +811,7 @@ describe("ownership, controlled events and obligation recovery", () => {
   });
 
   it("finishes bank auctions, skips eliminated seats and locks final holdings against repeat processing", () => {
-    let g = startMany(["a", "b", "c"]);
+    let g = startMany(["a", "b", "c"], true);
     g.lots[1]!.ownerId = "a";
     g.lots[3]!.ownerId = "a";
     g.lots[3]!.mortgaged = true;
@@ -935,7 +936,7 @@ describe("trading Get Out of Jail Free cards", () => {
   });
 });
 
-function startMany(ids: string[]): GameState {
+function startMany(ids: string[], allHuman = false): GameState {
   const tokens = ["hat", "car", "dog", "cat"] as const;
   const r = reduce(
     emptyLobby({ hostId: ids[0]!, roomCode: "TEST", now: NOW }),
@@ -945,7 +946,7 @@ function startMany(ids: string[]): GameState {
         id,
         name: id.toUpperCase(),
         token: tokens[i] ?? "hat",
-        isBot: i > 0,
+        isBot: !allHuman && i > 0,
         wallet: id,
       })),
       mode: "normal",
@@ -1110,5 +1111,181 @@ describe("ending criteria and voluntary forfeit", () => {
     assert.equal(r3.state.auction?.highBid, 0);
     assert.equal(r3.state.auction?.highBidderId, null);
     assert.deepEqual(r3.state.auction?.remaining.sort(), ["a", "c"]);
+  });
+
+  it("evaluates trade fairness using board base values + buildings within ±25% without restricting practice trades", () => {
+    const g = start();
+    // Boardwalk (#39) = $400 + 1 house ($200) = $600; Park Place (#37) = $350; Reading RR (#5) = $200.
+    g.lots[39]!.ownerId = "a";
+    g.lots[39]!.houses = 1;
+    g.lots[37]!.ownerId = "a";
+    g.lots[5]!.ownerId = "b";
+
+    // Equal valuation: Boardwalk w/ 1 house ($600) vs Reading RR ($200) + $400 cash = $600 (0% deviation).
+    const even = evaluateTradeFairness(g, {
+      offerCash: 0,
+      offerProps: [39],
+      requestCash: 400,
+      requestProps: [5],
+      offerJailCards: 0,
+      requestJailCards: 0,
+    });
+    assert.equal(even.offerValue, 600);
+    assert.equal(even.requestValue, 600);
+    assert.equal(even.deviationPercent, 0);
+    assert.equal(even.fair, true);
+
+    // Exact ±25% boundary: $400 vs $300 -> 25% deviation (allowed); $100 vs $75 -> 25% (allowed).
+    g.lots[39]!.houses = 0; // Boardwalk base = $400
+    const boundary = evaluateTradeFairness(g, {
+      offerCash: 0,
+      offerProps: [39],
+      requestCash: 300,
+      requestProps: [],
+      offerJailCards: 0,
+      requestJailCards: 0,
+    });
+    assert.equal(boundary.offerValue, 400);
+    assert.equal(boundary.requestValue, 300);
+    assert.equal(boundary.deviationPercent, 25);
+    assert.equal(boundary.fair, true);
+
+    const reverseBoundary = evaluateTradeFairness(g, {
+      offerCash: 75,
+      offerProps: [],
+      requestCash: 100,
+      requestProps: [],
+      offerJailCards: 0,
+      requestJailCards: 0,
+    });
+    assert.equal(reverseBoundary.deviationPercent, 25);
+    assert.equal(reverseBoundary.fair, true);
+
+    // Hotel valuation (houses = 5 -> 5 * $200 = $1000) + base $400 = $1400 vs $1000 cash -> 28.57% -> rejected.
+    g.lots[39]!.houses = 5;
+    const hotelTrade = evaluateTradeFairness(g, {
+      offerCash: 0,
+      offerProps: [39],
+      requestCash: 1000,
+      requestProps: [],
+      offerJailCards: 0,
+      requestJailCards: 0,
+    });
+    assert.equal(hotelTrade.offerValue, 1400);
+    assert.equal(hotelTrade.requestValue, 1000);
+    assert.equal(hotelTrade.fair, false);
+
+    // Lopsided $400 Boardwalk for $1 chip dump -> 99.75% deviation -> rejected by guardrail.
+    g.lots[39]!.houses = 0;
+    const dump = evaluateTradeFairness(g, {
+      offerCash: 0,
+      offerProps: [39],
+      requestCash: 1,
+      requestProps: [],
+      offerJailCards: 0,
+      requestJailCards: 0,
+    });
+    assert.equal(dump.offerValue, 400);
+    assert.equal(dump.requestValue, 1);
+    assert.equal(dump.deviationPercent, 99.75);
+    assert.equal(dump.fair, false);
+
+    // Existing engine tradeError / reduce() for practice rooms stays unrestricted for that exact lopsided trade.
+    g.phase = "post_move";
+    const practiceProp = reduce(
+      g,
+      { type: "propose_trade", toId: "b", offerCash: 0, offerProps: [39], requestCash: 1, requestProps: [] },
+      { actorId: "a", now: NOW + 1000 },
+    );
+    assert.equal(practiceProp.ok, true, practiceProp.error);
+    const practiceAccept = reduce(
+      practiceProp.state,
+      { type: "respond_trade", accept: true },
+      { actorId: "b", now: NOW + 2000 },
+    );
+    assert.equal(practiceAccept.ok, true, practiceAccept.error);
+    assert.equal(practiceAccept.state.lots[39]!.ownerId, "b");
+    assert.equal(practiceAccept.state.players[0]!.cash, 1501);
+  });
+});
+
+describe("speed blitz and mixed-table endings", () => {
+  it("forces a 15-minute match, two opening deeds per seat and mandatory auctions", () => {
+    const started = reduce(
+      emptyLobby({ hostId: "a", roomCode: "BLITZ", now: NOW }),
+      {
+        type: "start",
+        players: ["a", "b", "c"].map((id, i) => ({ id, name: id.toUpperCase(), token: (["hat", "car", "dog"] as const)[i]!, isBot: i > 0, wallet: id })),
+        mode: "normal",
+        timedMinutes: 99,
+        houseRules: { ...DEMO_RULES, speedBlitz: true, dealtAtStart: 0, forcedAuctions: false },
+        hostId: "a",
+        roomCode: "BLITZ",
+      },
+      ctx("a"),
+    );
+    assert.equal(started.ok, true, started.error);
+    const g = started.state;
+    assert.equal(g.mode, "timed");
+    assert.equal(g.timedEndsAt! - NOW, 15 * 60_000);
+    assert.equal(g.houseRules.dealtAtStart, 2);
+    assert.equal(g.houseRules.forcedAuctions, true);
+    for (const p of g.players) assert.equal(g.lots.filter(lot => lot?.ownerId === p.id).length, 2);
+  });
+
+  it("ends a mixed match when the last human is out and awards the richest bot", () => {
+    const g = startMany(["a", "b", "c"]);
+    g.players[0]!.cash = 0;
+    g.players[1]!.cash = 2000;
+    g.players[2]!.cash = 1400;
+    g.phase = "awaiting_debt";
+    g.pendingDebt = { playerId: "a", amount: 100, creditorId: "bank", reason: "tax" };
+    const r = reduce(g, { type: "declare_bankruptcy" }, ctx("a"));
+    assert.equal(r.ok, true, r.error);
+    assert.equal(r.state.phase, "game_over");
+    assert.equal(r.state.winnerId, "b");
+    assert.ok(r.state.log.some(row => row.text.includes("All human players are out")));
+  });
+
+  it("leaves pure-bot simulations running after a single bankruptcy", () => {
+    const g = startMany(["a", "b", "c"]);
+    for (const p of g.players) p.isBot = true;
+    g.players[1]!.cash = 0;
+    g.phase = "awaiting_debt";
+    g.pendingDebt = { playerId: "b", amount: 100, creditorId: "bank", reason: "tax" };
+    const r = reduce(g, { type: "declare_bankruptcy" }, ctx("b"));
+    assert.equal(r.ok, true, r.error);
+    assert.notEqual(r.state.phase, "game_over");
+    assert.equal(r.state.winnerId, null);
+  });
+});
+
+describe("bot-initiated trades", () => {
+  it("offers a fair two-way set completion without spamming the same opponent", () => {
+    const g = startMany(["a", "b", "c"]);
+    // b is one deed short of brown (#3) and can hand a the light-blue deed they need.
+    g.lots[1]!.ownerId = "b";
+    g.lots[3]!.ownerId = "a";
+    g.lots[6]!.ownerId = "b";
+    g.lots[8]!.ownerId = "a";
+    g.lots[9]!.ownerId = "a";
+    g.players[1]!.skill = "dealer";
+    g.currentPlayerIndex = 1;
+    g.phase = "awaiting_roll";
+
+    const offer = chooseAction(g, "b");
+    assert.equal(offer?.type, "propose_trade");
+    assert.deepEqual((offer as Extract<Action, { type: "propose_trade" }>).requestProps, [3]);
+    assert.deepEqual((offer as Extract<Action, { type: "propose_trade" }>).offerProps, [6]);
+    assert.equal((offer as Extract<Action, { type: "propose_trade" }>).requestCash, 40);
+
+    const proposed = act(g, offer!, "b");
+    assert.equal(proposed.trade?.toId, "a");
+    assert.equal(proposed.botTradeTurns?.b, 0);
+
+    const accepted = act(proposed, { type: "respond_trade", accept: true }, "a");
+    assert.equal(accepted.lots[6]!.ownerId, "a");
+    assert.equal(accepted.lots[3]!.ownerId, "b");
+    assert.notEqual(chooseAction(accepted, "b")?.type, "propose_trade");
   });
 });

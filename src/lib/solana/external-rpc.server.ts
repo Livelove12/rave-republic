@@ -333,3 +333,65 @@ export async function readSignatureStatusServer(network: SolanaNetwork, signatur
   }
   return { status: "confirmed" as const, slot: row.slot, err: null };
 }
+
+/**
+ * Read exact live on-chain SPL Token + Token-2022 balance (in base integer atoms) held by `address`
+ * for `mint`, after verifying network genesis hash via Helius / configured RPC.
+ * Strictly call outside SQL transactions.
+ */
+export async function readLiveSplTokenBalanceServer(input: {
+  network?: SolanaNetwork;
+  address: string;
+  mint: string;
+  fallbackRpcUrl?: string;
+}): Promise<bigint> {
+  if (!isSolanaAddress(input.address) || !isSolanaAddress(input.mint)) {
+    throw new Error("Invalid Solana wallet or mint address");
+  }
+
+  const network = input.network ?? "mainnet-beta";
+  const rpcUrl = resolveServerSolanaRpcUrl(network, input.fallbackRpcUrl);
+
+  type ParsedTokenAccount = {
+    account?: {
+      data?: {
+        parsed?: {
+          info?: {
+            mint?: string;
+            owner?: string;
+            state?: string;
+            tokenAmount?: { amount?: string };
+          };
+        };
+      };
+    };
+  };
+
+  await ensureVerifiedGenesis(network, rpcUrl);
+  const [splAccountsRes, t22Accounts] = await Promise.all([
+    serverRpcCall<{ value?: ParsedTokenAccount[] }>(rpcUrl, "getTokenAccountsByOwner", [
+      input.address,
+      { programId: SPL_TOKEN_PROGRAM_ID },
+      { encoding: "jsonParsed", commitment: "confirmed" },
+    ]),
+    Promise.allSettled([
+      serverRpcCall<{ value?: ParsedTokenAccount[] }>(rpcUrl, "getTokenAccountsByOwner", [
+        input.address,
+        { programId: TOKEN_2022_PROGRAM_ID },
+        { encoding: "jsonParsed", commitment: "confirmed" },
+      ]),
+    ]).then((r) => (r[0].status === "fulfilled" ? (r[0].value.value ?? []) : [])),
+  ]);
+
+  let totalAtoms = 0n;
+  for (const row of [...(splAccountsRes.value ?? []), ...t22Accounts]) {
+    const info = row.account?.data?.parsed?.info;
+    if (!info || info.owner !== input.address || info.mint !== input.mint) continue;
+    if (info.state && info.state !== "initialized") continue;
+    const raw = info.tokenAmount?.amount;
+    if (typeof raw === "string" && /^\d{1,78}$/.test(raw)) {
+      totalAtoms += BigInt(raw);
+    }
+  }
+  return totalAtoms;
+}

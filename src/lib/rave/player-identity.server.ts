@@ -163,6 +163,31 @@ export async function loadPlayerMatchHistory(
   }
   const usernames = await loadUsernamesById(sql, accountIds);
 
+  const payoutByMatchId = new Map<string, { txSignature: string | null; status: string }>();
+  if (parsed.length > 0) {
+    const [outboxReg] = await sql.query<{ has_outbox: boolean }>(
+      "SELECT to_regclass('direct_payout_outbox') IS NOT NULL AS has_outbox",
+    );
+    if (outboxReg?.has_outbox) {
+      const matchIds = parsed.map(({ row }) => row.match_id);
+      const payoutRows = await sql.query<{
+        match_id: string;
+        tx_signature: string | null;
+        status: string;
+      }>(
+        `SELECT match_id, tx_signature, status
+           FROM direct_payout_outbox
+          WHERE user_id = $1
+            AND match_id = ANY($2::text[])
+            AND idempotency_key LIKE 'direct-payout:%'`,
+        [playerId, matchIds],
+      );
+      for (const p of payoutRows) {
+        payoutByMatchId.set(p.match_id, { txSignature: p.tx_signature, status: p.status });
+      }
+    }
+  }
+
   return parsed.map(({ row, state, payouts }): MatchHistoryEntry => {
     const ranked = state
       ? [...state.players]
@@ -189,6 +214,7 @@ export async function loadPlayerMatchHistory(
     const myPayout = payouts?.find((p) => p.userId === playerId);
     const winnerId = row.winner_id ?? state?.winnerId ?? null;
     const winnerPlayer = winnerId ? players.find((p) => p.userId === winnerId) : undefined;
+    const directPayout = payoutByMatchId.get(row.match_id);
 
     return {
       matchId: row.match_id,
@@ -208,6 +234,8 @@ export async function loadPlayerMatchHistory(
       forfeited: Boolean(mine?.forfeited),
       bankrupt: Boolean(mine?.bankrupt),
       players,
+      payoutTxSignature: directPayout?.txSignature ?? null,
+      payoutStatus: directPayout?.status ?? null,
     };
   });
 }

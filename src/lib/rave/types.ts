@@ -30,6 +30,17 @@ export interface WalletView {
   advanceFeeBps: number;
 }
 
+export interface SeatBackingMarketView {
+  marketId: string;
+  targetTier: "grow_25" | "dominate_60" | "shark_100";
+  targetProgressBps: number;
+  isLeveragedEntry: boolean;
+  longPoolAtoms: string;
+  shortPoolAtoms: string;
+  houseBackstopAtoms: string;
+  status: "open" | "locked" | "settled" | "voided";
+}
+
 export interface SeatView {
   userId: string;
   username?: string;
@@ -40,6 +51,14 @@ export interface SeatView {
   advancePrincipal?: number;
   extraMm?: number;
   rulesAccepted?: boolean;
+  bankerTier?: number;
+  bankerTierName?: string;
+  reputationScore?: number;
+  wins?: number;
+  totalGames?: number;
+  winRatePct?: number;
+  isLeveragedEntry?: boolean;
+  backingMarket?: SeatBackingMarketView | null;
 }
 
 export interface RoomView {
@@ -64,7 +83,13 @@ export interface RoomView {
   rulesReady: boolean;
   youAccepted: boolean;
   wager?: {
-    entryUsd: string; network: "devnet" | "mainnet-beta"; startingBalanceUsd: string;
+    entryUsd: string; entryUsdMicros?: string; network: "devnet" | "mainnet-beta";
+    clearingMode?: "public_clearing" | "friend_clearing";
+    clearingFeeBps?: number;
+    fundedSeats?: number;
+    lockedEscrowPotUsd?: string;
+    escrowStatus?: "funding" | "locked" | "settled" | "refunded" | "voided";
+    startingBalanceUsd: string;
     tokens: Array<{ network: "devnet" | "mainnet-beta"; mint: string; version: string; symbol: string; decimals: number; token_program: string; house: boolean }>;
     deposit: { symbol: string; quantity: string; entryUsd: string; signature: string; acceptedAt: number } | null;
   } | null;
@@ -92,6 +117,34 @@ export interface TxLogView {
   metadata: Record<string, string | number | boolean | null>;
 }
 
+export interface ClearingReceiptView {
+  clearingMode: "public_clearing" | "friend_clearing";
+  clearingFeeBps: number;
+  clearingFeePercent: number;
+  totalEscrowedPotUsd: string;
+  clearingFeeUsd: string;
+  netDistributableUsd: string;
+  outcomeStatus: "credited" | "awaiting-verifier" | "voided-early-forfeit";
+  completedRounds: number;
+  requiredRounds: number;
+  refundQueuedCount: number;
+  entitlements: Array<{ userId: string; symbol: string; quantity: string; referenceUsd: string }>;
+  userEntitlements: Array<{ symbol: string; quantity: string; referenceUsd: string }>;
+  centralBankStatement?: {
+    startingUnits: number;
+    tokenSymbol: string;
+    exchangeRateTokens: string;
+    escrowedPotDisplay: string;
+    finalBoardNetWorthDisplay: string;
+    finalBoardUnits: number;
+    activeBoardQualified: boolean;
+    outcome: "players_beat_bank" | "bank_collected" | "even" | "stalling_fallback";
+    deltaDisplay: string;
+    solvencyCapApplied: boolean;
+    maxMatchTopupPercent: number;
+  } | null;
+}
+
 export interface MatchView {
   id: string;
   actionRevision: number;
@@ -104,6 +157,8 @@ export interface MatchView {
   pot: number;
   house: number;
   sig: string | null;
+  clearingReceipt?: ClearingReceiptView | null;
+  hasExchangeJailCard?: boolean;
 }
 
 export interface MatchHistoryPlayer {
@@ -135,8 +190,10 @@ export interface MatchHistoryEntry {
   forfeited: boolean;
   bankrupt: boolean;
   players: MatchHistoryPlayer[];
+  payoutTxSignature?: string | null;
+  payoutStatus?: string | null;
 }
 
 export type ApiOk<T> = { ok: true } & T;
-export type ApiErr = { ok: false; error: string };
+export type ApiErr = { ok: false; error: string; code?: string };
 export type Api<T> = ApiOk<T> | ApiErr;

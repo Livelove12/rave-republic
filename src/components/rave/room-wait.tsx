@@ -6,10 +6,11 @@ import { summarizeWaitingRoom } from "@/components/rave/waiting-room-state.ts";
 import type { HouseRuleSettings } from "@/lib/game/house-rules.ts";
 import { acceptHouseRules, fillBots, getRoom, leaveRoom, proposeHouseRules, startMatch, touchRoom } from "@/lib/rave/api.ts";
 import { RULESETS, TIERS } from "@/lib/rave/constants.ts";
-import type { RoomView } from "@/lib/rave/types.ts";
+import type { RoomView, SeatView } from "@/lib/rave/types.ts";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Check, Copy, Link2, Play, ShieldCheck, UserPlus, Users } from "lucide-react";
 import { useEffect, useState } from "react";
+import { PlayerBackingSeatStats, PlayerBackingSlipDialog } from "./player-backing-slip.tsx";
 import { WagerEntry } from "./wager-entry.tsx";
 
 export function RoomWait({ code }: { code: string }) {
@@ -18,6 +19,7 @@ export function RoomWait({ code }: { code: string }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
+  const [backingTarget, setBackingTarget] = useState<SeatView | null>(null);
   const [copiedKind, setCopiedKind] = useState<"code" | "link" | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
@@ -213,6 +215,13 @@ export function RoomWait({ code }: { code: string }) {
             <div className="flex flex-wrap items-center gap-2.5">
               <p className="account-label text-[11px]">Waiting room</p>
               <span className={statusBadgeClass}>{summary.statusLabel}</span>
+              {room.wager ? (
+                <span className="lobby-chip is-active !min-h-6 !px-2.5 !py-0.5 !text-[10px]">
+                  {room.wager.clearingMode === "friend_clearing"
+                    ? "Friend Clearing (9% Fee)"
+                    : "Public Clearing (5% Fee)"}
+                </span>
+              ) : null}
             </div>
             <h1 className="account-title mt-1 text-4xl tracking-[0.14em] leading-none sm:text-5xl">
               {room.id}
@@ -291,6 +300,24 @@ export function RoomWait({ code }: { code: string }) {
               </span>
             </header>
 
+            {room.wager ? (
+              <div className="sunken-recess mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg px-3.5 py-2.5">
+                <div className="flex items-center gap-2 text-xs text-[#fbf9ee]">
+                  <ShieldCheck className="h-4 w-4 shrink-0 text-[#8ef06a]" aria-hidden="true" />
+                  <span>Bots disabled in Clearing Rooms — Zero-Sum Human Play Only</span>
+                </div>
+                <div className="flex items-center gap-2 font-mono text-xs tabular-nums">
+                  <span className="text-[#a9e9df]/85">Locked SPL Escrow Pot:</span>
+                  <strong className="font-semibold text-[#8ef06a]">
+                    {room.wager.lockedEscrowPotUsd ?? "$0.00"}
+                  </strong>
+                  <span className="text-[#a9e9df]/75">
+                    ({room.wager.fundedSeats ?? 0}/{room.playerLimit} funded)
+                  </span>
+                </div>
+              </div>
+            ) : null}
+
             <ul className="wait-seat-grid mt-4">
               {room.seats.map((s) => {
                 const isRoomHost = s.userId === room.creatorId;
@@ -325,6 +352,15 @@ export function RoomWait({ code }: { code: string }) {
                           <span className="wallet-pill">Advance</span>
                         ) : null}
                       </div>
+
+                      {!s.isBot && room.wager ? (
+                        <PlayerBackingSeatStats
+                          seat={s}
+                          showLeveraged={Boolean(s.isLeveragedEntry)}
+                          showBackAction={room.status === "open"}
+                          onOpenBacking={() => setBackingTarget(s)}
+                        />
+                      ) : null}
                     </div>
                   </li>
                 );
@@ -340,9 +376,11 @@ export function RoomWait({ code }: { code: string }) {
                       Open seat · #{room.seats.length + i + 1}
                     </p>
                     <p className="mt-0.5 text-xs text-[#a9e9df]/75">
-                      {room.youHost && !room.wager
-                        ? "Waiting for a player or fill with bots"
-                        : "Available for invited or lobby player"}
+                      {room.wager
+                        ? "Funded human seat · No bots allowed"
+                        : room.youHost
+                          ? "Waiting for a player or fill with bots"
+                          : "Available for invited or lobby player"}
                     </p>
                   </div>
                 </li>
@@ -357,9 +395,11 @@ export function RoomWait({ code }: { code: string }) {
                 ? room.youHost
                   ? `${summary.botCount} bot${summary.botCount === 1 ? "" : "s"} at the table · ${summary.humanCount}/${room.playerLimit} human player${summary.humanCount === 1 ? "" : "s"} seated.`
                   : `The host added ${summary.botCount} bot${summary.botCount === 1 ? "" : "s"} · ${summary.humanCount}/${room.playerLimit} human player${summary.humanCount === 1 ? "" : "s"} seated.`
-                : room.youHost
-                  ? "Empty seats stay open for human players. You decide when to fill open seats with bots or start the match."
-                  : "Waiting for players or for the host to start the match."}
+                : room.wager
+                  ? "Every seat in a clearing room requires a verified human SPL deposit."
+                  : room.youHost
+                    ? "Empty seats stay open for human players. You decide when to fill open seats with bots or start the match."
+                    : "Waiting for players or for the host to start the match."}
             </p>
           </section>
 
@@ -382,6 +422,14 @@ export function RoomWait({ code }: { code: string }) {
                   : `${TIERS[room.stakeTier].label} · ${room.entryGc ? `${formatGc(room.entryGc)} GC` : "Free"}`}
               </dd>
             </div>
+            {room.wager ? (
+              <div className="sunken-recess flex items-center justify-between gap-2 rounded-lg px-2.5 py-2">
+                <dt className="font-display tracking-wide text-[#d9f3ec] uppercase">Locked SPL Escrow</dt>
+                <dd className="font-mono font-semibold text-[#8ef06a] tabular-nums">
+                  {room.wager.lockedEscrowPotUsd ?? "$0.00"}
+                </dd>
+              </div>
+            ) : null}
             <div className="flex items-center justify-between gap-2 border-b border-[#8ed8d1]/15 pb-2">
               <dt className="text-[#a9e9df]/80">Starting cash</dt>
               <dd className="font-mono text-[#fbf9ee] tabular-nums">${room.houseRules.initialCash} MM</dd>
@@ -431,14 +479,20 @@ export function RoomWait({ code }: { code: string }) {
                   <p className="text-center text-[11px] text-[#a9e9df]/85">{summary.startBlockReason}</p>
                 ) : null}
 
-                <button
-                  type="button"
-                  className="classic-btn min-h-11"
-                  disabled={busy || !!room.wager || summary.openSeats === 0}
-                  onClick={() => void bots()}
-                >
-                  Fill with bots
-                </button>
+                {room.wager ? (
+                  <p className="sunken-recess rounded-lg px-3 py-2 text-center text-[11px] font-medium text-[#d9f3ec]">
+                    Bots disabled in Clearing Rooms — Zero-Sum Human Play Only
+                  </p>
+                ) : (
+                  <button
+                    type="button"
+                    className="classic-btn min-h-11"
+                    disabled={busy || summary.openSeats === 0}
+                    onClick={() => void bots()}
+                  >
+                    Fill with bots
+                  </button>
+                )}
               </>
             ) : (
               <p className="account-panel-inset rounded-lg px-3 py-2.5 text-xs leading-relaxed text-[#d9f3ec]">
@@ -477,6 +531,21 @@ export function RoomWait({ code }: { code: string }) {
           onAccept={() => setRulesOpen(false)}
         />
       ) : null}
+
+      <PlayerBackingSlipDialog
+        open={backingTarget !== null}
+        roomId={room.id}
+        seat={backingTarget}
+        entryUsd={room.wager?.entryUsd}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setBackingTarget(null);
+        }}
+        onBetPlaced={() => {
+          void getRoom({ data: { id: code } }).then((res) => {
+            if (res.ok) setRoom(res.room);
+          });
+        }}
+      />
     </main>
   );
 }

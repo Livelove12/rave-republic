@@ -17,7 +17,7 @@ test("strict action schemas reject injected results, state, random sources and a
 
 test("all existing player gameplay instructions remain accepted", () => {
   const actions: Action[] = [
-    ...(["roll", "buy", "decline_buy", "auction_pass", "acknowledge_card", "jail_pay", "jail_use_card", "jail_roll", "cancel_trade", "end_turn", "pay_debt", "declare_bankruptcy", "forfeit", "mortgage_keep", "mortgage_lift", "mortgage_surrender", "shot_clock"] as const).map((type) => ({ type })),
+    ...(["roll", "buy", "decline_buy", "auction_pass", "acknowledge_card", "jail_pay", "jail_use_card", "use_exchange_jail_card", "jail_roll", "cancel_trade", "end_turn", "pay_debt", "declare_bankruptcy", "forfeit", "mortgage_keep", "mortgage_lift", "mortgage_surrender", "shot_clock"] as const).map((type) => ({ type })),
     { type: "auction_bid", amount: 10 },
     ...(["build", "sell_building", "mortgage", "unmortgage"] as const).map((type) => ({ type, spaceId: 3 })),
     { type: "propose_trade", toId: "other-seat", offerCash: 0, requestCash: 100, offerProps: [1, 3], requestProps: [] },
@@ -25,6 +25,13 @@ test("all existing player gameplay instructions remain accepted", () => {
     { type: "rename", name: "Shoe player" },
   ];
   for (const action of actions) assert.deepEqual(actionSchema.parse(action), action);
+  for (const key of ["cardId", "cash", "dice", "actorId"]) {
+    assert.equal(
+      playActionSchema.safeParse({ ...envelope, action: { type: "use_exchange_jail_card", [key]: "injected" } }).success,
+      false,
+      key,
+    );
+  }
 });
 
 test("malformed and unsafe economic inputs fail closed", () => {

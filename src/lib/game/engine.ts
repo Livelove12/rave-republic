@@ -3,7 +3,7 @@ import { bankruptcyEndingReached, bankruptcyTarget, forfeitQuote } from "./end-g
 import { CARD_BY_ID, deckIds } from "./cards.ts";
 import { nextDie, shuffleInPlace } from "./rng.ts";
 import { newPropertyHistory, recordPropertyChanges, recordRentReceipt } from "./property-history.ts";
-import { activity, insights, REACTIONS } from "./match-insights.ts";
+import { activity, insights, REACTIONS, recordMatchMilestones } from "./match-insights.ts";
 import {
   activePlayers,
   assetValue,
@@ -35,6 +35,7 @@ import {
   type Player,
   type ReduceCtx,
   type ReduceResult,
+  type TradeState,
 } from "./types.ts";
 
 function clone<T>(v: T): T {
@@ -173,21 +174,26 @@ function startGame(g: GameState, action: Extract<Action, { type: "start" }>, now
     ...action.houseRules,
   };
   g.houseRules.bankruptcyLimit = bankruptcyTarget(g);
+  if (g.houseRules.speedBlitz) {
+    g.houseRules.dealtAtStart = 2;
+    g.houseRules.auctions = true;
+    g.houseRules.forcedAuctions = true;
+  }
   g.housesBank = g.houseRules.totalHouses ?? HOUSES_IN_BANK;
   g.hotelsBank = g.houseRules.totalHotels ?? HOTELS_IN_BANK;
   const parked = g.houseRules.freeParking;
   g.pot = parked === 250 || parked === 500 ? parked : 0;
   g.winnerId = null;
-  g.mode = action.mode;
-  g.timedEndsAt = action.mode === "timed" ? now + Math.max(1, action.timedMinutes ?? 30) * 60_000 : null;
+  g.mode = g.houseRules.speedBlitz ? "timed" : action.mode;
+  g.timedEndsAt = g.mode === "timed" ? now + (g.houseRules.speedBlitz ? 15 : Math.max(1, action.timedMinutes ?? 30)) * 60_000 : null;
   g.startedAt = now;
   g.hostId = action.hostId;
   g.roomCode = action.roomCode;
   g.lots = SPACES.map((s) => (isOwnable(s) ? { ownerId: null, houses: 0, mortgaged: false } : null));
   g.propertyHistory = newPropertyHistory(now);
   insights(g, now, true);
-  dealOpening(g);
   g.rng = action.seed ?? g.rng ?? 1;
+  dealOpening(g);
   const chance = deckIds("chance");
   g.rng = shuffleInPlace(chance, g.rng);
   g.chanceDeck = chance;
@@ -1156,6 +1162,52 @@ function managementOk(g: GameState): boolean {
   return g.phase === "post_move" || g.phase === "awaiting_roll" || g.phase === "jail_turn" || g.phase === "awaiting_debt";
 }
 
+export const MAX_TRADE_DEVIATION_PERCENT = 25;
+
+export type TradeValuationInput = Pick<
+  TradeState,
+  "offerCash" | "requestCash" | "offerProps" | "requestProps" | "offerJailCards" | "requestJailCards"
+>;
+
+export interface TradeFairnessResult {
+  fair: boolean;
+  offerValue: number;
+  requestValue: number;
+  deviationPercent: number;
+}
+
+/**
+ * Computes official board base value for both sides of a trade
+ * (`cash + base property purchase prices + house/hotel build cost`)
+ * and rejects trades deviating by more than ±25% of the higher side.
+ */
+export function evaluateTradeFairness(state: GameState, trade: TradeValuationInput): TradeFairnessResult {
+  const sideBaseValue = (cash: number, propIds: number[]): number => {
+    let total = Number.isSafeInteger(cash) && cash > 0 ? cash : 0;
+    for (const id of new Set(propIds)) {
+      const space = SPACES[id];
+      if (!space || !isOwnable(space)) continue;
+      total += space.price ?? 0;
+      const lot = state.lots[id];
+      if (space.kind === "property" && lot && lot.houses > 0) {
+        total += lot.houses * (space.houseCost ?? 0);
+      }
+    }
+    return total;
+  };
+
+  const offerValue = sideBaseValue(trade.offerCash, trade.offerProps);
+  const requestValue = sideBaseValue(trade.requestCash, trade.requestProps);
+  const maxValue = Math.max(offerValue, requestValue);
+  if (maxValue === 0) {
+    return { fair: true, offerValue: 0, requestValue: 0, deviationPercent: 0 };
+  }
+  const diff = Math.abs(offerValue - requestValue);
+  const fair = diff * 100 <= maxValue * MAX_TRADE_DEVIATION_PERCENT;
+  const deviationPercent = Math.round((diff / maxValue) * 10_000) / 100;
+  return { fair, offerValue, requestValue, deviationPercent };
+}
+
 function tradeError(g: GameState, from: Player, to: Player, terms: Pick<NonNullable<GameState["trade"]>, "offerCash" | "requestCash" | "offerProps" | "requestProps" | "offerJailCards" | "requestJailCards">): string | null {
   if (from.bankrupt || to.bankrupt || from.id === to.id) return "Invalid partner";
   if (![terms.offerCash, terms.requestCash].every((cash) => Number.isSafeInteger(cash) && cash >= 0)) return "Bad cash";
@@ -1295,17 +1347,18 @@ function reduceInner(state: GameState, action: Action, ctx: ReduceCtx): ReduceRe
     return reduceInner(g, next, { ...ctx, actorId: actor });
   }
 
-  // A player may rename their own seat at any point (even out of turn).
+  // An active player may rename their own seat (even out of turn), but
+  // bankrupt players and no-op renames cannot bump match revisions.
   if (action.type === "rename") {
     const me = playerById(g, ctx.actorId);
     if (!me) return fail(state, "Invalid player");
+    if (me.bankrupt) return fail(state, "Bankrupt players cannot rename");
     if (typeof action.name !== "string") return fail(state, "Enter a name");
     const name = action.name.trim().slice(0, 18);
     if (!name) return fail(state, "Enter a name");
-    if (me.name !== name) {
-      me.name = name;
-      log(g, ctx.now, `${name} is now at the table.`);
-    }
+    if (me.name === name) return fail(state, "Name is unchanged");
+    me.name = name;
+    log(g, ctx.now, `${name} is now at the table.`);
     return { state: g, ok: true };
   }
 
@@ -1605,6 +1658,7 @@ function reduceInner(state: GameState, action: Action, ctx: ReduceCtx): ReduceRe
         returnPhase: g.phase,
       };
       g.phase = "trading";
+      if (p.isBot) (g.botTradeTurns ??= {})[p.id] = g.turnsPlayed ?? 0;
       log(g, ctx.now, `${p.name} proposes a trade to ${other.name}.`);
       return { state: g, ok: true };
     }
@@ -1709,10 +1763,26 @@ export function reduce(state: GameState, action: Action, ctx: ReduceCtx): Reduce
     result = paid;
   }
   result.state.revision = (state.revision ?? 0) + 1;
+  // Only mixed tables finish this way; pure-bot simulations retain normal play.
+  if (result.state.phase !== "game_over" && result.state.phase !== "lobby"
+    && result.state.players.some(p => !p.isBot)
+    && result.state.players.every(p => p.isBot || p.bankrupt)) {
+    const seatOf = (id: string) => result.state.players.findIndex(p => p.id === id);
+    const survivors = activePlayers(result.state).sort((a, b) => assetValue(result.state, b) - assetValue(result.state, a) || seatOf(a.id) - seatOf(b.id));
+    result.state.winnerId = survivors[0]?.id ?? null;
+    result.state.phase = "game_over";
+    result.state.extraRoll = false;
+    result.state.trade = null;
+    result.state.auction = null;
+    result.state.pendingCard = null;
+    result.state.automaticTurn = null;
+    log(result.state, ctx.now, `All human players are out. ${survivors[0]?.name ?? "Nobody"} wins on net worth (seat order breaks ties).`);
+  }
   // A rename is a social action, not a turn action: it must not buy extra
   // time on the shot clock.
   if (action.type === "rename") return result;
   recordPropertyChanges(state, result.state, action.type, ctx.now);
+  recordMatchMilestones(state, result.state, ctx.now);
   if (action.type === "replace_slot") {
     const old = state.players.find((p) => p.isBot && !p.bankrupt);
     if (old && result.state.insights?.players[old.id]) {

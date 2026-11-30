@@ -193,6 +193,8 @@ export interface HouseRules {
   turnLimit?: number;
   /** 0 / absent: last player standing. Otherwise end after N eliminations. */
   bankruptcyLimit?: number;
+  /** Fifteen minutes, two opening deeds per seat, mandatory auctions. */
+  speedBlitz?: boolean;
 }
 
 export interface LogEntry {
@@ -260,6 +262,8 @@ export interface GameState {
   turnsPlayed?: number;
   /** Control of this turn only, granted by the existing expired shot clock. */
   automaticTurn?: { playerId: string; turn: number } | null;
+  /** Durable anti-spam cooldown for bot-initiated offers. */
+  botTradeTurns?: Record<string, number>;
 }
 
 export type Action =
@@ -288,6 +292,7 @@ export type Action =
   | { type: "acknowledge_card" }
   | { type: "jail_pay" }
   | { type: "jail_use_card" }
+  | { type: "use_exchange_jail_card" }
   | { type: "jail_roll" }
   | { type: "build"; spaceId: number }
   | { type: "sell_building"; spaceId: number }

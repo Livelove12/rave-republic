@@ -11,8 +11,13 @@ export const getWagerConfiguration = createServerFn({ method: "GET" })
   .handler(async ({ context }) => {
     if (context.userId === "dev-user") throw new Error("Sign in with a real account to configure wager entry");
     const { getSql } = await import("../db.ts");
-    const { supportedWagerTokens } = await import("./wagers.server.ts");
-    return { payments: paymentReadiness(), tokens: await supportedWagerTokens(await getSql()) };
+    const { readFriendClearingDailyStatus, supportedWagerTokens } = await import("./wagers.server.ts");
+    const sql = await getSql();
+    return {
+      payments: paymentReadiness(),
+      tokens: await supportedWagerTokens(sql),
+      friendClearingCap: await readFriendClearingDailyStatus(sql, context.userId),
+    };
   });
 export const quoteWagerEntry = createServerFn({ method: "POST" })
   .middleware([authMiddleware])

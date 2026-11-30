@@ -8,6 +8,7 @@ import { ClassicLogo } from "./classic/classic-chrome.tsx";
 import { PlayerName } from "./player-name.tsx";
 import { SoundToggle } from "./sound-toggle.tsx";
 import { TokenGlyph } from "./token-glyph.tsx";
+import { AutoTurnBadge } from "./auto-turn-badge.tsx";
 
 function elapsed(from: number, to: number): string {
   const s = Math.max(0, Math.floor((to - from) / 1000));
@@ -15,6 +16,16 @@ function elapsed(from: number, to: number): string {
   const mm = String(Math.floor((s % 3600) / 60)).padStart(2, "0");
   const ss = String(s % 60).padStart(2, "0");
   return `${hh}:${mm}:${ss}`;
+}
+
+function MatchClock({ state }: { state: GameState }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (state.phase === "game_over") return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [state.phase]);
+  return <span className="classic-mobile-clock">{elapsed(state.startedAt, state.phase === "game_over" ? state.lastUpdated : now)}</span>;
 }
 
 export function PlayConsole({
@@ -35,6 +46,8 @@ export function PlayConsole({
   onEnd,
   onJailPay,
   onJailCard,
+  canBurnExchangeJailCard,
+  onBurnExchangeJailCard,
   onBuild,
   onMortgage,
   onTrade,
@@ -58,18 +71,14 @@ export function PlayConsole({
   onEnd: () => void;
   onJailPay: () => void;
   onJailCard: () => void;
+  canBurnExchangeJailCard?: boolean;
+  onBurnExchangeJailCard?: () => void;
   onBuild: () => void;
   onMortgage: () => void;
   onTrade: () => void;
   onHoldings: () => void;
   onRename: (playerId: string, name: string) => void;
 }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const id = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, []);
-
   const turn = state.players[state.currentPlayerIndex];
   const mine = turn?.id === acting;
   const legal = legalActions(state, acting);
@@ -88,7 +97,7 @@ export function PlayConsole({
             {turn && !turn.isBot && turn.username ? ` (@${turn.username})` : ""}
             {turn?.inJail ? " · Jail" : ""}
           </span>
-          <span className="classic-mobile-clock">{elapsed(state.startedAt, now)}</span>
+          <MatchClock state={state} />
           <SoundToggle compact />
           <button type="button" className="classic-btn classic-btn--tiny classic-mobile-menu" onClick={onMenu}>
             Menu
@@ -112,6 +121,7 @@ export function PlayConsole({
                     <PlayerName name={p.name} editable={p.id === selfId} onRename={(next) => onRename(p.id, next)} />
                     {!p.isBot && p.username ? ` @${p.username}` : ""}
                     {p.id === selfId ? " (You)" : ""}
+                    <AutoTurnBadge player={p} />
                   </span>
                 </div>
                 <span className="classic-mobile-player-cash">{p.bankrupt ? "Out" : money(p.cash)}</span>
@@ -153,16 +163,22 @@ export function PlayConsole({
                 Use Card
               </button>
             ) : null}
+            {turn?.inJail && canBurnExchangeJailCard && onBurnExchangeJailCard ? (
+              <button
+                type="button"
+                className="classic-btn classic-btn--gold-orange"
+                onClick={onBurnExchangeJailCard}
+              >
+                Burn Exchange Jail Card (Free Exit)
+              </button>
+            ) : null}
           </div>
-        ) : (
-          <div className="classic-mobile-action-row">
-            <button type="button" className="classic-btn" onClick={onHoldings}>
-              Holdings
-            </button>
-          </div>
-        )}
+        ) : null}
 
         <div className="classic-mobile-action-grid">
+          <button type="button" className="classic-btn" onClick={onHoldings}>
+            Holdings
+          </button>
           <button type="button" className="classic-btn" disabled={!canBuild} onClick={onBuild}>
             Build
           </button>

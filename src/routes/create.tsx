@@ -20,6 +20,9 @@ function CreateRoomPage() {
 
   const [wallet, setWallet] = useState<WalletView | null>(null);
   const [wagerEnabled, setWagerEnabled] = useState(false);
+  const [friendClearingCap, setFriendClearingCap] = useState<{ used: number; remaining: number; cap: number } | null>(
+    null,
+  );
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -32,6 +35,7 @@ function CreateRoomPage() {
     if (!userId) {
       setWallet(null);
       setWagerEnabled(false);
+      setFriendClearingCap(null);
       setLoading(false);
       return;
     }
@@ -46,11 +50,21 @@ function CreateRoomPage() {
         if (!active) return;
         setWallet(loadedWallet);
         setWagerEnabled(Boolean(wagerCfg?.payments.enabled));
+        setFriendClearingCap(
+          wagerCfg?.friendClearingCap
+            ? {
+                used: wagerCfg.friendClearingCap.used,
+                remaining: wagerCfg.friendClearingCap.remaining,
+                cap: wagerCfg.friendClearingCap.cap,
+              }
+            : null,
+        );
       })
       .catch(() => {
         if (!active) return;
         setWallet(null);
         setWagerEnabled(false);
+        setFriendClearingCap(null);
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -99,7 +113,12 @@ function CreateRoomPage() {
             ruleset: draft.ruleset,
             name: clean.cleanHostName,
             token: draft.token,
-            ...(clean.cleanUsdEntry ? { wagerEntryUsd: clean.cleanUsdEntry } : {}),
+            ...(clean.cleanUsdEntry
+              ? {
+                  wagerEntryUsd: clean.cleanUsdEntry,
+                  clearingMode: draft.clearingMode ?? "public_clearing",
+                }
+              : {}),
           },
           false,
         ),
@@ -144,6 +163,7 @@ function CreateRoomPage() {
           defaultName={profile.username}
           defaultToken={profile.token}
           wagerEnabled={wagerEnabled}
+          friendClearingCap={friendClearingCap}
           submitting={submitting}
           submitError={submitError}
           submitSuccess={submitSuccess}

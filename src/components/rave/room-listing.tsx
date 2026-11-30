@@ -118,14 +118,13 @@ export function RoomListingRow({
           >
             {joinLabel}
           </button>
-        ) : room.kind === "account" && classification.state === "active" ? (
-          <Link
-            to="/play/$code"
-            params={{ code: room.code }}
+        ) : classification.state === "active" ? (
+          <a
+            href={room.kind === "account" ? `/watch/${room.code}` : `/demo/${room.code}?watch=1`}
             className="classic-btn"
           >
             Watch
-          </Link>
+          </a>
         ) : (
           <button
             type="button"
