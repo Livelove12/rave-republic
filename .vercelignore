@@ -1,0 +1,7 @@
+.grok
+.keys
+.env*
+screenshots
+solana/.anchor
+solana/target
+node_modules
