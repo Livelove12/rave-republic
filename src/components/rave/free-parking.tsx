@@ -1,9 +1,17 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
-import { getFreeParkingOverview, getFreeParkingReceipts } from "@/lib/economy/free-parking-api.ts";
-import { explorerTx } from "@/lib/solana/network.ts";
-import type { FreeParkingOverview } from "@/lib/economy/free-parking.server.ts";
+import { SolscanReceiptLink } from "@/components/rave/solscan-receipt-link.tsx";
+import {
+  claimMyFreeParkingDividends,
+  getFreeParkingOverview,
+  getFreeParkingReceipts,
+  purchaseFreeParkingTickets,
+  settleFreeParkingRound,
+} from "@/lib/economy/free-parking-api.ts";
+import { explorerTx, type SolanaNetwork } from "@/lib/solana/network.ts";
+
+type FreeParkingOverviewPayload = Awaited<ReturnType<typeof getFreeParkingOverview>>;
 
 const QUICK_QUANTITIES = [1, 3, 5, 10] as const;
 
@@ -37,17 +45,26 @@ function previewTicketBatchCost(
   }
 }
 
-export function FreeParking() {
+export function FreeParking({ onBalanceChange }: { onBalanceChange?: () => void } = {}) {
   const { user, isPending } = useCurrentUserState();
   const accountId = user && !user.isDevFallback ? user.id : null;
-  const [data, setData] = useState<FreeParkingOverview | null>(null);
+  const [data, setData] = useState<FreeParkingOverviewPayload | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [history, setHistory] = useState<Awaited<ReturnType<typeof getFreeParkingReceipts>> | null>(null);
   const [historyError, setHistoryError] = useState(false);
   const [selectedQty, setSelectedQty] = useState<number>(1);
-  const [now, setNow] = useState(() => Date.now());
+  const [busyAction, setBusyAction] = useState<"buy" | "claim" | "settle" | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [actionReceipt, setActionReceipt] = useState<{ signature: string; network: SolanaNetwork } | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [now, setNow] = useState<number | null>(null);
+  const pendingIds = useRef(new Map<string, string>());
+
+  useEffect(() => {
+    setNow(Date.now());
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -62,7 +79,10 @@ export function FreeParking() {
     setLoading(true);
     void getFreeParkingOverview()
       .then((value) => {
-        if (active) setData(value);
+        if (active) {
+          setData(value);
+          setNow(Date.now());
+        }
       })
       .catch((reason) => {
         if (active) setError(reason instanceof Error ? reason.message : "Could not load Free Parking.");
@@ -89,7 +109,11 @@ export function FreeParking() {
   }, [data]);
 
   const round = data?.activeRound ?? null;
-  const seconds = round ? Math.max(0, Math.ceil((round.endsAt - now) / 1000)) : 0;
+  const transfers = data?.transfers ?? null;
+  const transfersEnabled = Boolean(transfers?.enabled);
+  const effectiveNow = now ?? data?.now ?? 0;
+  const seconds = round && effectiveNow > 0 ? Math.max(0, Math.ceil((round.endsAt - effectiveNow) / 1000)) : 0;
+  const isRoundExpired = Boolean(round && (round.expired || (effectiveNow > 0 && seconds === 0)));
   const countdownText =
     seconds > 0
       ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`
@@ -102,6 +126,104 @@ export function FreeParking() {
         selectedQty,
       )
     : "0";
+  const claimableBig = (() => {
+    try {
+      return BigInt(data?.claimableDividendsAtoms ?? "0");
+    } catch {
+      return 0n;
+    }
+  })();
+
+  function getActionRequestId(key: string): string {
+    const existing = pendingIds.current.get(key);
+    if (existing) return existing;
+    const created = crypto.randomUUID();
+    pendingIds.current.set(key, created);
+    return created;
+  }
+
+  async function handleBuyTickets() {
+    if (!accountId || !round || !transfersEnabled || busyAction || isRoundExpired) return;
+    const key = `buy:${round.roundId}:${selectedQty}:${round.totalTickets}`;
+    const requestId = getActionRequestId(key);
+    setBusyAction("buy");
+    setActionNotice(null);
+    setActionReceipt(null);
+    setActionError(null);
+    try {
+      const res = await purchaseFreeParkingTickets({
+        data: { quantity: selectedQty, requestId },
+      });
+      pendingIds.current.delete(key);
+      setData(res.overview);
+      setActionNotice(
+        `Verified purchase of ${res.receipt.quantity} ticket${res.receipt.quantity === 1 ? "" : "s"} (${formatBaseUnits(res.receipt.totalPaidAtoms)}) on Round #${res.receipt.roundId}.`,
+      );
+      setActionReceipt({ signature: res.receipt.txSignature, network: res.receipt.network });
+      setAttempt((n) => n + 1);
+      onBalanceChange?.();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Could not complete verified ticket purchase.");
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleClaimDividends() {
+    if (!accountId || !round || !transfersEnabled || busyAction || claimableBig <= 0n) return;
+    const key = `claim:${round.roundId}:${data?.claimableDividendsAtoms ?? "0"}`;
+    const requestId = getActionRequestId(key);
+    setBusyAction("claim");
+    setActionNotice(null);
+    setActionReceipt(null);
+    setActionError(null);
+    try {
+      const res = await claimMyFreeParkingDividends({
+        data: { roundId: round.roundId, requestId },
+      });
+      pendingIds.current.delete(key);
+      setActionNotice(
+        `Claimed ${formatBaseUnits(res.claimedAtoms)} in verified Free Parking dividends from Round #${res.roundId}.`,
+      );
+      setActionReceipt({ signature: res.txSignature, network: res.network });
+      setAttempt((n) => n + 1);
+      onBalanceChange?.();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Could not complete verified dividend claim.");
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleSettleRound() {
+    if (!accountId || !round || !transfersEnabled || busyAction || !isRoundExpired) return;
+    const key = `settle:${round.roundId}`;
+    const requestId = getActionRequestId(key);
+    setBusyAction("settle");
+    setActionNotice(null);
+    setActionReceipt(null);
+    setActionError(null);
+    try {
+      const res = await settleFreeParkingRound({
+        data: { roundId: round.roundId, requestId },
+      });
+      pendingIds.current.delete(key);
+      setActionNotice(
+        res.payoutTxSignature
+          ? `Settled Round #${res.settledRoundId} (${formatBaseUnits(res.potPaidAtoms)} paid) and opened Round #${res.nextRoundId}.`
+          : `Rolled over empty Round #${res.settledRoundId} to Round #${res.nextRoundId}.`,
+      );
+      if (res.payoutTxSignature) {
+        setActionReceipt({ signature: res.payoutTxSignature, network: res.network });
+      }
+      setAttempt((n) => n + 1);
+      onBalanceChange?.();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Could not settle expired Free Parking round.");
+    } finally {
+      setBusyAction(null);
+    }
+  }
 
   return (
     <section
@@ -125,16 +247,22 @@ export function FreeParking() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <span className={`wallet-pill ${round && !round.expired ? "wallet-pill--ok" : ""}`}>
+            <span className={`wallet-pill ${round && transfersEnabled && !isRoundExpired ? "wallet-pill--ok" : ""}`}>
               {round
-                ? `Round #${round.roundId} · ${round.expired || seconds === 0 ? "Awaiting Settlement" : "Live"}`
-                : "Transfer Settlement Pending"}
+                ? `Round #${round.roundId} · ${
+                    !transfersEnabled
+                      ? "Transfer Config Pending"
+                      : isRoundExpired
+                        ? "Awaiting Settlement"
+                        : "Verified SPL Live"
+                  }`
+                : "Sign In Required"}
             </span>
             {accountId ? (
               <button
                 type="button"
                 className="classic-btn classic-btn--tiny"
-                disabled={loading}
+                disabled={loading || busyAction !== null}
                 onClick={() => setAttempt((n) => n + 1)}
               >
                 {loading ? "Syncing…" : "Refresh jackpot"}
@@ -142,6 +270,27 @@ export function FreeParking() {
             ) : null}
           </div>
         </div>
+
+        {actionNotice ? (
+          <div
+            className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#7ee95b]/40 bg-[#0d2b18]/75 px-3.5 py-2.5 text-xs text-[#7ee95b]"
+            role="status"
+          >
+            <span>{actionNotice}</span>
+            {actionReceipt ? (
+              <SolscanReceiptLink txSignature={actionReceipt.signature} />
+            ) : null}
+          </div>
+        ) : null}
+
+        {actionError ? (
+          <p
+            className="mt-4 rounded-lg border border-[#ffb4a8]/40 bg-[#3a1210]/75 px-3.5 py-2.5 text-xs text-[#ffb4a8]"
+            role="alert"
+          >
+            {actionError}
+          </p>
+        ) : null}
 
         {isPending ? (
           <div className="classic-panel mt-4 p-5">
@@ -247,7 +396,7 @@ export function FreeParking() {
               <div className="mt-4 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-mono text-[10px] tracking-wider text-[#a9e9df] uppercase">
-                    Ticket Batch Preview
+                    Ticket Batch
                   </span>
                   <div className="flex flex-wrap gap-1.5" role="group" aria-label="Ticket quantity">
                     {QUICK_QUANTITIES.map((qty) => (
@@ -258,6 +407,7 @@ export function FreeParking() {
                           selectedQty === qty ? "classic-btn--green" : ""
                         }`}
                         aria-pressed={selectedQty === qty}
+                        disabled={busyAction !== null}
                         onClick={() => setSelectedQty(qty)}
                       >
                         {qty}x
@@ -278,10 +428,23 @@ export function FreeParking() {
                 <button
                   type="button"
                   className="classic-btn classic-btn--green min-h-10 w-full text-xs"
-                  disabled
-                  title="Ticket purchases require verified SPL token transfers to be connected."
+                  disabled={!transfersEnabled || isRoundExpired || busyAction !== null}
+                  title={
+                    !transfersEnabled
+                      ? (transfers?.reason ?? "Verified SPL transfers are not configured.")
+                      : isRoundExpired
+                        ? "Round expired — settle it to start the next round."
+                        : `Purchase ${selectedQty} Free Parking ticket${selectedQty === 1 ? "" : "s"} via verified SPL transfer`
+                  }
+                  onClick={() => void handleBuyTickets()}
                 >
-                  Buy {selectedQty} Ticket{selectedQty === 1 ? "" : "s"} (Awaiting SPL Transfer Link)
+                  {busyAction === "buy"
+                    ? "Signing & Verifying SPL Transfer…"
+                    : !transfersEnabled
+                      ? `Buy ${selectedQty} Ticket${selectedQty === 1 ? "" : "s"} (Vault Signer Offline)`
+                      : isRoundExpired
+                        ? "Round Ended — Settle First"
+                        : `Buy ${selectedQty} Ticket${selectedQty === 1 ? "" : "s"} (Verified SPL)`}
                 </button>
               </div>
             </article>
@@ -327,18 +490,32 @@ export function FreeParking() {
                   <button
                     type="button"
                     className="classic-btn min-h-9 w-full text-xs"
-                    disabled
-                    title="Dividend claims require verified SPL payout transfers."
+                    disabled={!transfersEnabled || claimableBig <= 0n || busyAction !== null}
+                    title={
+                      !transfersEnabled
+                        ? (transfers?.reason ?? "Verified SPL transfers are not configured.")
+                        : claimableBig <= 0n
+                          ? "No claimable dividends accrued yet."
+                          : "Claim accrued dividends via verified SPL payout"
+                    }
+                    onClick={() => void handleClaimDividends()}
                   >
-                    Claim Dividends
+                    {busyAction === "claim" ? "Sending Payout…" : "Claim Dividends"}
                   </button>
                   <button
                     type="button"
                     className="classic-btn min-h-9 w-full text-xs"
-                    disabled
-                    title="Round settlement requires verified SPL jackpot payout transfers."
+                    disabled={!transfersEnabled || !isRoundExpired || busyAction !== null}
+                    title={
+                      !transfersEnabled
+                        ? (transfers?.reason ?? "Verified SPL transfers are not configured.")
+                        : !isRoundExpired
+                          ? "Round is still active."
+                          : "Settle expired round and pay jackpot to final buyer"
+                    }
+                    onClick={() => void handleSettleRound()}
                   >
-                    Settle Expired Round
+                    {busyAction === "settle" ? "Settling Round…" : "Settle Expired Round"}
                   </button>
                 </div>
 
@@ -410,10 +587,14 @@ export function FreeParking() {
                 <p className="break-all font-mono text-[11px] text-[#a9e9df]">
                   Mint: {round.mint}
                 </p>
-                <p className="text-[11px] leading-relaxed text-[#a9e9df]">
-                  Ticket purchases, dividend claims, and jackpot payouts stay disabled until verified SPL token
-                  transfers are connected.
-                </p>
+                {!transfersEnabled && transfers?.reason ? (
+                  <p className="text-[11px] leading-relaxed text-[#ffb4a8]">{transfers.reason}</p>
+                ) : (
+                  <p className="text-[11px] leading-relaxed text-[#a9e9df]">
+                    Every ticket purchase, dividend claim, and jackpot payout verifies finalized SPL settlement on{" "}
+                    {transfers?.network ?? "solana"} before committing PostgreSQL accounting.
+                  </p>
+                )}
               </div>
             </article>
           </div>

@@ -1,10 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { authMiddleware } from "@/lib/auth/middleware";
-import { isSolanaAddress, networkConfig, type SolanaNetwork } from "@/lib/solana/network.ts";
-import { MAINNET_USDC_MINT } from "@/lib/solana/spl-transfer.ts";
-
-const DEVNET_USDC_MINT = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU";
+import { isSolanaAddress } from "@/lib/solana/network.ts";
 
 export type {
   FreeParkingOverview,
@@ -12,26 +9,7 @@ export type {
   FreeParkingRoundView,
   FreeParkingSettledRoundView,
 } from "./free-parking.server.ts";
-
-function requireVerifiedTransfers(): void {
-  // The current service changes allowance accounting only. Generated fp-buy/
-  // fp-settle references are not evidence of an SPL transfer.
-  throw new Error("Free Parking token transfers are not connected. Purchases, claims and payouts are unavailable.");
-}
-
-function resolveConfiguredSolanaNetwork(): SolanaNetwork {
-  try {
-    return networkConfig(process.env).network;
-  } catch {
-    return process.env.SOLANA_MAINNET_VAULT_ENABLED === "true" ? "mainnet-beta" : "devnet";
-  }
-}
-
-function resolveEconomyMint(): string {
-  const configured = process.env.SOLANA_ECONOMY_MINT?.trim();
-  if (configured && isSolanaAddress(configured)) return configured;
-  return resolveConfiguredSolanaNetwork() === "devnet" ? DEVNET_USDC_MINT : MAINNET_USDC_MINT;
-}
+export type { FreeParkingTransferStatus } from "./free-parking-settlement.server.ts";
 
 export const getFreeParkingOverview = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
@@ -41,33 +19,60 @@ export const getFreeParkingOverview = createServerFn({ method: "GET" })
     }
     const { withSqlTransaction } = await import("@/lib/db");
     const { readFreeParkingOverview } = await import("./free-parking.server.ts");
-    return withSqlTransaction((sql) =>
-      readFreeParkingOverview(sql, context.userId, resolveEconomyMint(), Date.now()),
+    const { getFreeParkingTransferStatus } = await import("./free-parking-settlement.server.ts");
+    const transfers = getFreeParkingTransferStatus();
+    const overview = await withSqlTransaction((sql) =>
+      readFreeParkingOverview(sql, context.userId, transfers.mint, Date.now()),
     );
+    return {
+      ...overview,
+      transfers,
+    };
   });
 
 export const getFreeParkingReceipts = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
   .handler(async () => {
     const { getSql } = await import("@/lib/db");
-    const { loadFreeParkingReceiptCandidates, verifyFreeParkingReceipt } = await import("./free-parking-receipts.server.ts");
+    const { loadFreeParkingReceiptCandidates, verifyFreeParkingReceipt } = await import(
+      "./free-parking-receipts.server.ts"
+    );
+    const {
+      resolveFreeParkingDecimals,
+      resolveFreeParkingMint,
+      resolveFreeParkingNetwork,
+      resolveFreeParkingRuntimeFromEnv,
+    } = await import("./free-parking-settlement.server.ts");
     const { heliusWagerRpc } = await import("../solana/helius-wagers.server.ts");
-    const mint = resolveEconomyMint();
+
+    const network = resolveFreeParkingNetwork();
+    const mint = resolveFreeParkingMint();
+    const decimals = resolveFreeParkingDecimals(mint);
     const candidates = await loadFreeParkingReceiptCandidates(await getSql(), mint, Date.now());
     if (!candidates.length) return { receipts: [], unavailable: false };
-    const vaultOwner = process.env.SOLANA_FREE_PARKING_VAULT_ADDRESS?.trim() ?? "";
-    const decimals = mint === MAINNET_USDC_MINT || mint === DEVNET_USDC_MINT
-      ? 6 : Number(process.env.SOLANA_FREE_PARKING_TOKEN_DECIMALS);
-    if (!isSolanaAddress(vaultOwner) || !Number.isInteger(decimals) || decimals < 0 || decimals > 18) {
+
+    let vaultOwner = process.env.SOLANA_FREE_PARKING_VAULT_ADDRESS?.trim() ?? "";
+    if (!isSolanaAddress(vaultOwner)) {
+      try {
+        const rpc = heliusWagerRpc(network);
+        vaultOwner = resolveFreeParkingRuntimeFromEnv(rpc).vaultOwner;
+      } catch {
+        vaultOwner = "";
+      }
+    }
+    if (!isSolanaAddress(vaultOwner) || decimals === null) {
       return { receipts: [], unavailable: true };
     }
-    const network = resolveConfiguredSolanaNetwork();
+
     const rpc = heliusWagerRpc(network);
-    const results = await Promise.allSettled(candidates.map(candidate =>
-      verifyFreeParkingReceipt(rpc, candidate, { network, mint, decimals, vaultOwner })));
+    const results = await Promise.allSettled(
+      candidates.map((candidate) =>
+        verifyFreeParkingReceipt(rpc, candidate, { network, mint, decimals, vaultOwner }),
+      ),
+    );
     return {
-      receipts: results.flatMap(result => result.status === "fulfilled" ? [result.value] : []),
-      unavailable: results.some(result => result.status === "rejected"),
+      receipts: results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : [])),
+      unavailable: results.some((result) => result.status === "rejected"),
     };
   });
 
@@ -83,41 +88,60 @@ export const purchaseFreeParkingTickets = createServerFn({ method: "POST" })
     if (context.userId === "dev-user") {
       throw new Error("Sign in with a real account to buy Free Parking tickets");
     }
-    requireVerifiedTransfers();
     const { withSqlTransaction } = await import("@/lib/db");
-    const { buyFreeParkingTickets, readFreeParkingOverview } = await import("./free-parking.server.ts");
-    const mint = resolveEconomyMint();
-    const now = Date.now();
-    return withSqlTransaction(async (sql) => {
-      const receipt = await buyFreeParkingTickets(sql, {
-        userId: context.userId,
-        mint,
-        quantity: data.quantity,
-        txSignature: `fp-buy:${data.requestId}`,
-        now,
-      });
-      const overview = await readFreeParkingOverview(sql, context.userId, mint, now);
-      return { receipt, overview };
+    const { heliusWagerRpc } = await import("../solana/helius-wagers.server.ts");
+    const {
+      executeVerifiedFreeParkingPurchase,
+      getFreeParkingTransferStatus,
+      resolveFreeParkingNetwork,
+      resolveFreeParkingRuntimeFromEnv,
+    } = await import("./free-parking-settlement.server.ts");
+
+    const network = resolveFreeParkingNetwork();
+    const runtime = resolveFreeParkingRuntimeFromEnv(heliusWagerRpc(network));
+    const result = await executeVerifiedFreeParkingPurchase(withSqlTransaction, runtime, {
+      userId: context.userId,
+      quantity: data.quantity,
+      requestId: data.requestId,
+      now: Date.now(),
     });
+    return {
+      receipt: result.receipt,
+      overview: {
+        ...result.overview,
+        transfers: getFreeParkingTransferStatus(),
+      },
+    };
   });
 
 export const claimMyFreeParkingDividends = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
-  .validator(z.strictObject({ roundId: z.number().int().positive() }))
+  .validator(
+    z.strictObject({
+      roundId: z.number().int().positive(),
+      requestId: z.string().uuid().optional(),
+    }),
+  )
   .handler(async ({ context, data }) => {
     if (context.userId === "dev-user") {
       throw new Error("Sign in with a real account to claim Free Parking dividends");
     }
-    requireVerifiedTransfers();
     const { withSqlTransaction } = await import("@/lib/db");
-    const { claimFreeParkingDividends } = await import("./free-parking.server.ts");
-    return withSqlTransaction((sql) =>
-      claimFreeParkingDividends(sql, {
-        userId: context.userId,
-        roundId: data.roundId,
-        now: Date.now(),
-      }),
-    );
+    const { heliusWagerRpc } = await import("../solana/helius-wagers.server.ts");
+    const {
+      executeVerifiedFreeParkingDividendClaim,
+      resolveFreeParkingNetwork,
+      resolveFreeParkingRuntimeFromEnv,
+    } = await import("./free-parking-settlement.server.ts");
+
+    const network = resolveFreeParkingNetwork();
+    const runtime = resolveFreeParkingRuntimeFromEnv(heliusWagerRpc(network));
+    return executeVerifiedFreeParkingDividendClaim(withSqlTransaction, runtime, {
+      userId: context.userId,
+      roundId: data.roundId,
+      requestId: data.requestId ?? crypto.randomUUID(),
+      now: Date.now(),
+    });
   });
 
 export const settleFreeParkingRound = createServerFn({ method: "POST" })
@@ -132,14 +156,19 @@ export const settleFreeParkingRound = createServerFn({ method: "POST" })
     if (context.userId === "dev-user") {
       throw new Error("Sign in with a real account to settle Free Parking");
     }
-    requireVerifiedTransfers();
     const { withSqlTransaction } = await import("@/lib/db");
-    const { settleExpiredFreeParkingRound } = await import("./free-parking.server.ts");
-    return withSqlTransaction((sql) =>
-      settleExpiredFreeParkingRound(sql, {
-        roundId: data.roundId,
-        payoutTxSignature: `fp-settle:${data.requestId}`,
-        now: Date.now(),
-      }),
-    );
+    const { heliusWagerRpc } = await import("../solana/helius-wagers.server.ts");
+    const {
+      executeVerifiedFreeParkingSettlement,
+      resolveFreeParkingNetwork,
+      resolveFreeParkingRuntimeFromEnv,
+    } = await import("./free-parking-settlement.server.ts");
+
+    const network = resolveFreeParkingNetwork();
+    const runtime = resolveFreeParkingRuntimeFromEnv(heliusWagerRpc(network));
+    return executeVerifiedFreeParkingSettlement(withSqlTransaction, runtime, {
+      roundId: data.roundId,
+      requestId: data.requestId,
+      now: Date.now(),
+    });
   });

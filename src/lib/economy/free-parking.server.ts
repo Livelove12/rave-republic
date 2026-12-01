@@ -394,7 +394,14 @@ export async function readFreeParkingOverview(
 
 export async function buyFreeParkingTickets(
   sql: Db,
-  input: { userId: string; mint: string; quantity: number; txSignature: string; now: number },
+  input: {
+    userId: string;
+    mint: string;
+    quantity: number;
+    txSignature: string;
+    now: number;
+    expectedTotalPaidAtoms?: bigint;
+  },
 ): Promise<{
   roundId: number;
   quantity: number;
@@ -436,6 +443,11 @@ export async function buyFreeParkingTickets(
     Number(round.total_tickets),
     input.quantity,
   );
+  if (input.expectedTotalPaidAtoms !== undefined && totalPaidAtoms !== input.expectedTotalPaidAtoms) {
+    throw new Error(
+      `Free Parking ticket price changed before settlement (expected ${input.expectedTotalPaidAtoms.toString()}, actual ${totalPaidAtoms.toString()}).`,
+    );
+  }
   const potDelta = (totalPaidAtoms * FREE_PARKING_POT_BPS) / 10_000n;
   const divDelta = (totalPaidAtoms * FREE_PARKING_DIVIDEND_BPS) / 10_000n;
 
@@ -511,7 +523,7 @@ export async function buyFreeParkingTickets(
 
 export async function claimFreeParkingDividends(
   sql: Db,
-  input: { userId: string; roundId: number; now: number },
+  input: { userId: string; roundId: number; now: number; expectedClaimAtoms?: bigint },
 ): Promise<{ roundId: number; claimedAtoms: string }> {
   validateUserId(input.userId);
   validateNow(input.now);
@@ -553,28 +565,36 @@ export async function claimFreeParkingDividends(
     claimedDividendsAtoms: BigInt(ticket.claimed_dividends_atoms),
   });
   if (claimableAtoms <= 0n) throw new Error("No claimable Free Parking dividends yet.");
+  const payoutAtoms =
+    input.expectedClaimAtoms !== undefined
+      ? input.expectedClaimAtoms <= claimableAtoms && input.expectedClaimAtoms > 0n
+        ? input.expectedClaimAtoms
+        : (() => {
+            throw new Error("Claimable dividend balance changed before payout verification.");
+          })()
+      : claimableAtoms;
 
   await sql.query(
     `UPDATE free_parking_tickets
         SET claimed_dividends_atoms = claimed_dividends_atoms + $3::numeric
       WHERE round_id = $1 AND user_id = $2`,
-    [input.roundId, input.userId, claimableAtoms.toString()],
+    [input.roundId, input.userId, payoutAtoms.toString()],
   );
 
   await creditClearedInflow(sql, {
     userId: input.userId,
     embeddedPubkey: ticket.embedded_pubkey,
     mint: round.mint,
-    amountAtoms: claimableAtoms,
+    amountAtoms: payoutAtoms,
     now: input.now,
   });
 
-  return { roundId: input.roundId, claimedAtoms: claimableAtoms.toString() };
+  return { roundId: input.roundId, claimedAtoms: payoutAtoms.toString() };
 }
 
 export async function settleExpiredFreeParkingRound(
   sql: Db,
-  input: { roundId: number; payoutTxSignature: string; now: number },
+  input: { roundId: number; payoutTxSignature: string | null; now: number },
 ): Promise<{
   settledRoundId: number;
   potPaidAtoms: string;
@@ -586,9 +606,10 @@ export async function settleExpiredFreeParkingRound(
     throw new Error("Invalid Free Parking round");
   }
   if (
-    typeof input.payoutTxSignature !== "string" ||
-    !input.payoutTxSignature.trim() ||
-    input.payoutTxSignature.includes("\0")
+    input.payoutTxSignature !== null &&
+    (typeof input.payoutTxSignature !== "string" ||
+      !input.payoutTxSignature.trim() ||
+      input.payoutTxSignature.includes("\0"))
   ) {
     throw new Error("Invalid Free Parking payout signature");
   }
@@ -605,6 +626,9 @@ export async function settleExpiredFreeParkingRound(
   if (input.now < Number(round.ends_at)) throw new Error("Free Parking round has not ended yet");
 
   const totalTickets = Number(round.total_tickets);
+  if (totalTickets > 0 && !input.payoutTxSignature) {
+    throw new Error("Verified payout signature is required to settle a funded Free Parking round");
+  }
   await sql.query(
     `UPDATE free_parking_rounds
         SET status = 'settled',

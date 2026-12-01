@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test, { after, before } from "node:test";
+import { Keypair, Transaction } from "@solana/web3.js";
 import { PGlite } from "@electric-sql/pglite";
 import type { Sql } from "../db.ts";
+import { deriveAssociatedTokenAddress, encodeBase58 } from "../solana/spl-transfer.ts";
+import type { WagerRpc } from "../solana/helius-wagers.server.ts";
+import type { EmbeddedWalletSignerAdapter } from "../solana/embedded-signer.server.ts";
 import {
   FREE_PARKING_EXTEND_PER_TICKET_MS,
   FREE_PARKING_INITIAL_DURATION_MS,
@@ -13,6 +17,17 @@ import {
   readFreeParkingOverview,
   settleExpiredFreeParkingRound,
 } from "./free-parking.server.ts";
+import {
+  loadFreeParkingReceiptCandidates,
+  verifyFreeParkingReceipt,
+} from "./free-parking-receipts.server.ts";
+import {
+  executeVerifiedFreeParkingDividendClaim,
+  executeVerifiedFreeParkingPurchase,
+  executeVerifiedFreeParkingSettlement,
+  getFreeParkingTransferStatus,
+  type FreeParkingSettlementRuntime,
+} from "./free-parking-settlement.server.ts";
 import {
   ProvenanceAllowanceError,
   creditClearedInflow,
@@ -479,4 +494,235 @@ test("expired rounds settle to the final buyer, roll over, and never expose embe
   }
   assert.equal(serialized.includes("embedded_pubkey"), false);
   assert.equal(serialized.includes("last_buyer_embedded_pubkey"), false);
+});
+
+test("verified SPL Free Parking settlement executes and verifies purchase, dividend claim, jackpot payout, and on-chain receipts", async () => {
+  // 1. Fail-closed transfer status check
+  const disabledStatus = getFreeParkingTransferStatus({});
+  assert.equal(disabledStatus.enabled, false);
+  assert.ok(disabledStatus.reason);
+
+  const vaultKeypair = Keypair.generate();
+  const playerAKeypair = Keypair.generate();
+  const playerBKeypair = Keypair.generate();
+  const mintKeypair = Keypair.generate();
+  const mint = mintKeypair.publicKey.toBase58();
+  const vaultOwner = vaultKeypair.publicKey.toBase58();
+  const addrA = playerAKeypair.publicKey.toBase58();
+  const addrB = playerBKeypair.publicKey.toBase58();
+
+  const enabledStatus = getFreeParkingTransferStatus({
+    SOLANA_ECONOMY_MINT: mint,
+    SOLANA_FREE_PARKING_TOKEN_DECIMALS: "6",
+    SOLANA_FREE_PARKING_VAULT_SECRET_KEY: JSON.stringify(Array.from(vaultKeypair.secretKey)),
+    SOLANA_FREE_PARKING_VAULT_ADDRESS: vaultOwner,
+    EMBEDDED_WALLET_PROVIDER: "openfort",
+    OPENFORT_SECRET_KEY: "sk_test_mock_key",
+    OPENFORT_WALLET_SECRET: "ws_test_mock_secret",
+  });
+  assert.equal(enabledStatus.enabled, true);
+  assert.equal(enabledStatus.reason, null);
+
+  await tx(async (connection) => {
+    await createPlayer(connection, { id: "spl-a", username: "splalpha", address: addrA });
+    await createPlayer(connection, { id: "spl-b", username: "splbeta", address: addrB });
+    await creditPlayer(connection, { userId: "spl-a", mint, address: addrA, amountAtoms: 10_000_000n });
+    await creditPlayer(connection, { userId: "spl-b", mint, address: addrB, amountAtoms: 10_000_000n });
+  });
+
+  const blockhash = Keypair.generate().publicKey.toBase58();
+  const sigFor = (n: number) =>
+    encodeBase58(Uint8Array.from({ length: 64 }, (_, i) => ((n * 19 + i) % 250) + 1));
+  const txsBySig = new Map<string, { sourceOwner: string; destOwner: string; atoms: string; blockTimeSec: number }>();
+  let sendCount = 0;
+  let forceUnfinalized = false;
+  let mockNowMs = Date.now();
+
+  const mockRpc: WagerRpc = async <T>(method: string, params: unknown[]): Promise<T> => {
+    if (method === "getGenesisHash") {
+      return "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG" as T;
+    }
+    if (method === "getAccountInfo") {
+      return {
+        value: {
+          owner: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+          data: { parsed: { type: "mint", info: { decimals: 6, isInitialized: true } } },
+        },
+      } as T;
+    }
+    if (method === "getLatestBlockhash") {
+      return { value: { blockhash } } as T;
+    }
+    if (method === "sendTransaction") {
+      sendCount += 1;
+      const sig = sigFor(sendCount);
+      const raw = Buffer.from(params[0] as string, "base64");
+      const parsedTx = Transaction.from(raw);
+      const transferIx = parsedTx.instructions.find((ix) => ix.data.length === 10 && ix.data[0] === 12);
+      assert.ok(transferIx, "Expected SPL TransferChecked instruction");
+      const atoms = new DataView(transferIx.data.buffer, transferIx.data.byteOffset, transferIx.data.byteLength)
+        .getBigUint64(1, true)
+        .toString();
+      const sourceOwner = transferIx.keys[3]!.pubkey.toBase58();
+      const destAta = transferIx.keys[2]!.pubkey.toBase58();
+      const destOwner =
+        destAta === deriveAssociatedTokenAddress(vaultOwner, mint)
+          ? vaultOwner
+          : destAta === deriveAssociatedTokenAddress(addrA, mint)
+            ? addrA
+            : addrB;
+      txsBySig.set(sig, {
+        sourceOwner,
+        destOwner,
+        atoms,
+        blockTimeSec: Math.floor(mockNowMs / 1000),
+      });
+      return sig as T;
+    }
+    if (method === "getTransaction") {
+      if (forceUnfinalized) return null as T;
+      const sig = params[0] as string;
+      const rec = txsBySig.get(sig);
+      if (!rec) return null as T;
+      const srcAta = deriveAssociatedTokenAddress(rec.sourceOwner, mint);
+      const dstAta = deriveAssociatedTokenAddress(rec.destOwner, mint);
+      const preSrc = (BigInt(rec.atoms) * 3n).toString();
+      const postSrc = (BigInt(rec.atoms) * 2n).toString();
+      return {
+        slot: 777,
+        blockTime: rec.blockTimeSec,
+        transaction: {
+          signatures: [sig],
+          message: {
+            accountKeys: [
+              { pubkey: rec.sourceOwner, signer: true },
+              { pubkey: srcAta, signer: false },
+              { pubkey: dstAta, signer: false },
+            ],
+          },
+        },
+        meta: {
+          err: null,
+          preTokenBalances: [
+            { accountIndex: 1, mint, owner: rec.sourceOwner, uiTokenAmount: { amount: preSrc, decimals: 6 } },
+            { accountIndex: 2, mint, owner: rec.destOwner, uiTokenAmount: { amount: "0", decimals: 6 } },
+          ],
+          postTokenBalances: [
+            { accountIndex: 1, mint, owner: rec.sourceOwner, uiTokenAmount: { amount: postSrc, decimals: 6 } },
+            { accountIndex: 2, mint, owner: rec.destOwner, uiTokenAmount: { amount: rec.atoms, decimals: 6 } },
+          ],
+        },
+      } as T;
+    }
+    throw new Error(`Unexpected mock RPC method: ${method}`);
+  };
+
+  const embeddedKeypairs = new Map<string, Keypair>([
+    [addrA, playerAKeypair],
+    [addrB, playerBKeypair],
+  ]);
+  const mockEmbeddedAdapter: EmbeddedWalletSignerAdapter = {
+    provider: "openfort",
+    provisionWallet: async () => {
+      throw new Error("not used in settlement test");
+    },
+    describeCustodyCapabilities: () => ({
+      custody: "non_custodial_ed25519",
+      keyExportable: true,
+      externalTransferGate: "none",
+      provider: "openfort",
+    }),
+    signTransaction: async ({ wallet, serializedTransactionBase64 }) => {
+      const kp = embeddedKeypairs.get(wallet.address);
+      assert.ok(kp, "Unknown test embedded wallet");
+      const parsed = Transaction.from(Buffer.from(serializedTransactionBase64, "base64"));
+      parsed.partialSign(kp);
+      return { signedTransactionBase64: Buffer.from(parsed.serialize()).toString("base64") };
+    },
+  };
+
+  const runtime: FreeParkingSettlementRuntime = {
+    network: "devnet",
+    mint,
+    decimals: 6,
+    vaultOwner,
+    vaultKeypair,
+    relayerKeypair: vaultKeypair,
+    rpc: mockRpc,
+    embeddedAdapter: mockEmbeddedAdapter,
+    pollIntervalMs: 0,
+    maxPollAttempts: 1,
+  };
+
+  const t0 = Date.now();
+
+  // 2. Unfinalized RPC proof must reject and leave DB completely untouched
+  forceUnfinalized = true;
+  await assert.rejects(
+    executeVerifiedFreeParkingPurchase(tx, runtime, {
+      userId: "spl-a",
+      quantity: 1,
+      requestId: "11111111-1111-4111-8111-111111111111",
+      now: t0,
+    }),
+    /has not reached finalized verification/,
+  );
+  const afterFailedOverview = await tx((connection) => readFreeParkingOverview(connection, "spl-a", mint, t0));
+  assert.equal(afterFailedOverview.activeRound.totalTickets, 0);
+  forceUnfinalized = false;
+
+  // 3. Verified purchases by Player A then Player B
+  const buyA = await executeVerifiedFreeParkingPurchase(tx, runtime, {
+    userId: "spl-a",
+    quantity: 1,
+    requestId: "22222222-2222-4222-8222-222222222222",
+    now: t0 + 1000,
+  });
+  assert.equal(buyA.receipt.totalPaidAtoms, "1000000");
+  assert.equal(buyA.receipt.slot, 777);
+
+  const buyB = await executeVerifiedFreeParkingPurchase(tx, runtime, {
+    userId: "spl-b",
+    quantity: 1,
+    requestId: "33333333-3333-4333-8333-333333333333",
+    now: t0 + 2000,
+  });
+  assert.equal(buyB.receipt.totalPaidAtoms, "1020000");
+  assert.equal(buyB.overview.activeRound.lastBuyerLabel, "@splbeta");
+
+  // 4. Player A claims verified SPL dividends (707_000 * 1 / 2 - 350_000 debt = 3_500)
+  const claimed = await executeVerifiedFreeParkingDividendClaim(tx, runtime, {
+    userId: "spl-a",
+    roundId: buyA.receipt.roundId,
+    requestId: "44444444-4444-4444-8444-444444444444",
+    now: t0 + 3000,
+  });
+  assert.equal(claimed.claimedAtoms, "3500");
+  assert.equal(claimed.slot, 777);
+
+  // 5. Expire & settle round via verified vault -> winner SPL jackpot payout
+  mockNowMs = buyB.receipt.endsAt + 1000;
+  const settled = await executeVerifiedFreeParkingSettlement(tx, runtime, {
+    roundId: buyA.receipt.roundId,
+    requestId: "55555555-5555-4555-8555-555555555555",
+    now: mockNowMs,
+  });
+  assert.equal(settled.settledRoundId, buyA.receipt.roundId);
+  assert.equal(settled.winnerUserId, "spl-b");
+  assert.equal(settled.potPaidAtoms, "1212000");
+  assert.ok(settled.payoutTxSignature);
+
+  // 6. On-chain receipt loader & verifier confirms both purchases and the jackpot payout
+  const candidates = await tx((connection) =>
+    loadFreeParkingReceiptCandidates(connection, mint, buyB.receipt.endsAt + 5000),
+  );
+  assert.equal(candidates.length, 3);
+  const verifiedReceipts = await Promise.all(
+    candidates.map((candidate) =>
+      verifyFreeParkingReceipt(mockRpc, candidate, { network: "devnet", mint, decimals: 6, vaultOwner }),
+    ),
+  );
+  assert.equal(verifiedReceipts.length, 3);
+  assert.equal(verifiedReceipts.filter((r) => r.kind === "purchase").length, 2);
+  assert.equal(verifiedReceipts.filter((r) => r.kind === "payout").length, 1);
 });

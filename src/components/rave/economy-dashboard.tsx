@@ -493,7 +493,7 @@ export function EconomyDashboard() {
       </section>
 
       {/* Standalone Economy Earning Activity: Free Parking Jackpot */}
-      <FreeParking />
+      <FreeParking onBalanceChange={() => setVersion((n) => n + 1)} />
 
       {/* Bank Rights Marketplace & Portfolio */}
       <section

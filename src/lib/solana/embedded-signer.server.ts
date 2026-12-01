@@ -1175,7 +1175,7 @@ export function createEmbeddedWalletAdapter(options?: {
   }
 
   if (requested === "openfort") {
-    const apiKey = env.OPENFORT_API_KEY?.trim();
+    const apiKey = env.OPENFORT_API_KEY?.trim() || env.OPENFORT_SECRET_KEY?.trim();
     if (!apiKey) return null;
     return createOpenfortEmbeddedSignerAdapter({
       apiKey,
