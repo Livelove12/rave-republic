@@ -23,6 +23,7 @@ import { AuctionPanel, BuildSheet, DebtBanner, MortgageChoicePanel, MortgageShee
 import { ActionBar } from "./action-bar.tsx";
 import { PlayersRow } from "./players-row.tsx";
 import { PlayConsole } from "./play-console.tsx";
+import { MobileFeedSheet, type MobileFeedTab } from "./mobile-feed-sheet.tsx";
 import { ClassicLogo } from "./classic/classic-chrome.tsx";
 import { RaveBaron } from "./classic/mascot.tsx";
 import { TokenGlyph } from "./token-glyph.tsx";
@@ -411,6 +412,7 @@ export function Table({
   const [exchangeJailToast, setExchangeJailToast] = useState<string | null>(null);
   const burnPendingRef = useRef(false);
   const [sheet, setSheet] = useState<null | "build" | "sell" | "mortgage" | "unmortgage" | "trade" | "holdings">(null);
+  const [mobileFeedTab, setMobileFeedTab] = useState<MobileFeedTab | null>(null);
   const [tradeDeed, setTradeDeed] = useState<number | undefined>();
   const [shaking, setShaking] = useState(false);
   const [phoneLog, setPhoneLog] = useState(false);
@@ -939,6 +941,19 @@ export function Table({
           canTrade={canTrade}
           canRoll={canRoll}
           canEnd={canEnd}
+          canBuy={canBuy}
+          canAuction={canAuction}
+          buyPrice={landed != null ? (SPACES[landed]?.price ?? null) : null}
+          onBuy={() => {
+            send({ type: "buy" });
+            setSelected(null);
+          }}
+          onAuction={() => {
+            send({ type: "decline_buy" });
+            setSelected(null);
+          }}
+          activeFeedTab={mobileFeedTab}
+          onOpenFeed={(tab) => setMobileFeedTab((prev) => (prev === tab ? null : tab))}
           showLog={phoneLog}
           onToggleLog={() => setPhoneLog((v) => !v)}
           onMenu={() => setMenu(true)}
@@ -988,6 +1003,24 @@ export function Table({
         onJailCard={() => send({ type: "jail_use_card" })}
         canBurnExchangeJailCard={canBurnExchangeJailCard}
         onBurnExchangeJailCard={() => setConfirmExchangeJailCard(true)}
+      />
+
+      <MobileFeedSheet
+        openTab={mobileFeedTab}
+        onTabChange={setMobileFeedTab}
+        state={state}
+        selfId={selfId}
+        acting={acting}
+        canBuild={canBuild}
+        canMortgage={canMortgage}
+        canTrade={canTrade}
+        onBuild={() => openPropertySheet("build")}
+        onMortgage={() => setSheet("mortgage")}
+        onTrade={() => {
+          setTradeDeed(undefined);
+          setSheet("trade");
+        }}
+        onHoldings={() => setSheet("holdings")}
       />
 
       {exchangeJailToast ? (

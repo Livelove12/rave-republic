@@ -1,14 +1,22 @@
 import type { GameState } from "@/lib/game/types.ts";
 import { legalActions } from "@/lib/game/engine.ts";
 import { matchNotice } from "@/lib/game/match-insights.ts";
+import { computeNextRollDanger } from "@/lib/game/threat-meter.ts";
 import { money } from "@/lib/utils.ts";
 import { useEffect, useState } from "react";
 import { DicePair } from "./dice.tsx";
 import { ClassicLogo } from "./classic/classic-chrome.tsx";
+import type { MobileFeedTab } from "./mobile-feed-sheet.tsx";
 import { PlayerName } from "./player-name.tsx";
 import { SoundToggle } from "./sound-toggle.tsx";
 import { TokenGlyph } from "./token-glyph.tsx";
 import { AutoTurnBadge } from "./auto-turn-badge.tsx";
+
+const FEED_TABS: ReadonlyArray<{ id: MobileFeedTab; label: string }> = [
+  { id: "deeds", label: "Deeds" },
+  { id: "backing", label: "Backing" },
+  { id: "rivalries", label: "Rivalries" },
+];
 
 function elapsed(from: number, to: number): string {
   const s = Math.max(0, Math.floor((to - from) / 1000));
@@ -34,13 +42,15 @@ export function PlayConsole({
   acting,
   shaking,
   slot,
-  canBuild,
-  canMortgage,
-  canTrade,
   canRoll,
   canEnd,
-  showLog,
-  onToggleLog,
+  canBuy,
+  canAuction,
+  buyPrice,
+  onBuy,
+  onAuction,
+  activeFeedTab,
+  onOpenFeed,
   onMenu,
   onRoll,
   onEnd,
@@ -48,10 +58,6 @@ export function PlayConsole({
   onJailCard,
   canBurnExchangeJailCard,
   onBurnExchangeJailCard,
-  onBuild,
-  onMortgage,
-  onTrade,
-  onHoldings,
   onRename,
 }: {
   state: GameState;
@@ -64,6 +70,13 @@ export function PlayConsole({
   canTrade: boolean;
   canRoll: boolean;
   canEnd: boolean;
+  canBuy?: boolean;
+  canAuction?: boolean;
+  buyPrice?: number | null;
+  onBuy?: () => void;
+  onAuction?: () => void;
+  activeFeedTab?: MobileFeedTab | null;
+  onOpenFeed?: (tab: MobileFeedTab) => void;
   showLog: boolean;
   onToggleLog: () => void;
   onMenu: () => void;
@@ -85,7 +98,6 @@ export function PlayConsole({
   const jailPay = legal.some((a) => a.type === "jail_pay");
   const jailCard = legal.some((a) => a.type === "jail_use_card");
   const line = matchNotice(state, acting) ?? state.log[0]?.text ?? "The table is open.";
-  const recent = state.log.slice(0, 4);
 
   if (slot === "head") {
     return (
@@ -138,11 +150,46 @@ export function PlayConsole({
     );
   }
 
+  const me = state.players.find((p) => p.id === acting) ?? turn;
+  const danger = computeNextRollDanger(state, me?.id ?? acting);
+
   return (
-    <div className="classic-mobile-console lg:hidden">
-      <div className="classic-mobile-actions">
-        {(canRoll || canEnd) && mine ? (
-          <div className="classic-mobile-action-row">
+    <div className="classic-mobile-thumb-dock lg:hidden" data-testid="mobile-thumb-dock">
+      <div className="classic-mobile-dock-top">
+        <span
+          className={`classic-mobile-cash-danger is-${danger.level}`}
+          data-testid="mobile-cash-danger-pill"
+          title={danger.worstRent > 0 ? `Max next-roll hit: ${money(danger.worstRent)}` : "Safe next roll"}
+        >
+          {me ? money(me.cash) : "$0"} · {danger.dangerPct}% risk
+        </span>
+        <div className="classic-mobile-dock-tabs">
+          {FEED_TABS.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              className={`classic-mobile-dock-tab ${activeFeedTab === tab.id ? "is-on" : ""}`}
+              aria-pressed={activeFeedTab === tab.id}
+              onClick={() => onOpenFeed?.(tab.id)}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="classic-mobile-dock-actions">
+        {mine && (canBuy || canAuction) ? (
+          <>
+            <button type="button" className="classic-btn classic-btn--green" disabled={!canBuy} onClick={onBuy}>
+              Buy {buyPrice ? money(buyPrice) : ""}
+            </button>
+            <button type="button" className="classic-btn" disabled={!canAuction} onClick={onAuction}>
+              Auction
+            </button>
+          </>
+        ) : mine && (canRoll || canEnd) ? (
+          <>
             {canRoll ? (
               <button type="button" className="classic-btn classic-btn--green" onClick={onRoll}>
                 {turn?.inJail ? "Roll For Doubles" : "Roll Dice"}
@@ -164,61 +211,22 @@ export function PlayConsole({
               </button>
             ) : null}
             {turn?.inJail && canBurnExchangeJailCard && onBurnExchangeJailCard ? (
-              <button
-                type="button"
-                className="classic-btn classic-btn--gold-orange"
-                onClick={onBurnExchangeJailCard}
-              >
-                Burn Exchange Jail Card (Free Exit)
+              <button type="button" className="classic-btn classic-btn--gold-orange" onClick={onBurnExchangeJailCard}>
+                Free Exit
               </button>
             ) : null}
-          </div>
-        ) : null}
-
-        <div className="classic-mobile-action-grid">
-          <button type="button" className="classic-btn" onClick={onHoldings}>
-            Holdings
-          </button>
-          <button type="button" className="classic-btn" disabled={!canBuild} onClick={onBuild}>
-            Build
-          </button>
-          <button type="button" className="classic-btn" disabled={!canMortgage} onClick={onMortgage}>
-            Mortgage
-          </button>
-          <button type="button" className="classic-btn" disabled={!canTrade} onClick={onTrade}>
-            Trade
-          </button>
-          <button type="button" className={`classic-btn ${showLog ? "is-on" : ""}`} aria-expanded={showLog} onClick={onToggleLog}>
-            History
-          </button>
-        </div>
-
-        {showLog ? (
-          <div className="classic-mobile-log">
-            {(state.log.length ? [...state.log].reverse() : []).map((row) => (
-              <p key={row.id}>
-                <span>{elapsed(state.startedAt, row.at)}</span> {row.text}
-              </p>
-            ))}
-            {state.log.length === 0 ? <p>No moves yet.</p> : null}
-          </div>
+          </>
         ) : (
-          <div className="classic-mobile-log">
-            {recent.map((row) => (
-              <p key={row.id}>
-                <span>{elapsed(state.startedAt, row.at)}</span> {row.text}
-              </p>
-            ))}
-            {state.log.length === 0 ? <p>No moves yet.</p> : null}
-          </div>
+          <>
+            <span className="classic-mobile-dock-status">Waiting: {turn?.name ?? "—"}</span>
+            <button type="button" className="classic-btn" onClick={() => onOpenFeed?.("deeds")}>
+              Deeds
+            </button>
+            <button type="button" className="classic-btn" onClick={onMenu}>
+              Menu
+            </button>
+          </>
         )}
-
-        <div className="classic-mobile-foot">
-          <span data-cash-bank aria-label="Bank building supply">
-            {state.housesBank} houses · {state.hotelsBank} hotels
-          </span>
-          <span>{money(state.pot || 0)} free parking</span>
-        </div>
       </div>
     </div>
   );

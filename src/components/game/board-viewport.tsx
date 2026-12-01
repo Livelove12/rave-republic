@@ -9,7 +9,9 @@ export function BoardViewport({ children, selected, focusSpace, onSelect }: {
   focusSpace: number;
   onSelect: (id: number) => void;
 }) {
-  const [enlarged, setEnlarged] = useState(false);
+  const [enlarged, setEnlarged] = useState(
+    () => typeof window !== "undefined" && window.matchMedia("(max-width: 1023px)").matches,
+  );
   const viewport = useRef<HTMLDivElement>(null);
   const gesture = useRef<{ x: number; y: number; moved: boolean } | null>(null);
   const id = useId();
@@ -30,8 +32,9 @@ export function BoardViewport({ children, selected, focusSpace, onSelect }: {
     view.scrollTo({
       left: view.scrollLeft + tileRect.left - viewRect.left - (view.clientWidth - tileRect.width) / 2,
       top: view.scrollTop + tileRect.top - viewRect.top - (view.clientHeight - tileRect.height) / 2,
+      behavior: "smooth",
     });
-  }, [enlarged]);
+  }, [enlarged, focusSpace, selected]);
 
   return (
     <>
