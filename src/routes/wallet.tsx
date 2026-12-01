@@ -15,7 +15,7 @@ import {
   getEmbeddedWalletOverview,
   type EmbeddedWalletOverviewPayload,
 } from "@/lib/economy/account-api.ts";
-import { ClearedAllowanceMeter, solscanAccountUrl } from "@/components/rave/solscan-receipt-link.tsx";
+import { ClearedAllowanceMeter } from "@/components/rave/solscan-receipt-link.tsx";
 import type { BasketAccountView } from "@/lib/economy/basket-account.server.ts";
 import { getWagerConfiguration } from "@/lib/economy/wager-api.ts";
 import type { ApprovedWagerToken } from "@/lib/economy/wagers.server.ts";
@@ -201,6 +201,8 @@ function WalletPage() {
               wlTokens={wlTokens}
               matches={matches}
               embeddedOverview={embeddedOverview}
+              connectedExternalAddress={ext.verifiedWallet ?? null}
+              onConnectExternalWallet={() => switchAccount("external")}
               onEmbeddedTransferSuccess={() => void retryLoadWallet()}
               isDevFallback={user.isDevFallback}
               error={err}
@@ -285,16 +287,6 @@ function WalletPage() {
                   <p>
                     100% self-custody. Sending tokens out to an external wallet removes their Cleared Allowance.
                   </p>
-                  {embeddedOverview?.address ? (
-                    <a
-                      href={solscanAccountUrl(embeddedOverview.address)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="wallet-pill wallet-pill--ok inline-flex font-[family-name:var(--font-mono)]"
-                    >
-                      Embedded Wallet {shortAddress(embeddedOverview.address)} · Solscan ↗
-                    </a>
-                  ) : null}
                 </div>
                 <Link to="/economy" className="classic-btn classic-btn--green classic-btn--tiny shrink-0">
                   {economy?.live && BigInt(economy.live.unclaimedRewardTotal) > 0n

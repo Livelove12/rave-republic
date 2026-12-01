@@ -247,6 +247,40 @@ test("lost provider creation replies reconcile by custom ID without a second wal
   assert.match(gameWalletExternalId("alice"), /^[a-zA-Z0-9_-]{1,64}$/);
 });
 
+test("providers other than Privy provision the same durable identity behind an immutable address", async () => {
+  const db = new PGlite();
+  try {
+    for (const file of [
+      "0001_auth.sql", "0002_rave.sql", "0009_wallet_proof.sql", "0021_player_identity.sql",
+      "0022_embedded_wallets.sql", "0039_embedded_wallet_multi_provider.sql",
+    ]) {
+      await db.exec(await readFile(new URL(`../../../migrations/${file}`, import.meta.url), "utf8"));
+    }
+    const sql = sqlFor(db);
+    const tx = <T>(work: (s: Pick<Sql, "query">) => Promise<T>) => db.transaction(t => work(sqlFor(t)));
+    await sql.query(`INSERT INTO "user"(id,name,email,"emailVerified") VALUES('alice','Alice','alice@example.test',true)`);
+    const openfort: GameWalletProvider = {
+      ensureWallet: async id => ({
+        provider: "openfort", appId: "openfort", userId: `openfort:${id}`, walletId: `wallet-${id}`, address: A,
+      }),
+    };
+    assert.deepEqual(await ensureGameWallet(sql, tx, "alice", openfort), { status: "ready", providerConfigured: true });
+    const [wallet] = await sql.query<{ provider: string; address: string }>(
+      "SELECT provider,address FROM player_embedded_wallets WHERE player_id='alice'",
+    );
+    assert.equal(wallet.provider, "openfort");
+    assert.equal(wallet.address, A);
+    assert.deepEqual(Object.keys(await readGameWalletState(sql, "alice", true)).sort(), ["providerConfigured", "status"]);
+    await assert.rejects(
+      sql.query("UPDATE player_embedded_wallets SET provider='privy' WHERE player_id='alice'"), /immutable/,
+    );
+    assert.equal(
+      (await sql.query<{ provider: string }>("SELECT provider FROM player_embedded_wallets WHERE player_id='alice'"))[0].provider,
+      "openfort",
+    );
+  } finally { await db.close(); }
+});
+
 test("an existing custom-auth user reconciles a lost wallet reply by permanent external ID", async () => {
   let lookups = 0, walletCreates = 0;
   const provider = createPrivyProvider(config, mockFetch((url, init) => {

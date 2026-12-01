@@ -3,7 +3,10 @@ import { z } from "zod";
 import { decodeWalletPublicKey } from "../solana/wallet-proof.ts";
 
 /** Server-only, documented Privy REST boundaries. No browser wallet SDK or keys. */
-export type ProviderWallet = { appId: string; userId: string; walletId: string; address: string };
+export type ProviderWallet = {
+  appId: string; userId: string; walletId: string; address: string;
+  provider?: "privy" | "openfort" | "turnkey";
+};
 export type GameWalletProvider = { ensureWallet(playerId: string): Promise<ProviderWallet> };
 type Config = { appId: string; appSecret: string; policyId: string };
 

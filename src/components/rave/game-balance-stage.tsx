@@ -7,7 +7,6 @@ import {
 } from "@/components/rave/game-wallet-holdings.ts";
 import {
   ClearedAllowanceMeter,
-  solscanAccountUrl,
   SolscanReceiptLink,
 } from "@/components/rave/solscan-receipt-link.tsx";
 import {
@@ -26,8 +25,8 @@ import type { BasketAccountView } from "@/lib/economy/basket-account.server.ts";
 import type { ExactUsd } from "@/lib/economy/basket-values.ts";
 import type { ApprovedWagerToken } from "@/lib/economy/wagers.server.ts";
 import type { MatchHistoryEntry, WalletView } from "@/lib/rave/types.ts";
-import { formatUnits, isSolanaAddress, networkConfig, type SolanaNetwork } from "@/lib/solana/network.ts";
-import { ArrowUpRight, Check, Copy, ExternalLink, Gamepad2, Landmark } from "lucide-react";
+import { formatUnits, networkConfig, type SolanaNetwork } from "@/lib/solana/network.ts";
+import { ArrowUpRight, Gamepad2, Landmark } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
 
 type BasketMark = Awaited<ReturnType<typeof getBasketMarketValues>>[number];
@@ -82,6 +81,8 @@ export function GameBalanceStage({
   wlTokens,
   matches,
   embeddedOverview,
+  connectedExternalAddress,
+  onConnectExternalWallet,
   onEmbeddedTransferSuccess,
   isDevFallback,
   error,
@@ -93,19 +94,22 @@ export function GameBalanceStage({
   wlTokens: ApprovedWagerToken[];
   matches: MatchHistoryEntry[];
   embeddedOverview?: EmbeddedWalletOverviewPayload | null;
+  connectedExternalAddress?: string | null;
+  onConnectExternalWallet?: () => void;
   onEmbeddedTransferSuccess?: () => void;
   isDevFallback: boolean;
   error: string | null;
 }) {
   const gameWallet = useGameWallet();
-  const [copiedAddr, setCopiedAddr] = useState(false);
   const [sendOpen, setSendOpen] = useState(false);
-  const [sendDest, setSendDest] = useState("");
+  const [sendMode, setSendMode] = useState<"connected_external" | "player">("connected_external");
+  const [sendUsername, setSendUsername] = useState("");
   const [sendMint, setSendMint] = useState<string>(embeddedOverview?.primaryMint ?? "");
   const [sendAmountInput, setSendAmountInput] = useState("");
   const [sendBusy, setSendBusy] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [sendSuccessTx, setSendSuccessTx] = useState<string | null>(null);
+  const [sendSuccessLabel, setSendSuccessLabel] = useState<string | null>(null);
 
   let configuredNetwork: SolanaNetwork = embeddedOverview?.network ?? "devnet";
   if (!embeddedOverview?.network) {
@@ -201,7 +205,7 @@ export function GameBalanceStage({
       ? embeddedOverview.totalOnChainUsdDisplay
       : heroSplDisplay;
 
-  const embeddedAddress = embeddedOverview?.address ?? null;
+  const walletReady = Boolean(embeddedOverview?.walletReady || gameWallet.state?.status === "ready");
   const activeSendMint =
     sendMint && splHoldings.some((h) => h.mint === sendMint)
       ? sendMint
@@ -224,23 +228,16 @@ export function GameBalanceStage({
   const hasActivity = onchainReceipts.length > 0 || matches.length > 0;
   const playerLabel = wallet.username ? `@${wallet.username}` : wallet.name;
 
-  async function handleCopyAddress() {
-    if (!embeddedAddress || !navigator.clipboard) return;
-    try {
-      await navigator.clipboard.writeText(embeddedAddress);
-      setCopiedAddr(true);
-      window.setTimeout(() => setCopiedAddr(false), 1800);
-    } catch {
-      // Ignore clipboard permission failures cleanly.
-    }
-  }
-
-  async function handleSendExternal(e: FormEvent) {
+  async function handleSend(e: FormEvent) {
     e.preventDefault();
-    if (sendBusy || !embeddedAddress || !selectedSendHolding) return;
-    const dest = sendDest.trim();
-    if (!isSolanaAddress(dest)) {
-      setSendError("Enter a valid Solana wallet address (Phantom, Solflare, etc.).");
+    if (sendBusy || !walletReady || !selectedSendHolding) return;
+    if (sendMode === "connected_external" && !connectedExternalAddress) {
+      setSendError("Connect and verify your external wallet (Phantom / Solflare) first to send funds directly to it.");
+      return;
+    }
+    const username = sendUsername.trim();
+    if (sendMode === "player" && !username) {
+      setSendError("Enter the player's @username.");
       return;
     }
     const atoms = decimalToAtoms(sendAmountInput, selectedSendHolding.decimals);
@@ -251,17 +248,30 @@ export function GameBalanceStage({
     setSendBusy(true);
     setSendError(null);
     setSendSuccessTx(null);
+    setSendSuccessLabel(null);
     try {
+      const mint = selectedSendHolding.mint;
+      const decimals = selectedSendHolding.decimals;
       const res = await sendFromEmbeddedWallet({
-        data: {
-          destinationAddress: dest,
-          mint: selectedSendHolding.mint,
-          amountAtoms: atoms,
-          decimals: selectedSendHolding.decimals,
-          requestId: crypto.randomUUID(),
-        },
+        data:
+          sendMode === "player"
+            ? {
+                target: { kind: "player", username },
+                mint,
+                amountAtoms: atoms,
+                decimals,
+                requestId: crypto.randomUUID(),
+              }
+            : {
+                target: { kind: "connected_external" },
+                mint,
+                amountAtoms: atoms,
+                decimals,
+                requestId: crypto.randomUUID(),
+              },
       });
       setSendSuccessTx(res.txSignature);
+      setSendSuccessLabel(res.targetLabel);
       setSendAmountInput("");
       onEmbeddedTransferSuccess?.();
     } catch (err) {
@@ -275,7 +285,7 @@ export function GameBalanceStage({
 
   return (
     <section className="classic-panel ext-wallet-shell p-5 sm:p-7" aria-label="Game Balance Wallet">
-      {/* 1. Account selector + Address Copy / Solscan Pill */}
+      {/* 1. Account selector + Game Wallet status */}
       <header className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           {accountSelector}
@@ -288,42 +298,13 @@ export function GameBalanceStage({
           />
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {embeddedAddress ? (
-            <div
-              className="wallet-pill wallet-pill--ok inline-flex items-center gap-2 font-[family-name:var(--font-mono)]"
-              data-testid="embedded-wallet-address-pill"
+          {walletReady ? (
+            <span
+              className="wallet-pill wallet-pill--ok font-[family-name:var(--font-mono)]"
+              data-testid="embedded-wallet-ready-pill"
             >
-              <span>{shortRef(embeddedAddress)}</span>
-              <button
-                type="button"
-                onClick={() => void handleCopyAddress()}
-                className="inline-flex items-center gap-1 underline underline-offset-2 hover:text-[#fbf9ee]"
-                title="Copy embedded Solana address"
-              >
-                {copiedAddr ? (
-                  <>
-                    <Check className="h-3 w-3" aria-hidden="true" />
-                    <span>Copied</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-3 w-3" aria-hidden="true" />
-                    <span>Copy</span>
-                  </>
-                )}
-              </button>
-              <span aria-hidden="true">·</span>
-              <a
-                href={solscanAccountUrl(embeddedAddress)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-0.5 underline underline-offset-2 hover:text-[#fbf9ee]"
-                title="View embedded wallet on Solscan"
-              >
-                <span>View on Solscan</span>
-                <ExternalLink className="h-3 w-3" aria-hidden="true" />
-              </a>
-            </div>
+              Game Wallet Ready
+            </span>
           ) : !isDevFallback && gameWalletPill.label !== "Self-Custody Ready" ? (
             <span className={`wallet-pill ${gameWalletPill.tone}`}>{gameWalletPill.label}</span>
           ) : (
@@ -379,7 +360,7 @@ export function GameBalanceStage({
         </div>
       ) : null}
 
-      {/* 5. Action row: Play, Economy, and 100% Self-Custody Send to External Wallet */}
+      {/* 5. Action row: Play, Economy, and self-custody Send */}
       <div className="ext-action-row mt-5 flex-wrap">
         <Link to="/" className="classic-btn classic-btn--green ext-action-pill gap-2">
           <Gamepad2 className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -393,85 +374,134 @@ export function GameBalanceStage({
           <button
             type="button"
             className="classic-btn classic-btn--gold-orange ext-action-pill gap-2"
-            disabled={!embeddedAddress}
+            disabled={!walletReady}
             onClick={() => {
               setSendOpen((prev) => !prev);
               setSendError(null);
             }}
-            title="Send SPL to an external wallet (user-paid SOL gas · not relayer sponsored)"
+            title="Send SPL to your connected external wallet or another player by @username"
             data-testid="open-external-send-btn"
           >
             <ArrowUpRight className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>Send to External Wallet</span>
+            <span>Send</span>
           </button>
         ) : null}
       </div>
 
-      {/* Zero-Lockup External Wallet Transfer Drawer */}
-      {sendOpen && embeddedAddress ? (
+      {/* Zero-Lockup Transfer Drawer */}
+      {sendOpen && walletReady ? (
         <form
-          onSubmit={(e) => void handleSendExternal(e)}
+          onSubmit={(e) => void handleSend(e)}
           className="sunken-recess mt-4 space-y-3 rounded-lg border border-[#8ed8d1]/30 p-4"
           data-testid="external-self-custody-form"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="font-display text-sm tracking-wide text-[#fbf9ee] uppercase">
-                Send to External Wallet (Phantom / Solflare)
+                Send In-Game SPL
               </h3>
               <p className="font-[family-name:var(--font-mono)] text-[11px] text-[#a9e9df]">
-                100% self-custody. Sending tokens out to an external wallet removes their Cleared Allowance. User-paid SOL gas · not relayer sponsored.
+                Send to your own verified external wallet or directly to another player by @username. User-paid SOL gas · not relayer sponsored.
               </p>
             </div>
             <span className="wallet-pill wallet-pill--warn font-[family-name:var(--font-mono)]">User-Paid SOL Gas</span>
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-3">
-            <label className="block sm:col-span-2">
-              <span className="mb-1 block font-[family-name:var(--font-mono)] text-[10px] font-bold tracking-wider text-[#a9e9df] uppercase">
-                Destination Solana Address
-              </span>
-              <input
-                type="text"
-                value={sendDest}
-                onChange={(e) => setSendDest(e.target.value)}
-                placeholder="Phantom / Solflare public address"
-                className="w-full rounded border border-[#8ed8d1]/35 bg-[#072624] px-3 py-2 font-[family-name:var(--font-mono)] text-xs text-[#fbf9ee] placeholder:text-[#a9e9df]/50"
-                required
-              />
-            </label>
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Send destination">
+            <button
+              type="button"
+              className={`classic-btn classic-btn--tiny ${sendMode === "connected_external" ? "classic-btn--green" : ""}`}
+              aria-pressed={sendMode === "connected_external"}
+              onClick={() => {
+                setSendMode("connected_external");
+                setSendError(null);
+              }}
+            >
+              My External Wallet
+            </button>
+            <button
+              type="button"
+              className={`classic-btn classic-btn--tiny ${sendMode === "player" ? "classic-btn--green" : ""}`}
+              aria-pressed={sendMode === "player"}
+              onClick={() => {
+                setSendMode("player");
+                setSendError(null);
+              }}
+            >
+              Player (@username)
+            </button>
+          </div>
 
-            <label className="block">
-              <span className="mb-1 block font-[family-name:var(--font-mono)] text-[10px] font-bold tracking-wider text-[#a9e9df] uppercase">
-                Token &amp; Amount ({selectedSendHolding?.symbol ?? "USDC"})
-              </span>
-              <div className="flex gap-1.5">
-                {splHoldings.length > 1 ? (
-                  <select
-                    value={activeSendMint}
-                    onChange={(e) => setSendMint(e.target.value)}
-                    className="rounded border border-[#8ed8d1]/35 bg-[#072624] px-2 py-2 font-[family-name:var(--font-mono)] text-xs text-[#fbf9ee]"
-                    aria-label="SPL token mint"
-                  >
-                    {splHoldings.map((h) => (
-                      <option key={h.mint} value={h.mint}>
-                        {h.symbol}
-                      </option>
-                    ))}
-                  </select>
-                ) : null}
+          {sendMode === "connected_external" ? (
+            connectedExternalAddress ? (
+              <div className="rounded border border-[#8ed8d1]/35 bg-[#072624] px-3 py-2 font-[family-name:var(--font-mono)] text-xs text-[#fbf9ee]">
+                Connected external wallet: {shortRef(connectedExternalAddress)}
+              </div>
+            ) : (
+              <div className="space-y-2 rounded border border-[#8ed8d1]/35 bg-[#072624] px-3 py-2">
+                <p className="font-[family-name:var(--font-mono)] text-xs text-[#a9e9df]">
+                  Connect and verify your external wallet (Phantom / Solflare) first to send funds directly to it.
+                </p>
+                <button
+                  type="button"
+                  className="classic-btn classic-btn--tiny"
+                  onClick={() => onConnectExternalWallet?.()}
+                >
+                  Connect External Wallet
+                </button>
+              </div>
+            )
+          ) : (
+            <div className="space-y-1">
+              <label className="block">
+                <span className="mb-1 block font-[family-name:var(--font-mono)] text-[10px] font-bold tracking-wider text-[#a9e9df] uppercase">
+                  Player Username
+                </span>
                 <input
                   type="text"
-                  inputMode="decimal"
-                  value={sendAmountInput}
-                  onChange={(e) => setSendAmountInput(e.target.value)}
-                  placeholder="0.00"
-                  className="min-w-0 flex-1 rounded border border-[#8ed8d1]/35 bg-[#072624] px-3 py-2 font-[family-name:var(--font-mono)] text-xs text-[#fbf9ee] placeholder:text-[#a9e9df]/50"
+                  value={sendUsername}
+                  onChange={(e) => setSendUsername(e.target.value)}
+                  placeholder="@username"
+                  className="w-full rounded border border-[#8ed8d1]/35 bg-[#072624] px-3 py-2 font-[family-name:var(--font-mono)] text-xs text-[#fbf9ee] placeholder:text-[#a9e9df]/50"
                   required
                 />
-              </div>
-            </label>
-          </div>
+              </label>
+              <p className="font-[family-name:var(--font-mono)] text-[11px] text-[#a9e9df]">
+                Sends directly to another player's in-game wallet by @username.
+              </p>
+            </div>
+          )}
+
+          <label className="block">
+            <span className="mb-1 block font-[family-name:var(--font-mono)] text-[10px] font-bold tracking-wider text-[#a9e9df] uppercase">
+              Token &amp; Amount ({selectedSendHolding?.symbol ?? "USDC"})
+            </span>
+            <div className="flex gap-1.5">
+              {splHoldings.length > 1 ? (
+                <select
+                  value={activeSendMint}
+                  onChange={(e) => setSendMint(e.target.value)}
+                  className="rounded border border-[#8ed8d1]/35 bg-[#072624] px-2 py-2 font-[family-name:var(--font-mono)] text-xs text-[#fbf9ee]"
+                  aria-label="SPL token mint"
+                >
+                  {splHoldings.map((h) => (
+                    <option key={h.mint} value={h.mint}>
+                      {h.symbol}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
+              <input
+                type="text"
+                inputMode="decimal"
+                value={sendAmountInput}
+                onChange={(e) => setSendAmountInput(e.target.value)}
+                placeholder="0.00"
+                className="min-w-0 flex-1 rounded border border-[#8ed8d1]/35 bg-[#072624] px-3 py-2 font-[family-name:var(--font-mono)] text-xs text-[#fbf9ee] placeholder:text-[#a9e9df]/50"
+                required
+              />
+            </div>
+          </label>
 
           {sendError ? (
             <p className="font-[family-name:var(--font-mono)] text-xs text-[#ffb4a8]" role="alert">
@@ -481,7 +511,7 @@ export function GameBalanceStage({
 
           {sendSuccessTx ? (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#7ee95b]/40 bg-[#0d2b18]/75 px-3 py-2 text-xs text-[#8ef06a]" role="status">
-              <span>External self-custody transfer submitted on Solana.</span>
+              <span>Transfer submitted to {sendSuccessLabel ?? "your destination"} on Solana.</span>
               <SolscanReceiptLink txSignature={sendSuccessTx} />
             </div>
           ) : null}
@@ -497,9 +527,16 @@ export function GameBalanceStage({
             <button
               type="submit"
               className="classic-btn classic-btn--green classic-btn--tiny"
-              disabled={sendBusy}
+              disabled={
+                sendBusy ||
+                (sendMode === "connected_external" ? !connectedExternalAddress : !sendUsername.trim())
+              }
             >
-              {sendBusy ? "Signing & Sending…" : "Send SPL Now"}
+              {sendBusy
+                ? "Signing & Sending…"
+                : sendMode === "connected_external"
+                  ? "Send to My Wallet"
+                  : "Send to Player"}
             </button>
           </div>
         </form>

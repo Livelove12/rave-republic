@@ -30,9 +30,8 @@ export interface DirectPayoutOutboxView {
 
 export interface EmbeddedWalletOverviewPayload {
   network: SolanaNetwork;
-  address: string | null;
   walletStatus: string;
-  provider: string | null;
+  walletReady: boolean;
   liveRpcStatus: "ok" | "unavailable" | "unprovisioned";
   solBalance: string;
   totalOnChainUsdDisplay: string;
@@ -523,9 +522,8 @@ export const getEmbeddedWalletOverview = createServerFn({ method: "GET" })
 
     return {
       network,
-      address,
       walletStatus: dbState.embRow?.status ?? "pending",
-      provider: dbState.embRow?.provider ?? null,
+      walletReady: Boolean(address),
       liveRpcStatus,
       solBalance,
       totalOnChainUsdDisplay: formatUsdDisplay(totalUsd),
@@ -566,7 +564,10 @@ export const sendFromEmbeddedWallet = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
   .validator(
     z.strictObject({
-      destinationAddress: z.string().refine(isSolanaAddress, "Enter a valid Solana destination address"),
+      target: z.discriminatedUnion("kind", [
+        z.strictObject({ kind: z.literal("connected_external") }),
+        z.strictObject({ kind: z.literal("player"), username: z.string().min(1).max(50) }),
+      ]),
       mint: z.string().refine(isSolanaAddress, "Invalid SPL token mint"),
       amountAtoms: z.string().regex(/^[1-9]\d{0,19}$/, "Enter a valid positive token amount"),
       decimals: z.number().int().min(0).max(18).optional(),
@@ -595,15 +596,49 @@ export const sendFromEmbeddedWallet = createServerFn({ method: "POST" })
     const sql = await getSql();
     const network = resolveConfiguredSolanaNetwork();
     const wallet = await resolvePlayerEmbeddedWallet(sql, context.userId);
-    if (data.destinationAddress === wallet.address) {
-      throw new Error("Destination address must differ from your embedded wallet address");
-    }
-    const [destIsEmbedded] = await sql.query<{ player_id: string }>(
-      "SELECT player_id FROM player_embedded_wallets WHERE address = $1 LIMIT 1",
-      [data.destinationAddress],
-    );
-    if (destIsEmbedded) {
-      throw new Error("Use an external self-custody Solana address (Phantom/Solflare)");
+
+    let destinationPubkey: string;
+    let targetLabel: string;
+    if (data.target.kind === "connected_external") {
+      const [verifiedRow] = await sql.query<{ pubkey: string }>(
+        "SELECT pubkey FROM verified_wallets WHERE user_id = $1 LIMIT 1",
+        [context.userId],
+      );
+      if (!verifiedRow || !isSolanaAddress(verifiedRow.pubkey)) {
+        throw new Error("Connect and verify your external wallet first to send directly to it.");
+      }
+      if (verifiedRow.pubkey === wallet.address) {
+        throw new Error("Destination address must differ from your game wallet");
+      }
+      const [destIsEmbedded] = await sql.query<{ player_id: string }>(
+        "SELECT player_id FROM player_embedded_wallets WHERE address = $1 LIMIT 1",
+        [verifiedRow.pubkey],
+      );
+      if (destIsEmbedded) {
+        throw new Error("Use an external self-custody Solana address (Phantom/Solflare)");
+      }
+      destinationPubkey = verifiedRow.pubkey;
+      targetLabel = "Connected external wallet";
+    } else {
+      const { resolveGameWalletSendTarget } = await import("@/lib/player/embedded-wallets.server.ts");
+      const resolved = await resolveGameWalletSendTarget(sql, context.userId, {
+        kind: "player",
+        username: data.target.username,
+      });
+      if (resolved.kind !== "player") throw new Error("Choose another player's current username");
+      const [recipientWallet] = await sql.query<{ address: string }>(
+        "SELECT address FROM player_embedded_wallets WHERE player_id = $1 AND status = 'ready' LIMIT 1",
+        [resolved.playerId],
+      );
+      if (
+        !recipientWallet ||
+        !isSolanaAddress(recipientWallet.address) ||
+        recipientWallet.address === wallet.address
+      ) {
+        throw new Error("Recipient's game wallet is not ready yet.");
+      }
+      destinationPubkey = recipientWallet.address;
+      targetLabel = `@${resolved.username}`;
     }
 
     const signerAdapter = createEmbeddedWalletAdapter({ provider: wallet.provider });
@@ -629,12 +664,12 @@ export const sendFromEmbeddedWallet = createServerFn({ method: "POST" })
 
     const built = buildSelfCustodyExternalTransfer({
       sourceEmbeddedPubkey: wallet.address,
-      externalDestinationPubkey: data.destinationAddress,
+      externalDestinationPubkey: destinationPubkey,
       mint: data.mint,
       decimals: data.decimals ?? heldToken?.decimals ?? 6,
       tokenProgram: data.tokenProgram ?? SPL_TOKEN_PROGRAM_ID,
       amountAtoms: requestedAtoms,
-      idempotencyKey: `ext-exit:${context.userId}:${data.requestId ?? Date.now()}`,
+      idempotencyKey: `${data.target.kind === "player" ? "player-send" : "ext-exit"}:${context.userId}:${data.requestId ?? Date.now()}`,
       recentBlockhash: blockhash,
       userSolBalanceLamports: solLamports,
     });
@@ -644,7 +679,7 @@ export const sendFromEmbeddedWallet = createServerFn({ method: "POST" })
       built,
       adapter: signerAdapter,
       network,
-      idempotencyKey: `ext-exit-sign:${context.userId}:${data.requestId ?? Date.now()}`,
+      idempotencyKey: `${data.target.kind === "player" ? "player-send-sign" : "ext-exit-sign"}:${context.userId}:${data.requestId ?? Date.now()}`,
     });
 
     const rpcUrl = resolveServerSolanaRpcUrl(network);
@@ -673,7 +708,8 @@ export const sendFromEmbeddedWallet = createServerFn({ method: "POST" })
     return {
       ok: true as const,
       txSignature,
-      destinationAddress: data.destinationAddress,
+      targetKind: data.target.kind,
+      targetLabel,
       mint: data.mint,
       amountAtoms: data.amountAtoms,
       solscanUrl: `https://solscan.io/tx/${encodeURIComponent(txSignature)}`,

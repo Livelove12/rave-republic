@@ -84,7 +84,7 @@ export function ProfileView({
       {/* Player Identity Hero */}
       <section className="classic-panel p-5 sm:p-7" aria-label="Player profile">
         <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="flex min-w-0 items-center gap-4">
+          <div className="flex min-w-0 flex-1 items-center gap-4">
             <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-full gold-ring">
               {avatarUrl && !imgBroken ? (
                 <img
@@ -105,7 +105,7 @@ export function ProfileView({
               </h1>
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 {wallet.username ? (
-                  <span className="wallet-pill">@{wallet.username}</span>
+                  <span className="wallet-pill max-w-full truncate font-mono" title={`@${wallet.username}`}>@{wallet.username}</span>
                 ) : (
                   <Link to="/settings" className="wallet-pill hover:border-[#ffe66a] hover:text-[#ffe66a]">
                     Set @username
@@ -330,8 +330,8 @@ export function ProfileView({
               <dd className="wallet-pill wallet-pill--ok">Active</dd>
             </div>
             <div className="flex items-center justify-between gap-2 border-b border-[#8ed8d1]/15 pb-2.5">
-              <dt className="text-[#a9e9df]/80">Handle</dt>
-              <dd className="font-mono text-[#fbf9ee]">
+              <dt className="shrink-0 text-[#a9e9df]/80">Handle</dt>
+              <dd className="min-w-0 truncate text-right font-mono text-[#fbf9ee]" title={wallet.username ? `@${wallet.username}` : undefined}>
                 {wallet.username ? `@${wallet.username}` : "Not set"}
               </dd>
             </div>

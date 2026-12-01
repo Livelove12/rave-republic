@@ -13,6 +13,7 @@ export function SignInSettings() {
   const { data: current } = authClient.useSession();
   const [methods, setMethods] = useState<Method[]>([]);
   const [sessions, setSessions] = useState<Session[]>([]);
+  const [sessionsStale, setSessionsStale] = useState(false);
   const [activeProviderIds, setActiveProviderIds] = useState<string[] | null>(null);
   const [walletEnabled, setWalletEnabled] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -24,8 +25,10 @@ export function SignInSettings() {
       authClient.listSessions(),
       authClient.$fetch<{ providers: string[] }>("/providers-status"),
     ]);
-    if (accounts.error || active.error) throw new Error("Could not load sign-in methods or sessions. Refresh and try again.");
-    setMethods(accounts.data ?? []); setSessions(active.data ?? []);
+    if (accounts.error) throw new Error("Could not load sign-in methods. Refresh and try again.");
+    setMethods(accounts.data ?? []);
+    if (active.error) { setSessions([]); setSessionsStale(true); }
+    else { setSessions(active.data ?? []); setSessionsStale(false); }
     if (!providersRes.error && Array.isArray(providersRes.data?.providers)) {
       setActiveProviderIds(providersRes.data.providers);
     }
@@ -96,7 +99,7 @@ export function SignInSettings() {
     </label>
     <p className="mt-2 text-xs leading-relaxed text-muted">Optional. Verify ownership in External Wallet first. This sign-in option never replaces your game wallet or moves funds.</p>
     <h3 className="account-label mt-6 text-[11px]">Active sessions</h3>
-    <ul className="mt-2 space-y-2">{sessions.length === 0 ? <li className="account-panel-inset px-3 py-2 text-sm text-muted">No active sessions found.</li> : sessions.map(session => <li key={session.id} className="account-panel-inset flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
+    <ul className="mt-2 space-y-2">{sessions.length === 0 ? <li className="account-panel-inset px-3 py-2 text-sm text-muted">{sessionsStale ? "Sign in again within 5 minutes to inspect or manage active sessions." : "No active sessions found."}</li> : sessions.map(session => <li key={session.id} className="account-panel-inset flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
       <span>
         {session.id === current?.session.id ? "This session" : "Other session"} · <time dateTime={new Date(session.createdAt).toISOString()}>{new Date(session.createdAt).toLocaleDateString()}</time>
       </span>

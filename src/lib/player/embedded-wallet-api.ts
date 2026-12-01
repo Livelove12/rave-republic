@@ -5,9 +5,8 @@ export const getMyGameWallet = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
   .handler(async ({ context }) => {
     const { getSql } = await import("../db");
-    const { readGameWalletState } = await import("./embedded-wallets.server");
-    const { privyConfiguration } = await import("./privy.server");
-    return readGameWalletState(await getSql(), context.playerId, Boolean(privyConfiguration()));
+    const { readGameWalletState, isGameWalletProviderConfigured } = await import("./embedded-wallets.server");
+    return readGameWalletState(await getSql(), context.playerId, isGameWalletProviderConfigured());
   });
 
 // Automatic authenticated bootstrap/retry. No player ID, address, provider ID,

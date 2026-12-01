@@ -79,7 +79,7 @@ export function ClearedAllowanceMeter({
           <span className="font-[family-name:var(--font-mono)] text-[10px] font-bold tracking-[0.14em] text-[#a9e9df] uppercase">
             Cleared Economy Allowance
           </span>
-          <span className="bx-tooltip-wrap inline-flex items-center">
+          <span className="group relative inline-flex items-center">
             <button
               type="button"
               aria-describedby={tooltipId}
@@ -89,7 +89,7 @@ export function ClearedAllowanceMeter({
               <Info className="h-2.5 w-2.5" aria-hidden="true" />
               <span className="sr-only">About Cleared Economy Allowance</span>
             </button>
-            <span id={tooltipId} role="tooltip" className="bx-tooltip w-64 text-left normal-case tracking-normal">
+            <span id={tooltipId} role="tooltip" className="pointer-events-none invisible opacity-0 group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100 transition-opacity absolute right-0 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 bottom-full mb-2 z-30 w-60 max-w-[calc(100vw-2.5rem)] rounded-lg border border-[#8ed8d1] bg-[#082e2c] px-2.5 py-2 text-left text-[11px] font-normal normal-case tracking-normal leading-snug text-[#d9f3ec] shadow-lg">
               {CLEARED_ALLOWANCE_TOOLTIP}
             </span>
           </span>

@@ -4,6 +4,7 @@ import { requireRealPlayer } from "./accounts.server.ts";
 import { normalizeUsername } from "./usernames.ts";
 import { decodeWalletPublicKey } from "../solana/wallet-proof.ts";
 import { createPrivyProvider, privyConfiguration, type GameWalletProvider, type ProviderWallet } from "./privy.server.ts";
+import { createOpenfortProvider, openfortConfiguration } from "./openfort.server.ts";
 
 type Db = Pick<Sql, "query">;
 type Transaction = <T>(work: (sql: Db) => Promise<T>) => Promise<T>;
@@ -22,14 +23,36 @@ export async function readGameWalletState(sql: Db, playerId: string, configured:
   return { status: row.status, providerConfigured: configured };
 }
 
+/** Explicit provider selection wins; otherwise Privy, then Openfort, then none. */
+export function defaultGameWalletProvider(): GameWalletProvider | null {
+  const requested = process.env.EMBEDDED_WALLET_PROVIDER?.trim().toLowerCase();
+  if (requested === "openfort") {
+    const c = openfortConfiguration();
+    return c ? createOpenfortProvider(c) : null;
+  }
+  if (requested === "privy") {
+    const c = privyConfiguration();
+    return c ? createPrivyProvider(c) : null;
+  }
+  if (requested) return null;
+  const privy = privyConfiguration();
+  if (privy) return createPrivyProvider(privy);
+  const openfort = openfortConfiguration();
+  return openfort ? createOpenfortProvider(openfort) : null;
+}
+
+export function isGameWalletProviderConfigured(): boolean {
+  return Boolean(defaultGameWalletProvider());
+}
+
 /** Called only with server-verified provider data inside the lease transaction. */
 async function recordWallet(sql: Db, playerId: string, lease: string, wallet: ProviderWallet) {
   decodeWalletPublicKey(wallet.address);
   const rows = await sql.query(
-    `UPDATE player_embedded_wallets SET provider_app_id=$3,provider_user_id=$4,provider_wallet_id=$5,address=$6,
+    `UPDATE player_embedded_wallets SET provider=$7,provider_app_id=$3,provider_user_id=$4,provider_wallet_id=$5,address=$6,
       status='ready',lease_id=NULL,retry_at=NULL,error_code=NULL,updated_at=clock_timestamp()
      WHERE player_id=$1 AND lease_id=$2 AND status='provisioning' AND address IS NULL RETURNING player_id`,
-    [playerId, lease, wallet.appId, wallet.userId, wallet.walletId, wallet.address],
+    [playerId, lease, wallet.appId, wallet.userId, wallet.walletId, wallet.address, wallet.provider ?? "privy"],
   );
   if (rows.length) await sql.query("INSERT INTO player_embedded_wallet_events(player_id,kind) VALUES($1,'provisioned')", [playerId]);
 }
@@ -37,7 +60,7 @@ async function recordWallet(sql: Db, playerId: string, lease: string, wallet: Pr
 /** Durable, leased provisioning; no transaction or DB lock is held during HTTP. */
 export async function ensureGameWallet(
   sql: Db, transaction: Transaction, playerId: string,
-  provider: GameWalletProvider | null = (() => { const c = privyConfiguration(); return c ? createPrivyProvider(c) : null; })(),
+  provider: GameWalletProvider | null = defaultGameWalletProvider(),
 ): Promise<GameWalletState> {
   requireRealPlayer(playerId);
   const state = await readGameWalletState(sql, playerId, Boolean(provider));
@@ -71,7 +94,7 @@ export async function ensureGameWallet(
 
 /** Auth hooks are best effort; the durable intent survives crashes/provider outages. */
 export async function provisionGameWalletAfterAuthentication(playerId: string): Promise<void> {
-  if (!privyConfiguration()) return;
+  if (!isGameWalletProviderConfigured()) return;
   try {
     const { getSql, withSqlTransaction } = await import("../db.ts");
     await ensureGameWallet(await getSql(), withSqlTransaction, playerId);

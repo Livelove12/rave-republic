@@ -313,7 +313,6 @@ async function ensureProtocol(sql: Sql) {
 async function ensurePlayer(sql: Sql, userId: string, name: string, token: TokenId): Promise<WalletRow> {
   const account = await resolveRoomAccount(sql, userId);
   const resolvedId = account.accountId;
-  const effectiveName = (name === "Player" && account.usernameChosen && account.username ? account.username : name).slice(0, 18) || "Player";
   await ensureProtocol(sql);
   const existing = await readWallet(sql, resolvedId);
   if (existing) {
@@ -322,6 +321,19 @@ async function ensurePlayer(sql: Sql, userId: string, name: string, token: Token
       existing.solana_pubkey = playerPda(resolvedId);
     }
     return existing;
+  }
+  let effectiveName = name.slice(0, 18) || "Player";
+  if (name === "Player") {
+    const [reg] = await sql.query<{ present: boolean }>(
+      `select to_regclass('public."user"') is not null as present`,
+    );
+    const authUserName = reg?.present
+      ? (await sql.query<{ name: string | null }>(
+          `select name from "user" where id = $1 limit 1`,
+          [userId],
+        ))[0]?.name?.trim() ?? ""
+      : "";
+    effectiveName = (authUserName || (account.usernameChosen && account.username ? account.username : name)).slice(0, 18) || "Player";
   }
   const slot = await nextSlot(sql);
   const init = applyInitializePlayer(null, resolvedId, STARTER_GC, slot);
