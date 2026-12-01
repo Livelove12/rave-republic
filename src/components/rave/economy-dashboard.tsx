@@ -13,6 +13,7 @@ import {
 import { nextCheckpoint } from "@/lib/economy/ledger.ts";
 import { ECONOMY_POLICY } from "@/lib/economy/policy.ts";
 import { EconomyAccount } from "./economy-account.tsx";
+import { FreeParking } from "./free-parking.tsx";
 import "./economy-dashboard.css";
 
 type EconomyPayload = Awaited<ReturnType<typeof getEconomyAccount>>;
@@ -490,6 +491,9 @@ export function EconomyDashboard() {
           </div>
         </div>
       </section>
+
+      {/* Standalone Economy Earning Activity: Free Parking Jackpot */}
+      <FreeParking />
 
       {/* Bank Rights Marketplace & Portfolio */}
       <section

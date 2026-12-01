@@ -31,6 +31,7 @@
     "test:economy-direct": "node --experimental-strip-types --test src/lib/economy/non-custodial-economy-actions.test.ts",
     "test:non-custodial-economy": "node --experimental-strip-types --test src/lib/economy/non-custodial-economy.test.ts",
     "test:non-custodial-final": "node --experimental-strip-types --test src/lib/economy/non-custodial-final.test.ts",
+    "test:free-parking": "node --experimental-transform-types --test src/lib/economy/free-parking.test.ts",
     "test:provenance": "node --experimental-strip-types --test src/lib/economy/provenance-allowance.test.ts",
     "test:provenance-gate": "node --experimental-strip-types --test src/lib/economy/provenance-gate.test.ts",
     "test:embedded-signer": "node --experimental-strip-types --test src/lib/solana/embedded-signer.test.ts src/lib/solana/spl-transfer.test.ts",

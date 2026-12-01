@@ -57,6 +57,21 @@ Remaining or intentionally deferred:
 
 ## Neon integration notes
 
+### Free Parking takeover — 2026-12-01
+
+User assigned the Free Parking files to OpenCode after Neon's quota ended.
+The Economy page now reads Neon's overview API: round pot, countdown, last
+buyer, ticket price, account ticket count, recorded dividends and recent buys.
+Amounts are explicitly mint base units; arbitrary configured mints are not
+mislabelled as USDC.
+
+This is overview integration, not completed token settlement. The inherited
+write endpoints generated `fp-buy:` / `fp-settle:` references and modified
+provenance allowance without executing/verifying SPL transfers. Those public
+write handlers now reject before database mutation. Connecting verified
+purchase transfers and dividend/jackpot payout receipts is still required.
+The board Free Parking rule is independent and unchanged.
+
 - No migrations were added for this pass. Rivalries are derived from existing
   match history, and rematches create ordinary `rooms`/`room_seats` rows.
 - `src/lib/rave/api.ts` gained `createRematchRoom`; it reuses `doCreateRoom`,
