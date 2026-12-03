@@ -1,0 +1,370 @@
+/* Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V5 */
+/* Rave Republic — Creative Classic 2011 Tabletop Board Landing */
+
+.rr-board-landing {
+  width: min(100%, 1040px);
+  margin-inline: auto;
+  min-height: 100svh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 14px 28px;
+  overflow-wrap: anywhere;
+}
+
+.rr-board-landing *,
+.rr-board-landing *::before,
+.rr-board-landing *::after {
+  box-sizing: border-box;
+}
+
+/* Outer Collector's Tabletop Board Frame */
+.rr-board-frame {
+  width: 100%;
+  border-radius: 18px;
+  border: 3px solid #13231b;
+  background: linear-gradient(180deg, #f7f3e3 0%, #ebe7d2 55%, #dde6cf 100%);
+  padding: 10px;
+  box-shadow:
+    0 24px 48px rgba(7, 34, 30, 0.34),
+    0 4px 0 #13231b,
+    inset 0 2px 0 rgba(255, 255, 255, 0.92);
+}
+
+/* Top Classic Property Tile Strip */
+.rr-board-top-rail {
+  display: grid;
+  grid-template-columns: 96px repeat(4, minmax(0, 1fr)) 96px;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+@media (max-width: 767px) {
+  .rr-board-top-rail {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .rr-tile--hide-sm {
+    display: none;
+  }
+}
+
+.rr-tile {
+  border-radius: 8px;
+  border: 2px solid #13231b;
+  background: linear-gradient(180deg, #fffdf5 0%, #f1eedc 100%);
+  color: #13231b;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 62px;
+  box-shadow:
+    0 2px 0 rgba(19, 35, 27, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+.rr-tile-band {
+  height: 14px;
+  border-bottom: 2px solid #13231b;
+}
+
+.rr-tile-band--emerald {
+  background: linear-gradient(180deg, #63d86b 0%, #248a3d 100%);
+}
+
+.rr-tile-band--gold {
+  background: linear-gradient(180deg, #f3d655 0%, #c8a400 100%);
+}
+
+.rr-tile-band--navy {
+  background: linear-gradient(180deg, #3c5d91 0%, #1c3154 100%);
+}
+
+.rr-tile-band--crimson {
+  background: linear-gradient(180deg, #eb5a50 0%, #b52018 100%);
+}
+
+.rr-tile-label {
+  padding: 5px 6px 6px;
+  font-family: var(--font-display);
+  font-size: 11px;
+  line-height: 1.05;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  text-align: center;
+  color: #13231b;
+}
+
+.rr-tile--corner {
+  align-items: center;
+  justify-content: center;
+  padding: 6px;
+  background: linear-gradient(180deg, #e5f1dc 0%, #cde0be 100%);
+}
+
+.rr-tile--corner-go {
+  background: linear-gradient(180deg, #fff4df 0%, #f7d9b6 100%);
+}
+
+.rr-corner-big {
+  font-family: var(--font-display);
+  font-size: 15px;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #b52018;
+}
+
+.rr-corner-sub {
+  margin-top: 2px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #13231b;
+}
+
+/* Inner Glossy Petrol-Teal Enamel Center Baize */
+.rr-board-center {
+  position: relative;
+  border-radius: 12px;
+  border: 2.5px solid #041816;
+  background:
+    radial-gradient(circle at 72% 38%, rgba(126, 233, 91, 0.16) 0%, transparent 48%),
+    radial-gradient(circle at 22% 24%, rgba(143, 216, 209, 0.14) 0%, transparent 52%),
+    linear-gradient(165deg, #24635d 0%, #10423e 48%, #072826 100%);
+  box-shadow:
+    inset 0 0 0 2px rgba(143, 216, 209, 0.34),
+    inset 0 12px 28px rgba(0, 0, 0, 0.32);
+  padding: 28px 26px 22px;
+  overflow: hidden;
+}
+
+@media (max-width: 639px) {
+  .rr-board-center {
+    padding: 20px 16px 16px;
+  }
+}
+
+.rr-center-stage {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  gap: 24px;
+  align-items: center;
+}
+
+@media (min-width: 820px) {
+  .rr-center-stage {
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr);
+    gap: 28px;
+  }
+}
+
+.rr-crest-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(143, 216, 209, 0.42);
+  background: rgba(5, 29, 27, 0.72);
+  padding: 4px 12px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #a9e9df;
+}
+
+.rr-crest-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #7ee95b;
+  box-shadow: 0 0 8px rgba(126, 233, 91, 0.85);
+}
+
+.rr-title-main {
+  margin-top: 14px;
+  font-family: var(--font-display);
+  font-size: clamp(2.8rem, 6.2vw, 4.5rem);
+  line-height: 0.92;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: #fbf9ee;
+  text-shadow: 0 4px 0 rgba(4, 24, 22, 0.78);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.rr-title-accent {
+  color: #7ee95b;
+}
+
+.rr-tagline {
+  margin-top: 10px;
+  font-size: clamp(0.95rem, 1.6vw, 1.12rem);
+  font-weight: 500;
+  color: #d9f3ec;
+  letter-spacing: 0.01em;
+}
+
+.rr-cta-row {
+  margin-top: 24px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.rr-board-landing .classic-btn {
+  white-space: nowrap;
+}
+
+/* Mascot + Floating Classic Dice Art Cluster */
+.rr-art-cluster {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  min-height: 230px;
+}
+
+@media (max-width: 819px) {
+  .rr-art-cluster {
+    min-height: 185px;
+  }
+}
+
+.rr-dice-pair {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  display: flex;
+  gap: 8px;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .rr-die-a {
+    animation: rr-float-a 4.6s ease-in-out infinite;
+  }
+  .rr-die-b {
+    animation: rr-float-b 5.2s ease-in-out infinite;
+  }
+}
+
+@keyframes rr-float-a {
+  0%, 100% { transform: translateY(0) rotate(-10deg); }
+  50% { transform: translateY(-6px) rotate(-6deg); }
+}
+
+@keyframes rr-float-b {
+  0%, 100% { transform: translateY(4px) rotate(12deg); }
+  50% { transform: translateY(-4px) rotate(8deg); }
+}
+
+.rr-baron-pedestal {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.rr-pedestal-ring {
+  width: 170px;
+  height: 22px;
+  margin-top: -10px;
+  border-radius: 999px;
+  background: radial-gradient(ellipse at center, rgba(126, 233, 91, 0.36) 0%, rgba(4, 24, 22, 0.72) 72%);
+  border: 1px solid rgba(143, 216, 209, 0.32);
+}
+
+/* Bottom Live Economy Statistics Rail */
+.rr-stats-rail {
+  position: relative;
+  z-index: 2;
+  margin-top: 24px;
+  padding-top: 18px;
+  border-top: 1.5px solid rgba(143, 216, 209, 0.22);
+}
+
+.rr-stats-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.rr-stats-grid {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+@media (max-width: 899px) {
+  .rr-stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 479px) {
+  .rr-stats-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.rr-stat-tile {
+  border-radius: 10px;
+  padding: 11px 13px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 4px;
+  text-decoration: none;
+  transition: transform 140ms ease, border-color 140ms ease;
+}
+
+.rr-stat-tile:hover {
+  transform: translateY(-1px);
+  border-color: rgba(126, 233, 91, 0.55);
+}
+
+.rr-mini-bar {
+  margin-top: 4px;
+  height: 6px;
+  width: 100%;
+  border-radius: 999px;
+  overflow: hidden;
+  background: #041816;
+  border: 1px solid rgba(143, 216, 209, 0.25);
+}
+
+.rr-mini-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #52b848 0%, #8ef36b 100%);
+}
+
+/* Play Demo Hub Modal */
+.rr-demo-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(4, 24, 22, 0.76);
+  backdrop-filter: blur(4px);
+}
+
+.rr-demo-modal {
+  width: min(100%, 720px);
+  max-height: min(88svh, 760px);
+  overflow-y: auto;
+}

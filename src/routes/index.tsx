@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { ClassicSkyline } from "@/components/game/classic/classic-chrome.tsx";
 import { Table } from "@/components/game/table.tsx";
 import { Landing } from "@/components/rave/landing.tsx";
 import { Lobby } from "@/components/rave/lobby.tsx";
@@ -119,18 +120,21 @@ function Home() {
 
   if (!user) {
     return (
-      <Shell>
-        <Landing
-          onDemo={() => {
-            setOnlineSetup(false);
-            setSetup(true);
-          }}
-          onCreate={() => {
-            setOnlineSetup(true);
-            setSetup(true);
-          }}
-        />
-      </Shell>
+      <div className="classic-screen relative min-h-dvh overflow-x-hidden">
+        <ClassicSkyline />
+        <div className="relative z-10">
+          <Landing
+            onDemo={() => {
+              setOnlineSetup(false);
+              setSetup(true);
+            }}
+            onCreate={() => {
+              setOnlineSetup(true);
+              setSetup(true);
+            }}
+          />
+        </div>
+      </div>
     );
   }
 
